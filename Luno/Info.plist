@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>LSUIElement</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>in.luno.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>luno</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Luno listens through your microphone only while you hold the hotkey.</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Luno looks at your screen only when you hold the hotkey, so it can help with what you see.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Luno uses Apple speech recognition as a backup to turn your voice into text.</string>
+</dict>
+</plist>

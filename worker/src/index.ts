@@ -1,141 +1,53 @@
 /**
- * Clicky Proxy Worker
+ * Luno Worker
  *
- * Proxies requests to Claude and ElevenLabs APIs so the app never
- * ships with raw API keys. Keys are stored as Cloudflare secrets.
+ * Luno's only backend entry point. Every provider key (Sarvam, AWS Bedrock,
+ * Gemini, Supabase service role) lives here as a Cloudflare secret. The app
+ * never ships a key.
  *
- * Routes:
- *   POST /chat  → Anthropic Messages API (streaming)
- *   POST /tts   → ElevenLabs TTS API
+ * Routes (all stubs for now, they answer 501 until built):
+ *   GET  /health          → liveness check, also used to keep the connection warm
+ *   POST /stt/session     → short-lived Sarvam realtime STT session (saaras:v3-realtime, codemix)
+ *   GET  /tts/stream      → WebSocket relay to Sarvam Bulbul TTS
+ *   POST /brain/bedrock   → Claude on AWS Bedrock (backup brain), streamed
+ *   POST /brain/gemini    → Gemini free tier (last-resort brain), streamed
+ *
+ * TODO before any public build: authenticate every route except /health
+ * (Supabase JWT), and rate-limit per user, so the URL alone can't spend our keys.
  */
 
-interface Env {
-  ANTHROPIC_API_KEY: string;
-  ELEVENLABS_API_KEY: string;
-  ELEVENLABS_VOICE_ID: string;
-  ASSEMBLYAI_API_KEY: string;
+export interface Env {
+  // Secrets are added with `npx wrangler secret put <NAME>` once accounts exist.
 }
 
+const plannedRoutes: Record<string, string> = {
+  "POST /stt/session": "Sarvam realtime speech-to-text session",
+  "GET /tts/stream": "Sarvam Bulbul text-to-speech relay",
+  "POST /brain/bedrock": "Claude on AWS Bedrock",
+  "POST /brain/gemini": "Gemini free tier",
+};
+
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, _env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const routeKey = `${request.method} ${url.pathname}`;
 
-    if (request.method !== "POST") {
-      return new Response("Method not allowed", { status: 405 });
+    if (routeKey === "GET /health") {
+      return jsonResponse({ ok: true, service: "luno-worker" }, 200);
     }
 
-    try {
-      if (url.pathname === "/chat") {
-        return await handleChat(request, env);
-      }
-
-      if (url.pathname === "/tts") {
-        return await handleTTS(request, env);
-      }
-
-      if (url.pathname === "/transcribe-token") {
-        return await handleTranscribeToken(env);
-      }
-    } catch (error) {
-      console.error(`[${url.pathname}] Unhandled error:`, error);
-      return new Response(
-        JSON.stringify({ error: String(error) }),
-        { status: 500, headers: { "content-type": "application/json" } }
-      );
+    const plannedRouteDescription = plannedRoutes[routeKey];
+    if (plannedRouteDescription) {
+      return jsonResponse({ error: `${plannedRouteDescription} is not built yet.` }, 501);
     }
 
-    return new Response("Not found", { status: 404 });
+    return jsonResponse({ error: "Not found" }, 404);
   },
 };
 
-async function handleChat(request: Request, env: Env): Promise<Response> {
-  const body = await request.text();
-
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": env.ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    body,
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    console.error(`[/chat] Anthropic API error ${response.status}: ${errorBody}`);
-    return new Response(errorBody, {
-      status: response.status,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
-  return new Response(response.body, {
-    status: response.status,
-    headers: {
-      "content-type": response.headers.get("content-type") || "text/event-stream",
-      "cache-control": "no-cache",
-    },
-  });
-}
-
-async function handleTranscribeToken(env: Env): Promise<Response> {
-  const response = await fetch(
-    "https://streaming.assemblyai.com/v3/token?expires_in_seconds=480",
-    {
-      method: "GET",
-      headers: {
-        authorization: env.ASSEMBLYAI_API_KEY,
-      },
-    }
-  );
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    console.error(`[/transcribe-token] AssemblyAI token error ${response.status}: ${errorBody}`);
-    return new Response(errorBody, {
-      status: response.status,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
-  const data = await response.text();
-  return new Response(data, {
-    status: 200,
+function jsonResponse(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
     headers: { "content-type": "application/json" },
-  });
-}
-
-async function handleTTS(request: Request, env: Env): Promise<Response> {
-  const body = await request.text();
-  const voiceId = env.ELEVENLABS_VOICE_ID;
-
-  const response = await fetch(
-    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
-    {
-      method: "POST",
-      headers: {
-        "xi-api-key": env.ELEVENLABS_API_KEY,
-        "content-type": "application/json",
-        accept: "audio/mpeg",
-      },
-      body,
-    }
-  );
-
-  if (!response.ok) {
-    const errorBody = await response.text();
-    console.error(`[/tts] ElevenLabs API error ${response.status}: ${errorBody}`);
-    return new Response(errorBody, {
-      status: response.status,
-      headers: { "content-type": "application/json" },
-    });
-  }
-
-  return new Response(response.body, {
-    status: response.status,
-    headers: {
-      "content-type": response.headers.get("content-type") || "audio/mpeg",
-    },
   });
 }

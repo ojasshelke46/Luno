@@ -1,0 +1,662 @@
+//
+//  CompanionManager.swift
+//  Luno
+//
+//  Central state manager for the companion voice mode. Owns the push-to-talk
+//  pipeline (dictation manager + global shortcut monitor + overlay) and
+//  exposes observable voice state for the panel UI.
+//
+//  One push-to-talk turn runs: hotkey down → record → hotkey up → final
+//  transcript → screenshots → brain (streamed) → speech → optional pointing.
+//  Every stage is timed by a LunoTurnTimer.
+//
+
+import AVFoundation
+import Combine
+import Foundation
+import ScreenCaptureKit
+import SwiftUI
+
+enum CompanionVoiceState {
+    case idle
+    case listening
+    case processing
+    case responding
+}
+
+@MainActor
+final class CompanionManager: ObservableObject {
+    @Published private(set) var voiceState: CompanionVoiceState = .idle
+    @Published private(set) var lastTranscript: String?
+    @Published private(set) var currentAudioPowerLevel: CGFloat = 0
+    @Published private(set) var hasAccessibilityPermission = false
+    @Published private(set) var hasScreenRecordingPermission = false
+    @Published private(set) var hasMicrophonePermission = false
+    @Published private(set) var hasScreenContentPermission = false
+
+    /// Screen location (global AppKit coords) of a detected UI element the
+    /// buddy should fly to and point at. Parsed from the brain's response;
+    /// observed by BlueCursorView to trigger the flight animation.
+    @Published var detectedElementScreenLocation: CGPoint?
+    /// The display frame (global AppKit coords) of the screen the detected
+    /// element is on, so BlueCursorView knows which screen overlay should animate.
+    @Published var detectedElementDisplayFrame: CGRect?
+    /// Custom speech bubble text for the pointing animation. When set,
+    /// BlueCursorView uses this instead of a random pointer phrase.
+    @Published var detectedElementBubbleText: String?
+
+    // MARK: - Onboarding Prompt Bubble
+
+    /// Text streamed character-by-character next to the cursor after the
+    /// welcome message, telling the user how to start talking.
+    @Published var onboardingPromptText: String = ""
+    @Published var onboardingPromptOpacity: Double = 0.0
+    @Published var showOnboardingPrompt: Bool = false
+
+    let buddyDictationManager = BuddyDictationManager()
+    let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
+    let overlayWindowManager = OverlayWindowManager()
+
+    /// Real providers (Codex app-server, Bedrock, Gemini) get added here in
+    /// priority order as they are built. See LunoBrain.swift.
+    private let brainRouter = LunoBrainRouter(providersInPriorityOrder: [
+        StubBrainProvider()
+    ])
+
+    /// Sarvam Bulbul replaces this as the primary voice once the Worker
+    /// route exists; the system voice then stays as the fallback.
+    private let speechOutput: any LunoSpeechOutput = SystemVoiceSpeechOutput()
+
+    var brainProviderDisplayName: String { brainRouter.primaryProviderDisplayName }
+    var speechOutputDisplayName: String { speechOutput.displayName }
+
+    /// Conversation history so the brain remembers prior exchanges within a session.
+    private var conversationHistory: [(userTranscript: String, assistantResponse: String)] = []
+
+    /// The currently running AI response task, if any. Cancelled when the user
+    /// speaks again so a new response can begin immediately.
+    private var currentResponseTask: Task<Void, Never>?
+
+    /// Times the stages of the current push-to-talk turn. A new timer starts
+    /// every time the hotkey goes down.
+    private var currentTurnTimer: LunoTurnTimer?
+
+    private var shortcutTransitionCancellable: AnyCancellable?
+    private var voiceStateCancellable: AnyCancellable?
+    private var audioPowerCancellable: AnyCancellable?
+    private var accessibilityCheckTimer: Timer?
+    private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
+    /// Scheduled hide for transient cursor mode — cancelled if the user
+    /// speaks again before the delay elapses.
+    private var transientHideTask: Task<Void, Never>?
+
+    /// True when all required permissions are granted. Used by the panel to
+    /// show a single "all good" state.
+    var allPermissionsGranted: Bool {
+        hasAccessibilityPermission && hasScreenRecordingPermission && hasMicrophonePermission && hasScreenContentPermission
+    }
+
+    /// Whether the cursor overlay is currently visible on screen.
+    /// Used by the panel to show accurate status text ("Active" vs "Ready").
+    @Published private(set) var isOverlayVisible: Bool = false
+
+    /// User preference for whether the Luno cursor should always be shown.
+    /// When off, the overlay appears only for the duration of a hotkey turn.
+    /// Persisted to UserDefaults so the choice survives app restarts.
+    @Published var isLunoCursorEnabled: Bool = UserDefaults.standard.object(forKey: "isLunoCursorEnabled") == nil
+        ? true
+        : UserDefaults.standard.bool(forKey: "isLunoCursorEnabled")
+
+    func setLunoCursorEnabled(_ enabled: Bool) {
+        isLunoCursorEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "isLunoCursorEnabled")
+        transientHideTask?.cancel()
+        transientHideTask = nil
+
+        if enabled {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        } else {
+            overlayWindowManager.hideOverlay()
+            isOverlayVisible = false
+        }
+    }
+
+    /// Whether the user has completed onboarding at least once. Persisted
+    /// to UserDefaults so the Start button only appears on first launch.
+    var hasCompletedOnboarding: Bool {
+        get { UserDefaults.standard.bool(forKey: "hasCompletedOnboarding") }
+        set { UserDefaults.standard.set(newValue, forKey: "hasCompletedOnboarding") }
+    }
+
+    func start() {
+        refreshAllPermissions()
+        print("🔑 Luno start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
+        print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
+        startPermissionPolling()
+        bindVoiceStateObservation()
+        bindAudioPowerLevel()
+        bindShortcutTransitions()
+
+        // If the user already completed onboarding AND all permissions are
+        // still granted, show the cursor overlay immediately. If permissions
+        // were revoked (e.g. signing change), don't show the cursor — the
+        // panel will show the permissions UI instead.
+        if hasCompletedOnboarding && allPermissionsGranted && isLunoCursorEnabled {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        }
+    }
+
+    /// Starts onboarding from the panel's Start button — dismisses the panel
+    /// and shows the overlay so the welcome animation plays.
+    func triggerOnboarding() {
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+
+        // Mark onboarding as completed so the Start button won't appear
+        // again on future launches — the cursor will auto-show instead
+        hasCompletedOnboarding = true
+
+        // Show the overlay for the first time — isFirstAppearance triggers
+        // the welcome animation
+        overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+        isOverlayVisible = true
+    }
+
+    /// Replays the welcome animation from the panel footer link.
+    func replayOnboarding() {
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        // Tear down any existing overlays and recreate with isFirstAppearance = true
+        overlayWindowManager.hasShownOverlayBefore = false
+        overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+        isOverlayVisible = true
+    }
+
+    func clearDetectedElementLocation() {
+        detectedElementScreenLocation = nil
+        detectedElementDisplayFrame = nil
+        detectedElementBubbleText = nil
+    }
+
+    func stop() {
+        globalPushToTalkShortcutMonitor.stop()
+        buddyDictationManager.cancelCurrentDictation()
+        overlayWindowManager.hideOverlay()
+        transientHideTask?.cancel()
+        speechOutput.stopSpeaking()
+
+        currentResponseTask?.cancel()
+        currentResponseTask = nil
+        shortcutTransitionCancellable?.cancel()
+        voiceStateCancellable?.cancel()
+        audioPowerCancellable?.cancel()
+        accessibilityCheckTimer?.invalidate()
+        accessibilityCheckTimer = nil
+    }
+
+    func refreshAllPermissions() {
+        let previouslyHadAccessibility = hasAccessibilityPermission
+        let previouslyHadScreenRecording = hasScreenRecordingPermission
+        let previouslyHadMicrophone = hasMicrophonePermission
+
+        let currentlyHasAccessibility = WindowPositionManager.hasAccessibilityPermission()
+        hasAccessibilityPermission = currentlyHasAccessibility
+
+        if currentlyHasAccessibility {
+            globalPushToTalkShortcutMonitor.start()
+        } else {
+            globalPushToTalkShortcutMonitor.stop()
+        }
+
+        hasScreenRecordingPermission = WindowPositionManager.hasScreenRecordingPermission()
+
+        let micAuthStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        hasMicrophonePermission = micAuthStatus == .authorized
+
+        if previouslyHadAccessibility != hasAccessibilityPermission
+            || previouslyHadScreenRecording != hasScreenRecordingPermission
+            || previouslyHadMicrophone != hasMicrophonePermission {
+            print("🔑 Permissions — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission)")
+        }
+
+        // Screen content permission is persisted — once the user has approved the
+        // SCShareableContent picker, we don't need to re-check it.
+        if !hasScreenContentPermission {
+            hasScreenContentPermission = UserDefaults.standard.bool(forKey: "hasScreenContentPermission")
+        }
+    }
+
+    /// Triggers the macOS screen content picker by performing a dummy
+    /// screenshot capture. Once the user approves, we persist the grant
+    /// so they're never asked again during onboarding.
+    @Published private(set) var isRequestingScreenContent = false
+
+    func requestScreenContentPermission() {
+        guard !isRequestingScreenContent else { return }
+        isRequestingScreenContent = true
+        Task {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                guard let display = content.displays.first else {
+                    isRequestingScreenContent = false
+                    return
+                }
+                let filter = SCContentFilter(display: display, excludingWindows: [])
+                let config = SCStreamConfiguration()
+                config.width = 320
+                config.height = 240
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                // Verify the capture actually returned real content — a 0x0 or
+                // fully-empty image means the user denied the prompt.
+                let didCapture = image.width > 0 && image.height > 0
+                print("🔑 Screen content capture result — width: \(image.width), height: \(image.height), didCapture: \(didCapture)")
+                isRequestingScreenContent = false
+                guard didCapture else { return }
+                hasScreenContentPermission = true
+                UserDefaults.standard.set(true, forKey: "hasScreenContentPermission")
+
+                // If onboarding was already completed, show the cursor overlay now
+                if hasCompletedOnboarding && allPermissionsGranted && !isOverlayVisible && isLunoCursorEnabled {
+                    overlayWindowManager.hasShownOverlayBefore = true
+                    overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+                    isOverlayVisible = true
+                }
+            } catch {
+                print("⚠️ Screen content permission request failed: \(error)")
+                isRequestingScreenContent = false
+            }
+        }
+    }
+
+    // MARK: - Private
+
+    /// Polls all permissions frequently so the UI updates live after the
+    /// user grants them in System Settings. Screen Recording is the exception —
+    /// macOS requires an app restart for that one to take effect.
+    private func startPermissionPolling() {
+        accessibilityCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshAllPermissions()
+            }
+        }
+    }
+
+    private func bindAudioPowerLevel() {
+        audioPowerCancellable = buddyDictationManager.$currentAudioPowerLevel
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] powerLevel in
+                self?.currentAudioPowerLevel = powerLevel
+            }
+    }
+
+    private func bindVoiceStateObservation() {
+        voiceStateCancellable = buddyDictationManager.$isRecordingFromKeyboardShortcut
+            .combineLatest(
+                buddyDictationManager.$isFinalizingTranscript,
+                buddyDictationManager.$isPreparingToRecord
+            )
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isRecording, isFinalizing, isPreparing in
+                guard let self else { return }
+                // Don't override .responding — the AI response pipeline
+                // manages that state directly until streaming finishes.
+                guard self.voiceState != .responding else { return }
+
+                if isFinalizing {
+                    self.voiceState = .processing
+                } else if isRecording {
+                    if self.voiceState != .listening {
+                        self.currentTurnTimer?.mark(.recordingStarted)
+                    }
+                    self.voiceState = .listening
+                } else if isPreparing {
+                    self.voiceState = .processing
+                } else {
+                    self.voiceState = .idle
+                    // If the user pressed and released the hotkey without
+                    // saying anything, no response task runs — schedule the
+                    // transient hide here so the overlay doesn't get stuck.
+                    // Only do this when no response is in flight, otherwise
+                    // the brief idle gap between recording and processing
+                    // would prematurely hide the overlay.
+                    if self.currentResponseTask == nil {
+                        self.scheduleTransientHideIfNeeded()
+                    }
+                }
+            }
+    }
+
+    private func bindShortcutTransitions() {
+        shortcutTransitionCancellable = globalPushToTalkShortcutMonitor
+            .shortcutTransitionPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] transition in
+                self?.handleShortcutTransition(transition)
+            }
+    }
+
+    private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
+        switch transition {
+        case .pressed:
+            guard !buddyDictationManager.isDictationInProgress else { return }
+
+            let turnTimer = LunoTurnTimer()
+            currentTurnTimer = turnTimer
+            turnTimer.mark(.hotkeyPressed)
+
+            // Cancel any pending transient hide so the overlay stays visible
+            transientHideTask?.cancel()
+            transientHideTask = nil
+
+            // If the cursor is hidden, bring it back transiently for this interaction
+            if !isLunoCursorEnabled && !isOverlayVisible {
+                overlayWindowManager.hasShownOverlayBefore = true
+                overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+                isOverlayVisible = true
+            }
+
+            // Dismiss the menu bar panel so it doesn't cover the screen
+            NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+
+            // Cancel any in-progress response and speech from a previous utterance
+            currentResponseTask?.cancel()
+            speechOutput.stopSpeaking()
+            clearDetectedElementLocation()
+
+            dismissOnboardingPromptIfShowing()
+
+            pendingKeyboardShortcutStartTask?.cancel()
+            pendingKeyboardShortcutStartTask = Task {
+                await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
+                    currentDraftText: "",
+                    updateDraftText: { _ in
+                        // Partial transcripts are hidden (waveform-only UI)
+                    },
+                    submitDraftText: { [weak self] finalTranscript in
+                        guard let self else { return }
+                        self.lastTranscript = finalTranscript
+                        self.currentTurnTimer?.mark(.transcriptFinal, detail: "\(finalTranscript.count) chars")
+                        print("🗣️ Companion received transcript: \(finalTranscript)")
+                        self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript)
+                    }
+                )
+            }
+        case .released:
+            // Cancel the pending start task in case the user released the shortcut
+            // before the async startPushToTalk had a chance to begin recording.
+            // Without this, a quick press-and-release drops the release event and
+            // leaves the waveform overlay stuck on screen indefinitely.
+            currentTurnTimer?.mark(.hotkeyReleased)
+            pendingKeyboardShortcutStartTask?.cancel()
+            pendingKeyboardShortcutStartTask = nil
+            buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+        case .none:
+            break
+        }
+    }
+
+    // MARK: - AI Response Pipeline
+
+    /// Captures screenshots, streams the brain's reply, speaks it, and
+    /// triggers pointing if the reply ends in a [POINT:x,y:label] tag. The
+    /// cursor stays in the spinner/processing state until speech begins.
+    private func sendTranscriptToBrainWithScreenshot(transcript: String) {
+        currentResponseTask?.cancel()
+        speechOutput.stopSpeaking()
+
+        let turnTimer = currentTurnTimer ?? LunoTurnTimer()
+
+        currentResponseTask = Task {
+            voiceState = .processing
+
+            do {
+                // Capture all connected screens so the brain has full context
+                let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+                turnTimer.mark(.screenshotsCaptured, detail: "\(screenCaptures.count) screen(s)")
+
+                guard !Task.isCancelled else { return }
+
+                let brainRequest = LunoBrainRequest(
+                    userTranscript: transcript,
+                    screenCaptures: screenCaptures,
+                    conversationHistory: conversationHistory
+                )
+
+                var hasReceivedFirstToken = false
+                let (fullResponseText, answeringProviderName) = try await brainRouter.streamReply(
+                    for: brainRequest,
+                    onTextChunk: { _ in
+                        if !hasReceivedFirstToken {
+                            hasReceivedFirstToken = true
+                            turnTimer.mark(.brainFirstToken)
+                        }
+                    }
+                )
+                turnTimer.mark(.brainComplete, detail: answeringProviderName)
+
+                guard !Task.isCancelled else { return }
+
+                // Parse the [POINT:...] tag from the response
+                let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
+                let spokenText = parseResult.spokenText
+
+                // Switch to idle BEFORE setting the location so the cursor
+                // becomes visible and can fly to the target. Without this, the
+                // spinner hides the cursor and the flight animation is invisible.
+                if parseResult.coordinate != nil {
+                    voiceState = .idle
+                }
+
+                // Pick the screen capture matching the brain's screen number,
+                // falling back to the cursor screen if not specified.
+                let targetScreenCapture: CompanionScreenCapture? = {
+                    if let screenNumber = parseResult.screenNumber,
+                       screenNumber >= 1 && screenNumber <= screenCaptures.count {
+                        return screenCaptures[screenNumber - 1]
+                    }
+                    return screenCaptures.first(where: { $0.isCursorScreen })
+                }()
+
+                if let pointCoordinate = parseResult.coordinate,
+                   let targetScreenCapture {
+                    detectedElementScreenLocation = Self.globalScreenLocation(
+                        forScreenshotPixelCoordinate: pointCoordinate,
+                        in: targetScreenCapture
+                    )
+                    detectedElementDisplayFrame = targetScreenCapture.displayFrame
+                    print("🎯 Element pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y))) → \"\(parseResult.elementLabel ?? "element")\"")
+                }
+
+                // Save this exchange to conversation history (with the point tag
+                // stripped so it doesn't confuse future context)
+                conversationHistory.append((
+                    userTranscript: transcript,
+                    assistantResponse: spokenText
+                ))
+
+                // Keep only the last 10 exchanges to avoid unbounded context growth
+                if conversationHistory.count > 10 {
+                    conversationHistory.removeFirst(conversationHistory.count - 10)
+                }
+
+                // Keep the spinner (processing state) until the audio actually
+                // starts playing, then switch to responding.
+                if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    await speechOutput.speak(spokenText)
+                    guard !Task.isCancelled else { return }
+                    turnTimer.mark(.speechStarted, detail: speechOutput.displayName)
+                    voiceState = .responding
+                }
+            } catch is CancellationError {
+                turnTimer.mark(.turnCancelled)
+            } catch {
+                turnTimer.mark(.turnFailed, detail: error.localizedDescription)
+                print("⚠️ Companion response error: \(error)")
+                await speechOutput.speak("sorry, i couldn't get an answer just now.")
+                voiceState = .responding
+            }
+
+            // A cancelled task has already been replaced by a newer turn's
+            // task, so only the task that ran to completion clears itself.
+            if !Task.isCancelled {
+                voiceState = .idle
+                currentResponseTask = nil
+                scheduleTransientHideIfNeeded()
+            }
+        }
+    }
+
+    /// Converts a coordinate in a screenshot's pixel space (top-left origin)
+    /// into a global AppKit screen location (bottom-left origin, in points).
+    private static func globalScreenLocation(
+        forScreenshotPixelCoordinate pointCoordinate: CGPoint,
+        in screenCapture: CompanionScreenCapture
+    ) -> CGPoint {
+        let screenshotWidth = CGFloat(screenCapture.screenshotWidthInPixels)
+        let screenshotHeight = CGFloat(screenCapture.screenshotHeightInPixels)
+        let displayWidth = CGFloat(screenCapture.displayWidthInPoints)
+        let displayHeight = CGFloat(screenCapture.displayHeightInPoints)
+        let displayFrame = screenCapture.displayFrame
+
+        // Clamp to screenshot coordinate space
+        let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
+        let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
+
+        // Scale from screenshot pixels to display points
+        let displayLocalX = clampedX * (displayWidth / screenshotWidth)
+        let displayLocalY = clampedY * (displayHeight / screenshotHeight)
+
+        // Convert from top-left origin (screenshot) to bottom-left origin (AppKit)
+        let appKitY = displayHeight - displayLocalY
+
+        return CGPoint(
+            x: displayLocalX + displayFrame.origin.x,
+            y: appKitY + displayFrame.origin.y
+        )
+    }
+
+    /// If the cursor is in transient mode (always-show cursor is off),
+    /// waits for speech and any pointing animation to finish, then fades out
+    /// the overlay after a 1-second pause. Cancelled automatically if the
+    /// user starts another push-to-talk interaction.
+    private func scheduleTransientHideIfNeeded() {
+        guard !isLunoCursorEnabled && isOverlayVisible else { return }
+
+        transientHideTask?.cancel()
+        transientHideTask = Task {
+            // Wait for speech to finish playing
+            while speechOutput.isSpeaking {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            // Wait for pointing animation to finish (location is cleared
+            // when the buddy flies back to the cursor)
+            while detectedElementScreenLocation != nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
+            // Pause 1s after everything finishes, then fade out
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            overlayWindowManager.fadeOutAndHideOverlay()
+            isOverlayVisible = false
+        }
+    }
+
+    // MARK: - Point Tag Parsing
+
+    /// Result of parsing a [POINT:...] tag from the brain's response.
+    struct PointingParseResult {
+        /// The response text with the [POINT:...] tag removed — this is what gets spoken.
+        let spokenText: String
+        /// The parsed pixel coordinate, or nil if the brain said "none" or no tag was found.
+        let coordinate: CGPoint?
+        /// Short label describing the element (e.g. "run button"), or "none".
+        let elementLabel: String?
+        /// Which screen the coordinate refers to (1-based), or nil to default to cursor screen.
+        let screenNumber: Int?
+    }
+
+    /// Parses a [POINT:x,y:label:screenN] or [POINT:none] tag from the end of the response.
+    /// Returns the spoken text (tag removed) and the optional coordinate + label + screen number.
+    static func parsePointingCoordinates(from responseText: String) -> PointingParseResult {
+        // Match [POINT:none] or [POINT:123,456:label] or [POINT:123,456:label:screen2]
+        let pattern = #"\[POINT:(?:none|(\d+)\s*,\s*(\d+)(?::([^\]:\s][^\]:]*?))?(?::screen(\d+))?)\]\s*$"#
+
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+              let match = regex.firstMatch(in: responseText, range: NSRange(responseText.startIndex..., in: responseText)) else {
+            // No tag found at all
+            return PointingParseResult(spokenText: responseText, coordinate: nil, elementLabel: nil, screenNumber: nil)
+        }
+
+        // Remove the tag from the spoken text
+        let tagRange = Range(match.range, in: responseText)!
+        let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Check if it's [POINT:none]
+        guard match.numberOfRanges >= 3,
+              let xRange = Range(match.range(at: 1), in: responseText),
+              let yRange = Range(match.range(at: 2), in: responseText),
+              let x = Double(responseText[xRange]),
+              let y = Double(responseText[yRange]) else {
+            return PointingParseResult(spokenText: spokenText, coordinate: nil, elementLabel: "none", screenNumber: nil)
+        }
+
+        var elementLabel: String? = nil
+        if match.numberOfRanges >= 4, let labelRange = Range(match.range(at: 3), in: responseText) {
+            elementLabel = String(responseText[labelRange]).trimmingCharacters(in: .whitespaces)
+        }
+
+        var screenNumber: Int? = nil
+        if match.numberOfRanges >= 5, let screenRange = Range(match.range(at: 4), in: responseText) {
+            screenNumber = Int(responseText[screenRange])
+        }
+
+        return PointingParseResult(
+            spokenText: spokenText,
+            coordinate: CGPoint(x: x, y: y),
+            elementLabel: elementLabel,
+            screenNumber: screenNumber
+        )
+    }
+
+    // MARK: - Onboarding Prompt
+
+    /// Called by BlueCursorView once the welcome message has faded out.
+    /// Streams a one-line hint next to the cursor telling the user how to talk.
+    func startOnboardingPromptAfterWelcome() {
+        let message = "hold control + option and say hi"
+        onboardingPromptText = ""
+        showOnboardingPrompt = true
+        onboardingPromptOpacity = 0.0
+
+        withAnimation(.easeIn(duration: 0.4)) {
+            onboardingPromptOpacity = 1.0
+        }
+
+        Task {
+            for promptCharacter in message {
+                try? await Task.sleep(for: .milliseconds(30))
+                onboardingPromptText.append(promptCharacter)
+            }
+            // Auto-dismiss after 10 seconds
+            try? await Task.sleep(for: .seconds(10))
+            dismissOnboardingPromptIfShowing()
+        }
+    }
+
+    private func dismissOnboardingPromptIfShowing() {
+        guard showOnboardingPrompt else { return }
+        withAnimation(.easeOut(duration: 0.3)) {
+            onboardingPromptOpacity = 0.0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            self.showOnboardingPrompt = false
+            self.onboardingPromptText = ""
+        }
+    }
+}
