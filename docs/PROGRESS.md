@@ -83,6 +83,21 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - Apple Speech replay on a real microphone
   - the new UI on screen
 
+### Accounts connected (2026-11-29)
+
+- **Supabase project `vnshvsqlydxaxeqqbvly`:**
+  - Signing key is ES256, which matches the Worker.
+  - Both migrations are applied, and all four tables have RLS on.
+  - The advisor flagged our `handle_new_user()` as callable over the REST API; revoked in migration `20261129000100`. Supabase's own `rls_auto_enable()` is still flagged and left as is (not ours).
+- **Real Sarvam STT verified directly** (`worker/test/sarvam-live-probe.mjs`, using the app's exact protocol and macOS's Lekha voice saying the test phrase):
+  - The key works and realtime access is on.
+  - Manual endpointing finalizes on `speech_end` + `flush`.
+  - The final text was "Settings mein jaake dark mode on karo." 93–203 ms after key-up, across saaras:v3-realtime and v4, codemix and translate.
+  - Translate gave "Go to settings and turn on dark mode."
+  - Sarvam reported language `en-IN` for Hinglish.
+  - Switched partials to `stream_type=fast`: first partial ~0.4 s after speech began vs ~1.07 s on balanced, with the same finals.
+- **Still to do:** Cloudflare login and deploy, and enabling Google sign-in in Supabase.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and stub reply, and record the baseline latency numbers here.

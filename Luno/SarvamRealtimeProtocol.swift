@@ -50,9 +50,12 @@ nonisolated enum SarvamRealtimeConnectionParameters {
     /// 16 kHz mono 16-bit PCM, little-endian: what the app streams.
     static let sampleRate = 16_000
 
-    /// "balanced" gives more accurate partials than "fast"; finals are
-    /// unaffected. Change here if partial latency matters more.
-    static let streamType = "balanced"
+    /// "fast" streams partials continuously. Measured against real Sarvam on
+    /// 2026-11-29 ("Settings mein jaake dark mode on karo", saaras:v3-realtime):
+    /// first partial ~0.4 s after speech began vs ~1.07 s on "balanced"
+    /// (which sends partials in ~1 s bursts); identical final text;
+    /// key-up → final 93–203 ms across runs either way.
+    static let streamType = "fast"
 
     /// Batch microphone audio into ~40 ms messages (16 kHz × 2 bytes × 0.04 s).
     static let audioBatchByteCount = 1_280
