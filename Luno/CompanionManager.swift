@@ -53,7 +53,6 @@ final class CompanionManager: ObservableObject {
     @Published var onboardingPromptOpacity: Double = 0.0
     @Published var showOnboardingPrompt: Bool = false
 
-    let buddyDictationManager = BuddyDictationManager()
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
     let overlayWindowManager = OverlayWindowManager()
 
@@ -61,11 +60,46 @@ final class CompanionManager: ObservableObject {
     let backendClient: BackendClient
     /// Google sign-in and the Keychain-stored session; supplies tokens to `backendClient`.
     let authManager: AuthManager
+    /// Sarvam realtime STT with automatic Apple Speech fallback.
+    let speechTranscriptionProvider: FallbackTranscriptionProvider
+    let buddyDictationManager: BuddyDictationManager
+
+    /// Which listening engine is active and why; drives the indicators.
+    var listeningStatus: ListeningStatus { speechTranscriptionProvider.listeningStatus }
+
+    // MARK: - Live transcript
+
+    /// What the user is saying, updated with every partial transcript while
+    /// the hotkey is held, then the final text. Shown in the cursor bubble.
+    @Published private(set) var liveTranscriptText = ""
+    /// True while the Apple Speech fallback is listening instead of Sarvam.
+    @Published private(set) var isUsingSpeechFallback = false
+    /// One-line description of the listening engine for the panel.
+    @Published private(set) var listeningEngineDescription = ""
+
+    /// As spoken (codemix) or translated to English for the brain.
+    @Published private(set) var speechInputMode: SpeechInputMode = .savedPreference
+    /// The language the user last spoke (from Sarvam), so replies can use it.
+    private(set) var lastSpokenLanguageCode: String?
+    private var hasMarkedFirstPartialForCurrentTurn = false
 
     init() {
         let backendClient = BackendClient()
+        let authManager = AuthManager(backendClient: backendClient)
+        let speechTranscriptionProvider = FallbackTranscriptionProvider(
+            primaryProvider: SarvamRealtimeTranscriptionProvider(backendClient: backendClient, authManager: authManager)
+        )
         self.backendClient = backendClient
-        self.authManager = AuthManager(backendClient: backendClient)
+        self.authManager = authManager
+        self.speechTranscriptionProvider = speechTranscriptionProvider
+        self.buddyDictationManager = BuddyDictationManager(transcriptionProvider: speechTranscriptionProvider)
+    }
+
+    func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
+        guard newSpeechInputMode != speechInputMode else { return }
+        speechInputMode = newSpeechInputMode
+        UserDefaults.standard.set(newSpeechInputMode.rawValue, forKey: SpeechInputMode.userDefaultsKey)
+        speechTranscriptionProvider.speechInputModeDidChange()
     }
 
     /// Real providers (Codex app-server, Bedrock, Gemini) get added here in
@@ -93,6 +127,8 @@ final class CompanionManager: ObservableObject {
     private var currentTurnTimer: LunoTurnTimer?
 
     private var shortcutTransitionCancellable: AnyCancellable?
+    private var listeningStatusCancellable: AnyCancellable?
+    private var authStateCancellable: AnyCancellable?
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
@@ -147,6 +183,8 @@ final class CompanionManager: ObservableObject {
         print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
         // Open the TLS connection to the Worker now, so the first real request is fast.
         backendClient.warmUpConnection()
+        bindListeningStatus()
+        bindAuthStateToSpeechWarmUp()
         startPermissionPolling()
         bindVoiceStateObservation()
         bindAudioPowerLevel()
@@ -341,6 +379,40 @@ final class CompanionManager: ObservableObject {
             }
     }
 
+    /// Mirrors the listening engine into published properties the overlay and
+    /// panel already observe.
+    private func bindListeningStatus() {
+        listeningStatusCancellable = listeningStatus.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.isUsingSpeechFallback = self.listeningStatus.isUsingFallback
+                self.listeningEngineDescription = self.listeningStatus.summary
+            }
+        listeningEngineDescription = listeningStatus.summary
+    }
+
+    /// Keeps a Sarvam connection warm whenever the user is signed in, so the
+    /// first press after launch or sign-in doesn't wait for a handshake.
+    private func bindAuthStateToSpeechWarmUp() {
+        authStateCancellable = authManager.$state
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] authState in
+                if case .signedIn = authState {
+                    self?.speechTranscriptionProvider.warmUpPrimary()
+                }
+            }
+    }
+
+    private func handleLiveTranscriptUpdate(_ transcriptText: String) {
+        let trimmedTranscriptText = transcriptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTranscriptText.isEmpty && !hasMarkedFirstPartialForCurrentTurn {
+            hasMarkedFirstPartialForCurrentTurn = true
+            currentTurnTimer?.mark(.firstPartial, detail: listeningStatus.activeEngine.displayName)
+        }
+        liveTranscriptText = trimmedTranscriptText
+    }
+
     private func bindShortcutTransitions() {
         shortcutTransitionCancellable = globalPushToTalkShortcutMonitor
             .shortcutTransitionPublisher
@@ -358,6 +430,8 @@ final class CompanionManager: ObservableObject {
             let turnTimer = LunoTurnTimer()
             currentTurnTimer = turnTimer
             turnTimer.mark(.hotkeyPressed)
+            hasMarkedFirstPartialForCurrentTurn = false
+            liveTranscriptText = ""
 
             // Cancel any pending transient hide so the overlay stays visible
             transientHideTask?.cancel()
@@ -384,13 +458,23 @@ final class CompanionManager: ObservableObject {
             pendingKeyboardShortcutStartTask = Task {
                 await buddyDictationManager.startPushToTalkFromKeyboardShortcut(
                     currentDraftText: "",
-                    updateDraftText: { _ in
-                        // Partial transcripts are hidden (waveform-only UI)
+                    updateDraftText: { [weak self] partialTranscript in
+                        self?.handleLiveTranscriptUpdate(partialTranscript)
                     },
                     submitDraftText: { [weak self] finalTranscript in
                         guard let self else { return }
                         self.lastTranscript = finalTranscript
-                        self.currentTurnTimer?.mark(.transcriptFinal, detail: "\(finalTranscript.count) chars")
+                        self.liveTranscriptText = finalTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if self.listeningStatus.activeEngine == .sarvam {
+                            self.lastSpokenLanguageCode = self.listeningStatus.lastDetectedLanguageCode
+                        }
+                        let finalDetail = [
+                            self.listeningStatus.activeEngine.displayName,
+                            self.speechInputMode.rawValue,
+                            self.lastSpokenLanguageCode,
+                            "\(finalTranscript.count) chars",
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         print("🗣️ Companion received transcript: \(finalTranscript)")
                         self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript)
                     }
@@ -434,7 +518,8 @@ final class CompanionManager: ObservableObject {
                 let brainRequest = LunoBrainRequest(
                     userTranscript: transcript,
                     screenCaptures: screenCaptures,
-                    conversationHistory: conversationHistory
+                    conversationHistory: conversationHistory,
+                    replyLanguageCode: lastSpokenLanguageCode
                 )
 
                 var hasReceivedFirstToken = false
@@ -497,17 +582,19 @@ final class CompanionManager: ObservableObject {
                 // Keep the spinner (processing state) until the audio actually
                 // starts playing, then switch to responding.
                 if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    await speechOutput.speak(spokenText)
+                    await speechOutput.speak(spokenText, languageCode: lastSpokenLanguageCode)
                     guard !Task.isCancelled else { return }
                     turnTimer.mark(.speechStarted, detail: speechOutput.displayName)
                     voiceState = .responding
+                    liveTranscriptText = ""
                 }
             } catch is CancellationError {
                 turnTimer.mark(.turnCancelled)
             } catch {
                 turnTimer.mark(.turnFailed, detail: error.localizedDescription)
                 print("⚠️ Companion response error: \(error)")
-                await speechOutput.speak("sorry, i couldn't get an answer just now.")
+                await speechOutput.speak("sorry, i couldn't get an answer just now.", languageCode: nil)
+                liveTranscriptText = ""
                 voiceState = .responding
             }
 

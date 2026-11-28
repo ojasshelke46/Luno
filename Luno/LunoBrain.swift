@@ -21,6 +21,9 @@ struct LunoBrainRequest {
     let userTranscript: String
     let screenCaptures: [CompanionScreenCapture]
     let conversationHistory: [(userTranscript: String, assistantResponse: String)]
+    /// The language the user spoke (e.g. "hi-IN"), so the reply comes back in
+    /// it even when the transcript was translated to English. nil = unknown.
+    var replyLanguageCode: String? = nil
 }
 
 protocol LunoBrainProvider {
@@ -94,7 +97,8 @@ struct StubBrainProvider: LunoBrainProvider {
     let displayName = "Stub (offline)"
 
     func streamReply(for request: LunoBrainRequest) -> AsyncThrowingStream<String, Error> {
-        let cannedReplyText = "i heard you say: \(request.userTranscript). my brain is still a stub, so that's all i can do for now. [POINT:none]"
+        let languageNote = request.replyLanguageCode.map { " (you spoke \($0))" } ?? ""
+        let cannedReplyText = "i heard you say: \(request.userTranscript)\(languageNote). my brain is still a stub, so that's all i can do for now. [POINT:none]"
         let cannedReplyWords = cannedReplyText.split(separator: " ").map(String.init)
 
         return AsyncThrowingStream { continuation in

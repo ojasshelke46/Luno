@@ -219,7 +219,8 @@ final class BackendClient {
     }
 
     /// Opens a WebSocket to /stt or /tts with the user's token in the handshake.
-    func openWebSocket(path: String, queryItems: [URLQueryItem] = []) async throws -> URLSessionWebSocketTask {
+    /// Pass `forceTokenRefresh` after a handshake was refused with 401.
+    func openWebSocket(path: String, queryItems: [URLQueryItem] = [], forceTokenRefresh: Bool = false) async throws -> URLSessionWebSocketTask {
         guard var webSocketComponents = URLComponents(url: try endpointURL(path: path, queryItems: queryItems), resolvingAgainstBaseURL: false) else {
             throw BackendError.notConfigured
         }
@@ -228,7 +229,7 @@ final class BackendClient {
         webSocketComponents.scheme = isLocalPlainHTTP ? "ws" : "wss"
         guard let webSocketURL = webSocketComponents.url else { throw BackendError.notConfigured }
 
-        let request = try await authorizedRequest(url: webSocketURL, method: "GET", jsonBody: nil, extraHeaders: [:], forceTokenRefresh: false)
+        let request = try await authorizedRequest(url: webSocketURL, method: "GET", jsonBody: nil, extraHeaders: [:], forceTokenRefresh: forceTokenRefresh)
         let webSocketTask = urlSession.webSocketTask(with: request)
         webSocketTask.resume()
         return webSocketTask

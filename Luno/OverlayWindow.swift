@@ -77,6 +77,13 @@ struct SizePreferenceKey: PreferenceKey {
     }
 }
 
+struct LiveTranscriptBubbleSizePreferenceKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
 struct NavigationBubbleSizePreferenceKey: PreferenceKey {
     static var defaultValue: CGSize = .zero
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
@@ -126,6 +133,7 @@ struct BlueCursorView: View {
     @State private var welcomeText: String = ""
     @State private var showWelcome: Bool = true
     @State private var bubbleSize: CGSize = .zero
+    @State private var liveTranscriptBubbleSize: CGSize = .zero
     @State private var bubbleOpacity: Double = 1.0
     @State private var cursorOpacity: Double = 0.0
 
@@ -312,6 +320,31 @@ struct BlueCursorView: View {
                 .position(cursorPosition)
                 .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
                 .animation(.easeIn(duration: 0.15), value: companionManager.voiceState)
+
+            // Live transcript — partials while the hotkey is held, then the
+            // final text while the brain thinks. Shows a small "Apple Speech"
+            // pill when the offline fallback is listening instead of Sarvam.
+            if buddyIsVisibleOnThisScreen && isShowingLiveTranscriptBubble {
+                LiveTranscriptBubble(
+                    transcriptText: companionManager.liveTranscriptText,
+                    isUsingSpeechFallback: companionManager.isUsingSpeechFallback
+                )
+                .overlay(
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: LiveTranscriptBubbleSizePreferenceKey.self, value: geometry.size)
+                    }
+                )
+                .position(
+                    x: cursorPosition.x + 18 + (liveTranscriptBubbleSize.width / 2),
+                    y: cursorPosition.y + 20 + (liveTranscriptBubbleSize.height / 2)
+                )
+                .animation(.spring(response: 0.2, dampingFraction: 0.6, blendDuration: 0), value: cursorPosition)
+                .transition(.opacity)
+                .onPreferenceChange(LiveTranscriptBubbleSizePreferenceKey.self) { newSize in
+                    liveTranscriptBubbleSize = newSize
+                }
+                .allowsHitTesting(false)
+            }
 
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
@@ -654,6 +687,11 @@ struct BlueCursorView: View {
         companionManager.clearDetectedElementLocation()
     }
 
+    private var isShowingLiveTranscriptBubble: Bool {
+        let isListeningOrThinking = companionManager.voiceState == .listening || companionManager.voiceState == .processing
+        return isListeningOrThinking && (!companionManager.liveTranscriptText.isEmpty || companionManager.isUsingSpeechFallback)
+    }
+
     // MARK: - Welcome Animation
 
     private func startWelcomeAnimation() {
@@ -814,5 +852,50 @@ class OverlayWindowManager {
 
     func isShowingOverlay() -> Bool {
         return !overlayWindows.isEmpty
+    }
+}
+
+// MARK: - Live Transcript Bubble
+
+/// The user's words next to the cursor while they speak. Long text keeps
+/// the newest words visible (truncates at the start).
+private struct LiveTranscriptBubble: View {
+    let transcriptText: String
+    let isUsingSpeechFallback: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if isUsingSpeechFallback {
+                HStack(spacing: 4) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 8, weight: .bold))
+                    Text("Apple Speech")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundColor(DS.Colors.warningText)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Color.black.opacity(0.35)))
+                .help("Sarvam is unavailable, so Apple's on-device speech recognition is listening.")
+            }
+
+            if !transcriptText.isEmpty {
+                Text(transcriptText)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.white)
+                    .lineLimit(3)
+                    .truncationMode(.head)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.black.opacity(0.72))
+                .shadow(color: Color.black.opacity(0.3), radius: 6, x: 0, y: 2)
+        )
     }
 }

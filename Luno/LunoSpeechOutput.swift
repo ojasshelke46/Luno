@@ -19,7 +19,8 @@ protocol LunoSpeechOutput: AnyObject {
     /// Starts speaking `text` and returns as soon as audio is audible (or
     /// speech was cancelled), not when it finishes. That return point is
     /// what the latency log records as "speech started".
-    func speak(_ text: String) async
+    /// `languageCode` (e.g. "hi-IN") picks a voice for the user's language.
+    func speak(_ text: String, languageCode: String?) async
 
     func stopSpeaking()
 }
@@ -45,10 +46,15 @@ final class SystemVoiceSpeechOutput: NSObject, LunoSpeechOutput {
         speechSynthesizer.isSpeaking
     }
 
-    func speak(_ text: String) async {
+    func speak(_ text: String, languageCode: String?) async {
         stopSpeaking()
 
         let utterance = AVSpeechUtterance(string: text)
+        // Use an installed voice for the spoken language when there is one;
+        // otherwise the system default voice speaks.
+        if let languageCode, let languageVoice = AVSpeechSynthesisVoice(language: languageCode) {
+            utterance.voice = languageVoice
+        }
         await withCheckedContinuation { continuation in
             pendingSpeechStartContinuation = continuation
             pendingUtteranceIdentifier = ObjectIdentifier(utterance)

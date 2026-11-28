@@ -15,9 +15,10 @@ import os
 
 @MainActor
 final class LunoTurnTimer {
-    enum Stage: String {
+    enum Stage: String, CaseIterable {
         case hotkeyPressed = "hotkey_pressed"
         case recordingStarted = "recording_started"
+        case firstPartial = "first_partial"
         case hotkeyReleased = "hotkey_released"
         case transcriptFinal = "transcript_final"
         case screenshotsCaptured = "screenshots_captured"
@@ -33,6 +34,7 @@ final class LunoTurnTimer {
 
     let turnNumber: Int
     private let turnStartedAt: ContinuousClock.Instant
+    private let turnStartedAtDate = Date()
     private var previousStageAt: ContinuousClock.Instant
 
     init() {
@@ -50,6 +52,13 @@ final class LunoTurnTimer {
 
         let paddedStageName = stage.rawValue.padding(toLength: 22, withPad: " ", startingAt: 0)
         let detailSuffix = detail.map { " · \($0)" } ?? ""
+        LatencyLog.shared.record(
+            turnNumber: turnNumber,
+            startedAt: turnStartedAtDate,
+            stage: stage,
+            offsetMilliseconds: millisecondsSinceTurnStarted,
+            detail: detail
+        )
         Self.latencyLogger.info(
             "⏱️ turn \(self.turnNumber) · \(paddedStageName, privacy: .public) +\(millisecondsSincePreviousStage)ms  (total \(millisecondsSinceTurnStarted)ms)\(detailSuffix, privacy: .public)"
         )

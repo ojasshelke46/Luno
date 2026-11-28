@@ -64,15 +64,35 @@ These rules apply to every change, by every agent, in every session.
   `luno://auth/callback?code=…`; `CompanionAppDelegate` hands that URL to
   `AuthManager`, which exchanges it at `/auth/token`. The session is stored in
   the Keychain (`in.luno.app.auth`).
+- **Listening** (`FallbackTranscriptionProvider`): Sarvam realtime STT through
+  the Worker's `WS /stt`, falling back to Apple Speech automatically (signed
+  out, offline, recent failure, or a mid-press drop — the press's audio is
+  replayed into Apple Speech so nothing is lost; a small "Apple Speech" pill
+  shows at the cursor). Manual endpointing: key down → `speech_start` + 40 ms
+  PCM16 chunks (buffered until the socket is ready), key up → `speech_end` +
+  `flush`. One socket is kept warm (launch/sign-in, 10 min after each use,
+  20 s pings) and reconnects with backoff. Partials appear live in the cursor
+  bubble. Speech setting: **As spoken** (codemix) or **Translate to English**;
+  Sarvam's detected language is remembered and passed to the brain
+  (`LunoBrainRequest.replyLanguageCode`) and the voice.
+- **Latency log**: `LunoTurnTimer` records every stage into `LatencyLog`;
+  **Option-click the menu bar icon** opens the debug panel (key down → first
+  partial, key up → final with the 300 ms target, brain, speech).
 - **Concurrency**: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`
   and Swift 6 strict concurrency. Timer/AppKit callbacks that fire on the main
-  run loop use `MainActor.assumeIsolated`.
+  run loop use `MainActor.assumeIsolated`. **Any closure an Apple API calls off
+  the main thread** (audio taps, `AVCaptureDevice.requestAccess`,
+  `SFSpeechRecognizer.requestAuthorization`, Network path handlers) must be
+  `@Sendable` or built in a `nonisolated` function: a closure written in
+  main-actor code is inferred main-actor and Swift 6 traps when it runs
+  elsewhere. Microphone audio reaches providers only through the nonisolated
+  `BuddyAudioBufferReceiver`.
 
 ### Current state of each stage
 
 | Stage | Now | Target |
 |-------|-----|--------|
-| Listening | Apple Speech (`AppleSpeechTranscriptionProvider`) | Sarvam realtime STT, Apple Speech as fallback |
+| Listening | Sarvam realtime STT + Apple Speech fallback, built and tested end to end against a mock Sarvam; needs the real Sarvam key | Measure real latency, tune |
 | Brain | `StubBrainProvider` (canned, offline) | Codex app-server → Bedrock → Gemini |
 | Speaking | macOS system voice (`SystemVoiceSpeechOutput`) | Sarvam Bulbul over WebSocket, system voice as fallback |
 | Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
@@ -113,19 +133,24 @@ applies the migrations to a throwaway local Postgres and runs
 | File | Lines | Purpose |
 |------|-------|---------|
 | `Luno/LunoApp.swift` | ~80 | Entry point. `CompanionAppDelegate` creates the menu bar panel, starts `CompanionManager`, handles `luno://` URLs, registers the login item (Release only). |
-| `Luno/CompanionManager.swift` | ~660 | Central state machine: permissions, hotkey transitions, the response pipeline, pointing, transient overlay, onboarding hint. |
+| `Luno/CompanionManager.swift` | ~760 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
 | `Luno/LunoBrain.swift` | ~120 | `LunoBrainProvider` protocol, `LunoBrainRouter` (priority-order fallback), `StubBrainProvider`. |
 | `Luno/LunoSpeechOutput.swift` | ~100 | `LunoSpeechOutput` protocol and `SystemVoiceSpeechOutput` (AVSpeechSynthesizer). |
-| `Luno/LunoTurnTimer.swift` | ~60 | Per-turn stage timing, logged under subsystem `in.luno.app`, category `latency`. |
-| `Luno/MenuBarPanelManager.swift` | ~250 | Status item (crescent moon icon) and the floating panel lifecycle. |
-| `Luno/CompanionPanelView.swift` | ~625 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, footer. |
-| `Luno/OverlayWindow.swift` | ~820 | Cursor overlay: cursor following, welcome text, waveform, spinner, bezier flight to pointed elements, multi-monitor. |
+| `Luno/LunoTurnTimer.swift` | ~70 | Per-turn stage timing, logged under subsystem `in.luno.app`, category `latency`, and recorded in `LatencyLog`. |
+| `Luno/LatencyLog.swift` | ~70 | Last 30 turns' stage offsets for the debug panel. |
+| `Luno/LatencyDebugPanel.swift` | ~150 | Option-click debug panel (listening engine + per-turn latency). |
+| `Luno/SarvamRealtimeProtocol.swift` | ~220 | Pure Sarvam protocol: speech modes, query params, client messages, event decoding, transcript assembly, reconnect backoff. |
+| `Luno/SarvamRealtimeTranscriptionProvider.swift` | ~600 | Warm `/stt` connection (network monitor, pings, backoff), ordered outbox, audio receiver, per-press session. |
+| `Luno/FallbackTranscriptionProvider.swift` | ~305 | Sarvam → Apple Speech failover with audio replay; `ListeningStatus`. |
+| `Luno/MenuBarPanelManager.swift` | ~275 | Status item (crescent moon icon), the floating panel lifecycle, Option-click → latency panel. |
+| `Luno/CompanionPanelView.swift` | ~680 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
+| `Luno/OverlayWindow.swift` | ~900 | Cursor overlay: cursor following, welcome text, waveform, spinner, live transcript bubble + fallback pill, bezier flight to pointed elements, multi-monitor. |
 | `Luno/CompanionResponseOverlay.swift` | ~220 | Response bubble and waveform views. |
 | `Luno/CompanionScreenCaptureUtility.swift` | ~130 | Multi-display JPEG screenshots via ScreenCaptureKit. |
-| `Luno/BuddyDictationManager.swift` | ~865 | Microphone capture, push-to-talk sessions, transcript finalization, audio levels. |
-| `Luno/BuddyTranscriptionProvider.swift` | ~40 | STT provider protocol and factory (Apple Speech today). |
-| `Luno/AppleSpeechTranscriptionProvider.swift` | ~150 | Apple Speech provider (fallback listener). |
-| `Luno/BuddyAudioConversionSupport.swift` | ~110 | PCM16 conversion and WAV helpers. |
+| `Luno/BuddyDictationManager.swift` | ~895 | Microphone capture (nonisolated tap), push-to-talk sessions, partial forwarding, transcript finalization, audio levels. |
+| `Luno/BuddyTranscriptionProvider.swift` | ~65 | STT provider/session protocols and the audio-thread `BuddyAudioBufferReceiver`. |
+| `Luno/AppleSpeechTranscriptionProvider.swift` | ~175 | Apple Speech provider (fallback listener). |
+| `Luno/BuddyAudioConversionSupport.swift` | ~125 | PCM16 conversion (audio thread) and WAV helpers. |
 | `Luno/GlobalPushToTalkShortcutMonitor.swift` | ~145 | Listen-only CGEvent tap for the hotkey. |
 | `Luno/WindowPositionManager.swift` | ~265 | Permission checks/prompts and window placement helpers. |
 | `Luno/DesignSystem.swift` | ~880 | `DS` design tokens (colors, radii, styles). |
@@ -142,6 +167,10 @@ applies the migrations to a throwaway local Postgres and runs
 | `worker/src/gemini.ts` | ~50 | `/gemini/chat`. |
 | `worker/src/usage.ts` | ~85 | `/usage`. |
 | `worker/test/local-auth-test.mjs` | ~215 | `npm run test:local`: fake Supabase + `wrangler dev`, checks every route's auth. |
+| `worker/test/stt-relay-e2e.mjs` | ~230 | Listening e2e orchestrator: fake Supabase + mock Sarvam + `wrangler dev` + the Swift harness. |
+| `scripts/stt-e2e/STTPipelineHarness.swift` | ~120 | Swift harness compiled with the app's STT/networking files; simulates cold, warm, dropped and reconnected presses. |
+| `scripts/test-stt-pipeline.sh` | ~30 | Builds the harness and runs the listening e2e test. |
+| `LunoTests/SarvamRealtimeProtocolTests.swift` | ~120 | Unit tests for decoding, assembly, messages, backoff. |
 | `supabase/migrations/20261129000000_init.sql` | ~185 | Tables + RLS. |
 | `scripts/check-secrets.sh` | ~100 | Fails on key-shaped strings or `.dev.vars`/`.env` in git; `--history` scans commits. |
 | `scripts/smoke-test-backend.sh` | ~95 | Tests the deployed Worker (unauth 401s, authenticated pings, `--live` provider calls). |
@@ -165,14 +194,15 @@ open Luno.xcodeproj
   from Launch Services and delete it
   (`lsregister -u <scratch>/Build/Products/Debug/Luno.app`): a registered
   stray copy can claim `luno://` links and swallow the sign-in callback.
+- Listening path end to end (Swift harness built from the app's real STT and
+  networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with
   `git config core.hooksPath .githooks`). Setup and keys: `docs/backend-setup.md`.
 - Latency logs: Xcode console, or Console.app filtered to subsystem `in.luno.app`.
-- Known non-blocking warnings: `onChange(of:perform:)` deprecation in
-  `OverlayWindow.swift`; Sendable warnings in `BuddyAudioConversionSupport.swift`
-  (the AVAudioConverter input block runs synchronously, so they are false positives).
+- Known non-blocking warning: `onChange(of:perform:)` deprecation in
+  `OverlayWindow.swift`.
 
 ## Code style & conventions
 

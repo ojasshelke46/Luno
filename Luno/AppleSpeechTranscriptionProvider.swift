@@ -57,8 +57,39 @@ final class AppleSpeechTranscriptionProvider: BuddyTranscriptionProvider {
     }
 }
 
+/// Feeds microphone audio into the Speech request from the audio thread.
+/// `SFSpeechAudioBufferRecognitionRequest.append` is safe to call from any
+/// thread; the lock only guards against appending after `endAudio()`.
+nonisolated private final class AppleSpeechAudioBufferReceiver: BuddyAudioBufferReceiver, @unchecked Sendable {
+    private let recognitionRequest: SFSpeechAudioBufferRecognitionRequest
+    private let lock = NSLock()
+    private var isAcceptingAudio = true
+
+    init(recognitionRequest: SFSpeechAudioBufferRecognitionRequest) {
+        self.recognitionRequest = recognitionRequest
+    }
+
+    func receiveAudioBuffer(_ audioBuffer: AVAudioPCMBuffer) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isAcceptingAudio else { return }
+        recognitionRequest.append(audioBuffer)
+    }
+
+    func stopAcceptingAudioAndEnd() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isAcceptingAudio else { return }
+        isAcceptingAudio = false
+        recognitionRequest.endAudio()
+    }
+}
+
 private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTranscriptionSession {
     let finalTranscriptFallbackDelaySeconds: TimeInterval = 1.8
+
+    var audioBufferReceiver: any BuddyAudioBufferReceiver { appleSpeechAudioBufferReceiver }
+    private let appleSpeechAudioBufferReceiver: AppleSpeechAudioBufferReceiver
 
     private let recognitionRequest: SFSpeechAudioBufferRecognitionRequest
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -76,7 +107,9 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
         onFinalTranscriptReady: @escaping (String) -> Void,
         onError: @escaping (Error) -> Void
     ) throws {
-        self.recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
+        let recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
+        self.recognitionRequest = recognitionRequest
+        self.appleSpeechAudioBufferReceiver = AppleSpeechAudioBufferReceiver(recognitionRequest: recognitionRequest)
         self.onTranscriptUpdate = onTranscriptUpdate
         self.onFinalTranscriptReady = onFinalTranscriptReady
         self.onError = onError
@@ -96,15 +129,10 @@ private final class AppleSpeechTranscriptionSession: NSObject, BuddyStreamingTra
         }
     }
 
-    func appendAudioBuffer(_ audioBuffer: AVAudioPCMBuffer) {
-        guard !hasRequestedFinalTranscript else { return }
-        recognitionRequest.append(audioBuffer)
-    }
-
     func requestFinalTranscript() {
         guard !hasRequestedFinalTranscript else { return }
         hasRequestedFinalTranscript = true
-        recognitionRequest.endAudio()
+        appleSpeechAudioBufferReceiver.stopAcceptingAudioAndEnd()
     }
 
     func cancel() {

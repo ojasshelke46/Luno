@@ -280,11 +280,11 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     /// rapid follow-up requests that arrive before macOS updates its cache.
     private var lastPermissionRequestCompletedAt: Date?
 
-    override init() {
-        let transcriptionProvider = BuddyTranscriptionProviderFactory.makeDefaultProvider()
+    init(transcriptionProvider: any BuddyTranscriptionProvider) {
         self.transcriptionProvider = transcriptionProvider
         self.transcriptionProviderDisplayName = transcriptionProvider.displayName
         super.init()
+        print("🎙️ Transcription: using \(transcriptionProvider.displayName)")
     }
 
     func updateContextualKeyterms(_ contextualKeyterms: [String]) {
@@ -521,7 +521,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             keyterms: buildTranscriptionKeyterms(),
             onTranscriptUpdate: { [weak self] transcriptText in
                 Task { @MainActor in
-                    self?.latestRecognizedText = transcriptText
+                    guard let self, !self.hasFinishedCurrentDictationSession else { return }
+                    self.latestRecognizedText = transcriptText
+                    // Live partials go to the UI (the cursor bubble) as they arrive.
+                    self.draftCallbacks?.updateDraftText(self.composeDraftText(withTranscribedText: transcriptText))
                 }
             },
             onFinalTranscriptReady: { [weak self] transcriptText in
@@ -549,14 +552,38 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let inputNode = audioEngine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
 
+        let microphoneTapBlock = Self.makeMicrophoneTapBlock(
+            audioBufferReceiver: activeTranscriptionSession.audioBufferReceiver,
+            onAudioPowerLevel: { [weak self] boostedLevel in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self?.applyAudioPowerLevel(boostedLevel)
+                    }
+                }
+            }
+        )
+
         inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            self?.activeTranscriptionSession?.appendAudioBuffer(buffer)
-            self?.updateAudioPowerLevel(from: buffer)
-        }
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat, block: microphoneTapBlock)
 
         audioEngine.prepare()
         try audioEngine.start()
+    }
+
+    /// Builds the microphone tap outside the main actor. AVAudioEngine calls
+    /// the tap on its realtime audio thread; a closure written inside this
+    /// main-actor class would be inferred main-actor isolated, and Swift 6
+    /// traps when such a closure runs off the main thread.
+    nonisolated private static func makeMicrophoneTapBlock(
+        audioBufferReceiver: any BuddyAudioBufferReceiver,
+        onAudioPowerLevel: @escaping @Sendable (Float) -> Void
+    ) -> AVAudioNodeTapBlock {
+        return { audioBuffer, _ in
+            audioBufferReceiver.receiveAudioBuffer(audioBuffer)
+            if let boostedLevel = boostedAudioPowerLevel(of: audioBuffer) {
+                onAudioPowerLevel(boostedLevel)
+            }
+        }
     }
 
     private func handleRecognitionError(_ error: Error) {
@@ -683,12 +710,13 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         return orderedKeyterms
     }
 
-    private func updateAudioPowerLevel(from audioBuffer: AVAudioPCMBuffer) {
-        guard let channelData = audioBuffer.floatChannelData else { return }
+    /// Loudness of one buffer, 0…1, computed on the audio thread.
+    nonisolated private static func boostedAudioPowerLevel(of audioBuffer: AVAudioPCMBuffer) -> Float? {
+        guard let channelData = audioBuffer.floatChannelData else { return nil }
 
         let channelSamples = channelData[0]
         let frameCount = Int(audioBuffer.frameLength)
-        guard frameCount > 0 else { return }
+        guard frameCount > 0 else { return nil }
 
         var summedSquares: Float = 0
         for sampleIndex in 0..<frameCount {
@@ -697,25 +725,23 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         }
 
         let rootMeanSquare = sqrt(summedSquares / Float(frameCount))
-        let boostedLevel = min(max(rootMeanSquare * 10.2, 0), 1)
+        return min(max(rootMeanSquare * 10.2, 0), 1)
+    }
 
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+    private func applyAudioPowerLevel(_ boostedLevel: Float) {
+        let smoothedAudioPowerLevel = max(
+            CGFloat(boostedLevel),
+            currentAudioPowerLevel * 0.72
+        )
+        currentAudioPowerLevel = smoothedAudioPowerLevel
 
-            let smoothedAudioPowerLevel = max(
-                CGFloat(boostedLevel),
-                self.currentAudioPowerLevel * 0.72
+        let now = Date()
+        if now.timeIntervalSince(lastRecordedAudioPowerSampleDate)
+            >= Self.recordedAudioPowerHistorySampleIntervalSeconds {
+            lastRecordedAudioPowerSampleDate = now
+            appendRecordedAudioPowerSample(
+                max(CGFloat(boostedLevel), Self.recordedAudioPowerHistoryBaselineLevel)
             )
-            self.currentAudioPowerLevel = smoothedAudioPowerLevel
-
-            let now = Date()
-            if now.timeIntervalSince(self.lastRecordedAudioPowerSampleDate)
-                >= Self.recordedAudioPowerHistorySampleIntervalSeconds {
-                self.lastRecordedAudioPowerSampleDate = now
-                self.appendRecordedAudioPowerSample(
-                    max(CGFloat(boostedLevel), Self.recordedAudioPowerHistoryBaselineLevel)
-                )
-            }
         }
     }
 
@@ -793,7 +819,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             return true
         case .notDetermined:
             let isGranted = await withCheckedContinuation { continuation in
-                AVCaptureDevice.requestAccess(for: .audio) { isGranted in
+                // @Sendable: AVFoundation calls this on a background queue,
+                // where a main-actor-inferred closure would trap under Swift 6.
+                AVCaptureDevice.requestAccess(for: .audio) { @Sendable isGranted in
                     continuation.resume(returning: isGranted)
                 }
             }
@@ -815,7 +843,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             return true
         case .notDetermined:
             let isGranted = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { authorizationStatus in
+                // @Sendable: called on a background queue (see above).
+                SFSpeechRecognizer.requestAuthorization { @Sendable authorizationStatus in
                     continuation.resume(returning: authorizationStatus == .authorized)
                 }
             }

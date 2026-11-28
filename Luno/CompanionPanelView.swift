@@ -419,7 +419,8 @@ struct CompanionPanelView: View {
                     // first attempt. If already denied, opens System Settings.
                     let status = AVCaptureDevice.authorizationStatus(for: .audio)
                     if status == .notDetermined {
-                        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+                        // @Sendable: called on a background queue (Swift 6 would trap otherwise).
+                        AVCaptureDevice.requestAccess(for: .audio) { @Sendable _ in }
                     } else {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                             NSWorkspace.shared.open(url)
@@ -534,8 +535,43 @@ struct CompanionPanelView: View {
         VStack(spacing: 2) {
             pipelineStatusRow(iconName: "brain", label: "Brain", value: companionManager.brainProviderDisplayName)
             pipelineStatusRow(iconName: "speaker.wave.2", label: "Voice", value: companionManager.speechOutputDisplayName)
-            pipelineStatusRow(iconName: "mic.badge.waveform", label: "Listening", value: companionManager.buddyDictationManager.transcriptionProviderDisplayName)
+            pipelineStatusRow(iconName: "mic.badge.waveform", label: "Listening", value: companionManager.listeningEngineDescription)
+            speechInputModeRow
         }
+    }
+
+    /// As spoken (Hinglish etc. kept as said) or translated to English for the
+    /// brain; the spoken language is remembered so replies use it.
+    private var speechInputModeRow: some View {
+        HStack {
+            HStack(spacing: 8) {
+                Image(systemName: "character.bubble")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .frame(width: 16)
+
+                Text("Speech")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(DS.Colors.textSecondary)
+            }
+
+            Spacer()
+
+            Picker("", selection: Binding(
+                get: { companionManager.speechInputMode },
+                set: { companionManager.setSpeechInputMode($0) }
+            )) {
+                ForEach(SpeechInputMode.allCases) { speechInputMode in
+                    Text(speechInputMode.displayName).tag(speechInputMode)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .fixedSize()
+            .pointerCursor()
+            .help("As spoken keeps mixed-language speech as you said it. Translate turns any Indian language into English for Luno, and Luno still answers in your language.")
+        }
+        .padding(.vertical, 4)
     }
 
     private func pipelineStatusRow(iconName: String, label: String, value: String) -> some View {

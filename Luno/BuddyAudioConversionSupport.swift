@@ -8,7 +8,10 @@
 import AVFoundation
 import Foundation
 
-final class BuddyPCM16AudioConverter {
+/// Converts microphone buffers to 16-bit mono PCM at a target sample rate.
+/// Runs on the realtime audio thread, so it is nonisolated; one instance must
+/// only be used from one thread at a time.
+nonisolated final class BuddyPCM16AudioConverter {
     private let targetAudioFormat: AVAudioFormat
     private var audioConverter: AVAudioConverter?
     private var currentInputFormatDescription: String?
@@ -44,18 +47,13 @@ final class BuddyPCM16AudioConverter {
             return nil
         }
 
-        var hasProvidedSourceBuffer = false
         var conversionError: NSError?
+        let oneShotSourceBuffer = OneShotAudioBufferSource(audioBuffer)
 
+        // AVAudioConverter calls this block synchronously inside convert(),
+        // asking for input until told there is none; hand over the buffer once.
         let conversionStatus = audioConverter.convert(to: outputBuffer, error: &conversionError) { _, outStatus in
-            if hasProvidedSourceBuffer {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-
-            hasProvidedSourceBuffer = true
-            outStatus.pointee = .haveData
-            return audioBuffer
+            oneShotSourceBuffer.nextBuffer(status: outStatus)
         }
 
         guard conversionStatus != .error else { return nil }
@@ -66,6 +64,27 @@ final class BuddyPCM16AudioConverter {
         guard byteCount > 0 else { return nil }
 
         return Data(bytes: pcmDataPointer, count: byteCount)
+    }
+}
+
+/// Gives AVAudioConverter one input buffer, then reports "no data". A class
+/// so the @Sendable input block can hold it without capturing a mutable var;
+/// it's only touched synchronously inside a single convert() call.
+nonisolated private final class OneShotAudioBufferSource: @unchecked Sendable {
+    private var remainingAudioBuffer: AVAudioPCMBuffer?
+
+    init(_ audioBuffer: AVAudioPCMBuffer) {
+        self.remainingAudioBuffer = audioBuffer
+    }
+
+    func nextBuffer(status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        guard let audioBuffer = remainingAudioBuffer else {
+            status.pointee = .noDataNow
+            return nil
+        }
+        remainingAudioBuffer = nil
+        status.pointee = .haveData
+        return audioBuffer
     }
 }
 

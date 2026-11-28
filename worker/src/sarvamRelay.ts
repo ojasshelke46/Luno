@@ -24,7 +24,7 @@ interface RelayTarget {
 export function speechToTextTarget(env: Env): RelayTarget {
   return {
     // Workers open outbound WebSockets with fetch(), which takes https://.
-    upstreamUrl: "https://api.sarvam.ai/speech-to-text-realtime/ws",
+    upstreamUrl: env.SARVAM_STT_UPSTREAM_URL ?? "https://api.sarvam.ai/speech-to-text-realtime/ws",
     allowedQueryParameters: new Set([
       "language_code",
       "model",
@@ -50,7 +50,7 @@ export function speechToTextTarget(env: Env): RelayTarget {
 
 export function textToSpeechTarget(env: Env): RelayTarget {
   return {
-    upstreamUrl: "https://api.sarvam.ai/text-to-speech/ws",
+    upstreamUrl: env.SARVAM_TTS_UPSTREAM_URL ?? "https://api.sarvam.ai/text-to-speech/ws",
     allowedQueryParameters: new Set(["model", "send_completion_event"]),
     allowedModels: new Set(["bulbul:v2", "bulbul:v3"]),
     defaultModel: env.SARVAM_TTS_DEFAULT_MODEL,

@@ -36,11 +36,14 @@ final class MenuBarPanelManager: NSObject {
     nonisolated(unsafe) private var panelContentSizeObserver: NSObjectProtocol?
 
     private let companionManager: CompanionManager
+    /// Option-click on the menu bar icon opens the latency debug panel.
+    private let latencyDebugPanelController: LatencyDebugPanelController
     private let panelWidth: CGFloat = 320
     private let panelHeight: CGFloat = 380
 
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
+        self.latencyDebugPanelController = LatencyDebugPanelController(listeningStatus: companionManager.listeningStatus)
         super.init()
         createStatusItem()
 
@@ -140,6 +143,10 @@ final class MenuBarPanelManager: NSObject {
     }
 
     @objc private func statusItemClicked() {
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            latencyDebugPanelController.toggle()
+            return
+        }
         if let panel, panel.isVisible {
             hidePanel()
         } else {

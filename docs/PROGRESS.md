@@ -61,6 +61,28 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - App and tests compile in Swift 6.
 - **Not yet done:** deploy, real sign-in and live provider calls. These need the accounts in `docs/backend-setup.md`.
 
+### Prompt 4 — Sarvam listening (built; tested end to end against a mock Sarvam)
+
+- **Sarvam realtime STT** behind `BuddyTranscriptionProvider`, through the Worker's `/stt`:
+  - manual endpointing: `speech_start` on key down, 40 ms PCM16 audio chunks, then `speech_end` + `flush` on key up
+  - **As spoken** (codemix) by default, with automatic language detection
+  - **Translate to English** as a panel setting; the detected language is remembered and passed to the brain and the voice
+- **Warm connection:** opened at launch and sign-in, kept warm for 10 minutes after each use with 20 s pings. Unexpected drops reconnect with backoff; Sarvam's idle close reconnects immediately.
+- **Automatic Apple Speech fallback** when you're signed out, offline, after a recent failure, or when Sarvam drops mid-press. The press's audio is replayed into Apple Speech, and a small "Apple Speech" pill shows at the cursor.
+- **Live partial transcripts** in a cursor bubble.
+- **LatencyLog** plus an **Option-click debug panel**: key down → first partial, key up → final (with the 300 ms target), brain and speech stages.
+- **Fixed three latent Swift 6 crashes.** The mic tap and both permission callbacks ran main-actor-inferred closures on background threads, which traps at runtime.
+- **Tests:**
+  - 11 protocol unit tests (27 checks, run standalone).
+  - `scripts/test-stt-pipeline.sh` — 22/22 checks. It runs the real Swift networking code through the real Worker relay to a mock Sarvam.
+    - Proves message order, that no audio is lost on a cold press, warm-socket reuse, the error path that triggers the fallback, and reconnect after a drop.
+    - Key-up → final was 64 ms locally (60 ms of that is mock Sarvam).
+- **Not yet verified:**
+  - real Sarvam (needs the key, and maybe realtime beta access)
+  - the real under-300 ms number
+  - Apple Speech replay on a real microphone
+  - the new UI on screen
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and stub reply, and record the baseline latency numbers here.
@@ -70,15 +92,21 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
    2. Deploy the Worker, add its secrets, and apply the migration.
    3. Set `LunoBackendBaseURL`.
    4. Test: sign in, then **Check backend** passes on every route, then `smoke-test-backend.sh --live`.
-4. **Per-user rate limiting** on the Worker (required before any public build).
-5. **Prompts 4–7:** Sarvam STT → Bulbul TTS → brain providers and Luno's own prompt → always-on voice.
-6. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
+4. **Prompt 4 live test:**
+   1. Hold the hotkey and say "Settings mein jaake dark mode on karo".
+   2. Check the partials, then Option-click the menu bar icon: key up → final should be under 300 ms.
+   3. If it isn't, look at the timeline: whether the socket was warm, and Sarvam's own finalize time.
+5. **Per-user rate limiting** on the Worker (required before any public build).
+6. **Prompts 5–7:** Bulbul TTS → brain providers and Luno's own prompt → always-on voice.
+7. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions
 
 - **Accounts and keys:** waiting on you for Cloudflare, Supabase (with Google OAuth) and Sarvam. AWS Bedrock and Gemini are optional for now.
 - **Sarvam model:** Sarvam now calls `saaras:v3-realtime` "legacy" and recommends `saaras:v4` on the same realtime socket. The stack rule says v3-realtime, so the Worker defaults to it and also allows v4. Switch? (v4 also supports keyterms.)
 - **Realtime STT beta:** Sarvam's realtime socket may need beta access on the account.
+- **Manual endpointing semantics:** Sarvam's docs build the message shapes from a schema without literal examples. If real Sarvam sends no final after `speech_end` + `flush`, the app still finishes 1.5 s after key-up using the last partial. The latency panel will show it, and the fix is in `SarvamRealtimeProtocol.swift`.
+- **Idle-connection cost:** the warm socket sends pings but no audio while idle. Check Sarvam's billing for open connections once the account exists.
 - **Bedrock auth:** uses a Bedrock API key (bearer token) because SigV4 signing isn't proven in Workers. AWS recommends long-term keys only for exploration. Move to short-lived credentials or a signing proxy before launch.
 - **Gemini free tier:** Google doesn't publish which models are free. Confirm `gemini-3.8-flash` in AI Studio's rate-limit view, or change `GEMINI_MODEL` in `wrangler.toml`.
 - **Codex app-server integration:** needs a design decision on how Luno finds and launches the user's Codex install and signs them in. HeyClicky's thread/turn/item method set is listed in spec §8.

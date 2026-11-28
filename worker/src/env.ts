@@ -11,6 +11,10 @@ export interface Env {
   BEDROCK_API_KEY?: string;
   GEMINI_API_KEY?: string;
 
+  /** Local tests only: point the relays at a mock Sarvam. Never set in production. */
+  SARVAM_STT_UPSTREAM_URL?: string;
+  SARVAM_TTS_UPSTREAM_URL?: string;
+
   // Plain vars (wrangler.toml)
   SARVAM_STT_DEFAULT_MODEL: string;
   SARVAM_TTS_DEFAULT_MODEL: string;
