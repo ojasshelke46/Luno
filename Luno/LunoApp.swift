@@ -51,11 +51,13 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         companionManager.stop()
     }
 
-    /// Handles luno:// links (for example from the website or a future
-    /// sign-in callback). For now every link simply opens the panel.
+    /// Handles luno:// links. luno://auth/callback finishes Google sign-in;
+    /// every link also opens the panel so the user sees the result.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
-            print("🌙 Luno: opened via URL \(url.absoluteString)")
+            let wasSignInCallback = companionManager.authManager.handleCallbackURL(url)
+            // Never log the callback URL itself: it carries a one-time sign-in code.
+            print("🌙 Luno: opened via \(wasSignInCallback ? "sign-in callback" : "URL \(url.absoluteString)")")
         }
         menuBarPanelManager?.showPanelFromExternalRequest()
     }

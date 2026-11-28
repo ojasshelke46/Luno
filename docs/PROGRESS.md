@@ -36,17 +36,51 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - no disassembler engine
 - **Logo received:** stored at [brand/luno-logo.png](brand/luno-logo.png). It's a white cursor arrow with a four-point sparkle, the "Luno" wordmark, and a blue-violet gradient background.
 
+### Prompt 3 — Backend and sign-in (built; waiting on accounts and keys)
+
+- **Worker routes** (`worker/`, Wrangler 4, TypeScript), each checking a Supabase JWT:
+  - `WS /stt` → Sarvam realtime STT
+  - `WS /tts` → Sarvam Bulbul TTS
+  - `POST /bedrock/chat` → Claude on Bedrock, streamed as SSE, with a refusal fallback to Opus 4.8
+  - `POST /gemini/chat` → Gemini, streamed as SSE
+  - `POST /usage` → `usage_events`
+- **Sign-in routes** `/auth/*` keep the Supabase URL and key out of the app.
+- **Ping mode** (`X-Luno-Ping: 1`) proves auth on every route without calling any provider.
+- **Per-stage timing logs** for every route.
+- **Supabase migration:** `profiles`, `usage_events`, `routines`, `connections`, with RLS on all four.
+- **App side:**
+  - `BackendClient` (every network call), `AuthManager` (Google sign-in with PKCE through the browser to `luno://auth/callback`, session in the Keychain, token refresh) and `KeychainStore`
+  - an Account section in the panel with **Sign in with Google**, **Check backend**, and **Copy token** (Debug builds only)
+  - the Worker connection is warmed up at launch
+- **Secrets:** `scripts/check-secrets.sh`, run as a pre-commit hook (`.githooks/`), plus `--history` mode.
+  - The upstream import commit `e71105c` is allow-listed. It holds the original author's PostHog key, not a Luno key.
+- **Tests run:**
+  - `npm run test:local` — 29/29 pass: auth, issuer, expiry, forged keys, every route's ping, the usage insert under RLS, and the PKCE redirect.
+  - `scripts/test-supabase-schema.sh` — 20/20 RLS checks pass.
+  - Planted-key fixture for `check-secrets.sh` — all caught, including in history.
+  - App and tests compile in Swift 6.
+- **Not yet done:** deploy, real sign-in and live provider calls. These need the accounts in `docs/backend-setup.md`.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and stub reply, and record the baseline latency numbers here.
 2. **Brand:** rebuild the app icon and the menu bar template icon from the pointer + sparkle mark. This needs the mark on its own, ideally as SVG, because the PNG has a textured background and no transparency. Pick panel accent colours from the logo's gradient.
-3. **Prompt 3:** backend. Create the Cloudflare and Supabase accounts (needs your OK), deploy the worker with auth on every route except `/health`, add `luno://` sign-in and Keychain token storage.
-4. **Prompts 4–7:** Sarvam STT → Bulbul TTS → brain providers and Luno's own prompt → always-on voice.
-5. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
+3. **Finish prompt 3:**
+   1. You create the Cloudflare, Supabase and Sarvam accounts ([backend-setup.md](backend-setup.md)).
+   2. Deploy the Worker, add its secrets, and apply the migration.
+   3. Set `LunoBackendBaseURL`.
+   4. Test: sign in, then **Check backend** passes on every route, then `smoke-test-backend.sh --live`.
+4. **Per-user rate limiting** on the Worker (required before any public build).
+5. **Prompts 4–7:** Sarvam STT → Bulbul TTS → brain providers and Luno's own prompt → always-on voice.
+6. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions
 
-- **Accounts:** no Cloudflare, Supabase, Sarvam, AWS or Gemini accounts or keys yet. These need your go-ahead to create.
+- **Accounts and keys:** waiting on you for Cloudflare, Supabase (with Google OAuth) and Sarvam. AWS Bedrock and Gemini are optional for now.
+- **Sarvam model:** Sarvam now calls `saaras:v3-realtime` "legacy" and recommends `saaras:v4` on the same realtime socket. The stack rule says v3-realtime, so the Worker defaults to it and also allows v4. Switch? (v4 also supports keyterms.)
+- **Realtime STT beta:** Sarvam's realtime socket may need beta access on the account.
+- **Bedrock auth:** uses a Bedrock API key (bearer token) because SigV4 signing isn't proven in Workers. AWS recommends long-term keys only for exploration. Move to short-lived credentials or a signing proxy before launch.
+- **Gemini free tier:** Google doesn't publish which models are free. Confirm `gemini-3.8-flash` in AI Studio's rate-limit view, or change `GEMINI_MODEL` in `wrangler.toml`.
 - **Codex app-server integration:** needs a design decision on how Luno finds and launches the user's Codex install and signs them in. HeyClicky's thread/turn/item method set is listed in spec §8.
 - **Luno's own license:** proprietary or open source. Not yet decided.
 - **HeyClicky's licence terms:** check its EULA on reverse engineering before you rely on the spec commercially. The spec is static, behaviour-only and contains no HeyClicky code, prompts or assets.

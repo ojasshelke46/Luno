@@ -16,6 +16,7 @@ import SwiftUI
 
 extension Notification.Name {
     static let lunoDismissPanel = Notification.Name("lunoDismissPanel")
+    static let lunoPanelContentSizeChanged = Notification.Name("lunoPanelContentSizeChanged")
 }
 
 /// Custom NSPanel subclass that can become the key window even with
@@ -32,6 +33,7 @@ final class MenuBarPanelManager: NSObject {
     // remove them, which Swift 6 otherwise forbids for these types.
     nonisolated(unsafe) private var clickOutsideMonitor: Any?
     nonisolated(unsafe) private var dismissPanelObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var panelContentSizeObserver: NSObjectProtocol?
 
     private let companionManager: CompanionManager
     private let panelWidth: CGFloat = 320
@@ -52,6 +54,17 @@ final class MenuBarPanelManager: NSObject {
                 self?.hidePanel()
             }
         }
+
+        panelContentSizeObserver = NotificationCenter.default.addObserver(
+            forName: .lunoPanelContentSizeChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.panel, panel.isVisible else { return }
+                self.positionPanelBelowStatusItem()
+            }
+        }
     }
 
     deinit {
@@ -59,6 +72,9 @@ final class MenuBarPanelManager: NSObject {
             NSEvent.removeMonitor(monitor)
         }
         if let observer = dismissPanelObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = panelContentSizeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }

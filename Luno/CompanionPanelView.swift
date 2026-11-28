@@ -49,6 +49,15 @@ struct CompanionPanelView: View {
             }
 
             Spacer()
+                .frame(height: 16)
+
+            AccountSectionView(
+                authManager: companionManager.authManager,
+                backendClient: companionManager.backendClient
+            )
+            .padding(.horizontal, 16)
+
+            Spacer()
                 .frame(height: 12)
 
             Divider()
@@ -61,6 +70,15 @@ struct CompanionPanelView: View {
         }
         .frame(width: 320)
         .background(panelBackground)
+        .background(
+            // Report height changes (permissions granted, backend check
+            // results) so the panel can re-anchor under the menu bar icon.
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height) {
+                    NotificationCenter.default.post(name: .lunoPanelContentSizeChanged, object: nil)
+                }
+            }
+        )
     }
 
     // MARK: - Header

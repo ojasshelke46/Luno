@@ -57,6 +57,17 @@ final class CompanionManager: ObservableObject {
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
     let overlayWindowManager = OverlayWindowManager()
 
+    /// Every network call goes through this client to Luno's Worker.
+    let backendClient: BackendClient
+    /// Google sign-in and the Keychain-stored session; supplies tokens to `backendClient`.
+    let authManager: AuthManager
+
+    init() {
+        let backendClient = BackendClient()
+        self.backendClient = backendClient
+        self.authManager = AuthManager(backendClient: backendClient)
+    }
+
     /// Real providers (Codex app-server, Bedrock, Gemini) get added here in
     /// priority order as they are built. See LunoBrain.swift.
     private let brainRouter = LunoBrainRouter(providersInPriorityOrder: [
@@ -134,6 +145,8 @@ final class CompanionManager: ObservableObject {
         refreshAllPermissions()
         print("🔑 Luno start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
         print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
+        // Open the TLS connection to the Worker now, so the first real request is fast.
+        backendClient.warmUpConnection()
         startPermissionPolling()
         bindVoiceStateObservation()
         bindAudioPowerLevel()

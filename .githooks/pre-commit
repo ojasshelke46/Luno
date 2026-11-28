@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Blocks a commit that would put a key or token into git.
+# Enabled per clone with: git config core.hooksPath .githooks
+exec "$(git rev-parse --show-toplevel)/scripts/check-secrets.sh"

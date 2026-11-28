@@ -20,7 +20,10 @@ Luno/              Swift app source (menu bar panel, cursor overlay, voice pipel
 LunoTests/         Unit tests (⌘U)
 LunoUITests/       UI tests
 worker/            Cloudflare Worker, the only place API keys live
+supabase/          Database schema (migrations) and row-level-security tests
+scripts/           check-secrets, backend smoke test, schema test
 docs/PROGRESS.md   What's done, what's next, blockers
+docs/backend-setup.md  Account sign-up steps and how keys are added
 CLAUDE.md          Rules and architecture for contributors and AI agents
 ```
 

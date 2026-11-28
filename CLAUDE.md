@@ -18,8 +18,11 @@ These rules apply to every change, by every agent, in every session.
    branding, analytics, assets and backend URLs have been removed and must not
    come back.
 2. **No secrets in the app.** Every key lives on our Cloudflare Worker as a
-   secret. The app binary, Info.plist, and repo contain no API keys, tokens or
-   private URLs. Nothing goes in `worker/.dev.vars` that gets committed.
+   secret (`npx wrangler secret put`). The app binary, Info.plist, and repo
+   contain no API keys or tokens. The app knows only the public Worker URL
+   (which answers signed-in users only); it never holds the Supabase URL or
+   key. `worker/.dev.vars` is git-ignored. `scripts/check-secrets.sh` runs as
+   a pre-commit hook and must pass.
 3. **Stack.** Do not swap a component without asking.
    - App: Swift 6 (language mode 6) + SwiftUI/AppKit, macOS 14.2+
    - Listening: Sarvam realtime speech-to-text (`saaras:v3-realtime`, codemix mode)
@@ -53,6 +56,14 @@ These rules apply to every change, by every agent, in every session.
 - **Pointing**: the brain ends its reply with `[POINT:x,y:label:screenN]` or
   `[POINT:none]`. `CompanionManager.parsePointingCoordinates` strips the tag
   before speaking and maps screenshot pixels to global screen points.
+- **Networking**: every call goes through `BackendClient` (one long-lived
+  `URLSession`) to the Worker. `AuthManager` supplies the access token and
+  refreshes it; on a 401 the client refreshes once and retries.
+- **Sign-in**: Google via Supabase, OAuth + PKCE. The app opens the Worker's
+  `/auth/authorize` in the default browser; Supabase redirects to
+  `luno://auth/callback?code=…`; `CompanionAppDelegate` hands that URL to
+  `AuthManager`, which exchanges it at `/auth/token`. The session is stored in
+  the Keychain (`in.luno.app.auth`).
 - **Concurrency**: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`
   and Swift 6 strict concurrency. Timer/AppKit callbacks that fire on the main
   run loop use `MainActor.assumeIsolated`.
@@ -64,13 +75,38 @@ These rules apply to every change, by every agent, in every session.
 | Listening | Apple Speech (`AppleSpeechTranscriptionProvider`) | Sarvam realtime STT, Apple Speech as fallback |
 | Brain | `StubBrainProvider` (canned, offline) | Codex app-server → Bedrock → Gemini |
 | Speaking | macOS system voice (`SystemVoiceSpeechOutput`) | Sarvam Bulbul over WebSocket, system voice as fallback |
-| Backend | `worker/` skeleton: `/health` + 501 stubs | Worker routes + Supabase auth |
+| Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
 
 ### Cloudflare Worker (`worker/`)
 
-The app never calls a provider directly with a key. Planned routes are listed
-at the top of `worker/src/index.ts`. Every route except `/health` must be
-authenticated (Supabase JWT) and rate-limited before any public build.
+The app never calls a provider directly with a key.
+
+| Route | Auth | Does |
+|-------|------|------|
+| `GET /health` | none | liveness / connection warm-up |
+| `GET /auth/authorize`, `POST /auth/token`, `/auth/refresh`, `/auth/logout` | none (they issue the JWT) | Supabase Auth proxy; adds the publishable key server-side |
+| `WS /stt` | Supabase JWT | relay to Sarvam realtime STT (`speech-to-text-realtime/ws`), allow-listed query params |
+| `WS /tts` | Supabase JWT | relay to Sarvam Bulbul streaming TTS (`text-to-speech/ws`) |
+| `POST /bedrock/chat` | Supabase JWT | Claude on Bedrock (bedrock-mantle) streamed as SSE, refusal fallback middleware |
+| `POST /gemini/chat` | Supabase JWT | Gemini `streamGenerateContent` SSE passthrough |
+| `POST /usage` | Supabase JWT | insert into `usage_events` with the user's own token (RLS applies) |
+
+- JWTs are verified against the project's JWKS (issuer `<SUPABASE_URL>/auth/v1`,
+  audience `authenticated`); the legacy HS256 secret is not accepted.
+- `X-Luno-Ping: 1` on any protected route returns right after the JWT check
+  (no provider call) with `provider_configured`. The app's **Check backend**
+  button and `scripts/smoke-test-backend.sh` use it.
+- Models are pinned server-side in `wrangler.toml` vars; the app can't choose them.
+- Every route logs per-stage timing (`kind: "timing"`) — see `wrangler tail`.
+- Still required before a public build: per-user rate limiting.
+
+### Supabase (`supabase/`)
+
+`supabase/migrations/` holds the schema: `profiles` (auto-created on sign-up),
+`usage_events` (append-only), `routines`, `connections` (no tokens; backend
+creates rows). RLS is on for every table. `scripts/test-supabase-schema.sh`
+applies the migrations to a throwaway local Postgres and runs
+`supabase/tests/rls-test.sql`; run it after any schema change.
 
 ## Key files
 
@@ -94,7 +130,22 @@ authenticated (Supabase JWT) and rate-limited before any public build.
 | `Luno/WindowPositionManager.swift` | ~265 | Permission checks/prompts and window placement helpers. |
 | `Luno/DesignSystem.swift` | ~880 | `DS` design tokens (colors, radii, styles). |
 | `Luno/AppBundleConfiguration.swift` | ~30 | Reads values from the app's Info.plist. |
-| `worker/src/index.ts` | ~55 | Cloudflare Worker skeleton. |
+| `Luno/BackendClient.swift` | ~335 | The only network client: Worker URL config, authorized requests with 401 refresh-retry, SSE streaming, WebSockets, usage, route pings, warm-up. |
+| `Luno/AuthManager.swift` | ~300 | Google sign-in (PKCE via browser + `luno://auth/callback`), Keychain session, single-flight token refresh, sign-out. |
+| `Luno/KeychainStore.swift` | ~80 | Generic-password Keychain wrapper. |
+| `Luno/AccountSectionView.swift` | ~180 | Panel account block: sign in/out, Check backend results, Debug-only Copy token. |
+| `worker/src/index.ts` | ~105 | Router, ping handling, error envelope. |
+| `worker/src/auth.ts` | ~60 | Supabase JWT verification via JWKS. |
+| `worker/src/supabaseAuthProxy.ts` | ~105 | `/auth/*` routes. |
+| `worker/src/sarvamRelay.ts` | ~160 | WebSocket relay for `/stt` and `/tts`. |
+| `worker/src/bedrock.ts` | ~115 | `/bedrock/chat`. |
+| `worker/src/gemini.ts` | ~50 | `/gemini/chat`. |
+| `worker/src/usage.ts` | ~85 | `/usage`. |
+| `worker/test/local-auth-test.mjs` | ~215 | `npm run test:local`: fake Supabase + `wrangler dev`, checks every route's auth. |
+| `supabase/migrations/20261129000000_init.sql` | ~185 | Tables + RLS. |
+| `scripts/check-secrets.sh` | ~100 | Fails on key-shaped strings or `.dev.vars`/`.env` in git; `--history` scans commits. |
+| `scripts/smoke-test-backend.sh` | ~95 | Tests the deployed Worker (unauth 401s, authenticated pings, `--live` provider calls). |
+| `scripts/test-supabase-schema.sh` | ~40 | Schema + RLS test on a throwaway local Postgres. |
 
 ## Build & run
 
@@ -110,7 +161,14 @@ open Luno.xcodeproj
   writes to Xcode's DerivedData re-signs the app and can invalidate those grants.
   Agents may compile-check with
   `xcodebuild ... -derivedDataPath <scratch dir> CODE_SIGNING_ALLOWED=NO build`
-  as long as they never launch that build.
+  as long as they never launch that build, **and** afterwards unregister it
+  from Launch Services and delete it
+  (`lsregister -u <scratch>/Build/Products/Debug/Luno.app`): a registered
+  stray copy can claim `luno://` links and swallow the sign-in callback.
+- Backend checks: `cd worker && npm run typecheck && npm run test:local`;
+  schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
+  (also the pre-commit hook — enable per clone with
+  `git config core.hooksPath .githooks`). Setup and keys: `docs/backend-setup.md`.
 - Latency logs: Xcode console, or Console.app filtered to subsystem `in.luno.app`.
 - Known non-blocking warnings: `onChange(of:perform:)` deprecation in
   `OverlayWindow.swift`; Sendable warnings in `BuddyAudioConversionSupport.swift`

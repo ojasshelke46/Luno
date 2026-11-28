@@ -9,3 +9,4 @@ coding-plans/
 xcuserdata/
 DerivedData/
 *.dSYM
+worker/.wrangler/
