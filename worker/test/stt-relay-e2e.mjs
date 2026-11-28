@@ -12,9 +12,7 @@
 //
 // Run: scripts/test-stt-pipeline.sh  (compiles the harness, then runs this)
 
-import { spawn } from "node:child_process";
-import { createServer } from "node:http";
-import { SignJWT, exportJWK, generateKeyPair } from "jose";
+import { runRelayHarness, TEST_SARVAM_KEY } from "./relay-harness.mjs";
 import { WebSocketServer } from "ws";
 
 const harnessPath = process.argv[2];
@@ -24,33 +22,9 @@ if (!harnessPath) {
 }
 
 const WORKER_PORT = 8798;
-const TEST_SARVAM_KEY = "local-test-sarvam-key"; // check-secrets: allow
 const FINAL_TEXT = "Settings में जाके dark mode on करो";
 /** Pretend Sarvam needs this long to finalize after flush. */
 const MOCK_FINALIZE_DELAY_MS = 60;
-
-// --- Fake Supabase (JWKS only) -------------------------------------------
-
-const { publicKey, privateKey } = await generateKeyPair("ES256");
-const publicJwk = { ...(await exportJWK(publicKey)), kid: "e2e-key", alg: "ES256", use: "sig" };
-const fakeSupabase = createServer((request, response) => {
-  if (request.url === "/auth/v1/.well-known/jwks.json") {
-    response.writeHead(200, { "content-type": "application/json" });
-    return response.end(JSON.stringify({ keys: [publicJwk] }));
-  }
-  response.writeHead(404);
-  response.end();
-});
-await new Promise((resolve) => fakeSupabase.listen(0, "127.0.0.1", resolve));
-const fakeSupabaseUrl = `http://127.0.0.1:${fakeSupabase.address().port}`;
-const accessToken = await new SignJWT({ role: "authenticated", email: "e2e@example.com" })
-  .setProtectedHeader({ alg: "ES256", kid: "e2e-key" })
-  .setSubject("11111111-2222-3333-4444-555555555555")
-  .setIssuer(`${fakeSupabaseUrl}/auth/v1`)
-  .setAudience("authenticated")
-  .setIssuedAt()
-  .setExpirationTime("1h")
-  .sign(privateKey);
 
 // --- Mock Sarvam realtime STT --------------------------------------------
 
@@ -120,23 +94,6 @@ mockSarvam.on("connection", (socket, request) => {
 await new Promise((resolve) => mockSarvam.on("listening", resolve));
 const mockSarvamUrl = `http://127.0.0.1:${mockSarvam.address().port}/speech-to-text-realtime/ws`;
 
-// --- Worker ----------------------------------------------------------------
-
-const wrangler = spawn(
-  "npx",
-  [
-    "wrangler", "dev", "--port", String(WORKER_PORT), "--ip", "127.0.0.1",
-    "--var", `SUPABASE_URL:${fakeSupabaseUrl}`,
-    "--var", "SUPABASE_PUBLISHABLE_KEY:local-test-publishable-key",
-    "--var", `SARVAM_API_KEY:${TEST_SARVAM_KEY}`,
-    "--var", `SARVAM_STT_UPSTREAM_URL:${mockSarvamUrl}`,
-  ],
-  { env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, stdio: ["ignore", "pipe", "pipe"] },
-);
-let wranglerOutput = "";
-wrangler.stdout.on("data", (chunk) => (wranglerOutput += chunk));
-wrangler.stderr.on("data", (chunk) => (wranglerOutput += chunk));
-
 let failures = 0;
 function check(description, condition, detail = "") {
   console.log(`${condition ? "PASS" : "FAIL"}  ${description}${condition ? "" : `  ${detail}`}`);
@@ -144,24 +101,8 @@ function check(description, condition, detail = "") {
 }
 
 try {
-  let workerReady = false;
-  for (let attempt = 0; attempt < 120 && !workerReady; attempt += 1) {
-    try { workerReady = (await fetch(`http://127.0.0.1:${WORKER_PORT}/health`)).ok; } catch {}
-    if (!workerReady) await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-  if (!workerReady) throw new Error(`wrangler dev did not start:\n${wranglerOutput}`);
-
-  // --- Run the Swift harness ---
-  const harnessOutput = await new Promise((resolve, reject) => {
-    const harness = spawn(harnessPath, [], {
-      env: { ...process.env, LUNO_E2E_BASE_URL: `http://127.0.0.1:${WORKER_PORT}`, LUNO_E2E_ACCESS_TOKEN: accessToken },
-    });
-    let output = "";
-    harness.stdout.on("data", (chunk) => (output += chunk));
-    harness.stderr.on("data", (chunk) => (output += chunk));
-    harness.on("close", () => resolve(output));
-    harness.on("error", reject);
-    setTimeout(() => { harness.kill(); reject(new Error(`harness timed out:\n${output}`)); }, 30_000);
+  const harnessOutput = await runRelayHarness({
+    harnessPath, port: WORKER_PORT, mockSarvamUrl, upstreamVariable: "SARVAM_STT_UPSTREAM_URL",
   });
   const pressResults = harnessOutput.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
   const [coldPress, warmPress] = [pressResults.find((r) => r.press === "cold"), pressResults.find((r) => r.press === "warm")];
@@ -229,9 +170,7 @@ try {
   failures += 1;
   console.error(error);
 } finally {
-  wrangler.kill("SIGINT");
   mockSarvam.close();
-  fakeSupabase.close();
 }
 
 console.log(failures === 0 ? "\nAll listening-path checks passed." : `\n${failures} check(s) failed.`);

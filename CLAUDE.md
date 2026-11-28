@@ -75,9 +75,17 @@ These rules apply to every change, by every agent, in every session.
   bubble. Speech setting: **As spoken** (codemix) or **Translate to English**;
   Sarvam's detected language is remembered and passed to the brain
   (`LunoBrainRequest.replyLanguageCode`) and the voice.
+- **Speaking** (`LunoSpeechOutput`): each complete sentence from the brain goes
+  straight to `SarvamTTSPlayer` on the warm authenticated `/tts` socket.
+  It queues 24 kHz PCM in sentence order and caches short phrases by model,
+  speaker, language and text. Settings retain one voice per model. Bulbul v2
+  is the requested default. Enable **Use Bulbul v3** for a currently supported
+  Sarvam model. Unsupported languages, rejected models and mid-reply failures
+  switch to the system voice. Key down cancels queued speech and starts a new
+  press. Key up plays an original synthesized two-note acknowledgment.
 - **Latency log**: `LunoTurnTimer` records every stage into `LatencyLog`;
   **Option-click the menu bar icon** opens the debug panel (key down → first
-  partial, key up → final with the 300 ms target, brain, speech).
+  partial, key up → final with the 300 ms target, and key up → first answer audio with the 1 s target).
 - **Concurrency**: the app target uses `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor`
   and Swift 6 strict concurrency. Timer/AppKit callbacks that fire on the main
   run loop use `MainActor.assumeIsolated`. **Any closure an Apple API calls off
@@ -94,7 +102,7 @@ These rules apply to every change, by every agent, in every session.
 |-------|-----|--------|
 | Listening | Sarvam realtime STT + Apple Speech fallback, built and tested end to end against a mock Sarvam; needs the real Sarvam key | Measure real latency, tune |
 | Brain | `StubBrainProvider` (canned, offline) | Codex app-server → Bedrock → Gemini |
-| Speaking | macOS system voice (`SystemVoiceSpeechOutput`) | Sarvam Bulbul over WebSocket, system voice as fallback |
+| Speaking | Sarvam Bulbul sentence streaming, short-phrase cache, barge-in and macOS fallback | Measure live signed-in hotkey latency |
 | Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
 
 ### Cloudflare Worker (`worker/`)
@@ -116,7 +124,7 @@ The app never calls a provider directly with a key.
 - `X-Luno-Ping: 1` on any protected route returns right after the JWT check
   (no provider call) with `provider_configured`. The app's **Check backend**
   button and `scripts/smoke-test-backend.sh` use it.
-- Models are pinned server-side in `wrangler.toml` vars; the app can't choose them.
+- Brain models are pinned server-side. The speech routes validate client model choices against their allowlists and use the defaults in `wrangler.toml` when omitted.
 - Every route logs per-stage timing (`kind: "timing"`) — see `wrangler tail`.
 - Still required before a public build: per-user rate limiting.
 
@@ -133,9 +141,13 @@ applies the migrations to a throwaway local Postgres and runs
 | File | Lines | Purpose |
 |------|-------|---------|
 | `Luno/LunoApp.swift` | ~80 | Entry point. `CompanionAppDelegate` creates the menu bar panel, starts `CompanionManager`, handles `luno://` URLs, registers the login item (Release only). |
-| `Luno/CompanionManager.swift` | ~760 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
+| `Luno/CompanionManager.swift` | ~810 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
 | `Luno/LunoBrain.swift` | ~120 | `LunoBrainProvider` protocol, `LunoBrainRouter` (priority-order fallback), `StubBrainProvider`. |
-| `Luno/LunoSpeechOutput.swift` | ~100 | `LunoSpeechOutput` protocol and `SystemVoiceSpeechOutput` (AVSpeechSynthesizer). |
+| `Luno/LunoSpeechOutput.swift` | ~140 | Routes streamed sentences to Sarvam or the system synthesizer and manages fallback and cancellation. |
+| `Luno/SarvamTTSPlayer.swift` | ~560 | Warm WebSocket, ordered synthesis and playback, progress timeout and bounded phrase cache. |
+| `Luno/SarvamVoiceCatalog.swift` | ~180 | Model-specific speakers and saved settings, language mapping, wire frames and cache keys. |
+| `Luno/SpeechAudioOutput.swift` | ~205 | Core Audio playback, first rendered audio notification and the original release chime. |
+| `Luno/SpeechSentenceChunker.swift` | ~75 | Incremental sentence boundaries and split pointing-tag suppression. |
 | `Luno/LunoTurnTimer.swift` | ~70 | Per-turn stage timing, logged under subsystem `in.luno.app`, category `latency`, and recorded in `LatencyLog`. |
 | `Luno/LatencyLog.swift` | ~70 | Last 30 turns' stage offsets for the debug panel. |
 | `Luno/LatencyDebugPanel.swift` | ~150 | Option-click debug panel (listening engine + per-turn latency). |
@@ -143,7 +155,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/SarvamRealtimeTranscriptionProvider.swift` | ~600 | Warm `/stt` connection (network monitor, pings, backoff), ordered outbox, audio receiver, per-press session. |
 | `Luno/FallbackTranscriptionProvider.swift` | ~305 | Sarvam → Apple Speech failover with audio replay; `ListeningStatus`. |
 | `Luno/MenuBarPanelManager.swift` | ~275 | Status item (crescent moon icon), the floating panel lifecycle, Option-click → latency panel. |
-| `Luno/CompanionPanelView.swift` | ~680 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
+| `Luno/CompanionPanelView.swift` | ~705 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
 | `Luno/OverlayWindow.swift` | ~900 | Cursor overlay: cursor following, welcome text, waveform, spinner, live transcript bubble + fallback pill, bezier flight to pointed elements, multi-monitor. |
 | `Luno/CompanionResponseOverlay.swift` | ~220 | Response bubble and waveform views. |
 | `Luno/CompanionScreenCaptureUtility.swift` | ~130 | Multi-display JPEG screenshots via ScreenCaptureKit. |
@@ -167,8 +179,13 @@ applies the migrations to a throwaway local Postgres and runs
 | `worker/src/gemini.ts` | ~50 | `/gemini/chat`. |
 | `worker/src/usage.ts` | ~85 | `/usage`. |
 | `worker/test/local-auth-test.mjs` | ~215 | `npm run test:local`: fake Supabase + `wrangler dev`, checks every route's auth. |
-| `worker/test/stt-relay-e2e.mjs` | ~230 | Listening e2e orchestrator: fake Supabase + mock Sarvam + `wrangler dev` + the Swift harness. |
+| `worker/test/stt-relay-e2e.mjs` | ~160 | Listening e2e orchestrator: fake Supabase + mock Sarvam + `wrangler dev` + the Swift harness. |
 | `scripts/stt-e2e/STTPipelineHarness.swift` | ~120 | Swift harness compiled with the app's STT/networking files; simulates cold, warm, dropped and reconnected presses. |
+| `worker/test/relay-harness.mjs` | ~80 | Shared local Worker, fake Supabase JWKS and Swift harness runner. |
+| `worker/test/tts-relay-e2e.mjs` | ~80 | Mock synthesis, per-model rejection and assertions on the relay traffic. |
+| `scripts/tts-e2e/TTSPipelineHarness.swift` | ~125 | Exercises release latency, playback, barge-in, cached repeats and the native fallback. |
+| `scripts/test-tts-pipeline.sh` | ~10 | Builds and runs the speaking test on a Mac with audio output. |
+| `worker/test/sarvam-tts-probe.mjs` | ~50 | Live signed-in Worker probe measuring synthesis frames after flush. |
 | `scripts/test-stt-pipeline.sh` | ~30 | Builds the harness and runs the listening e2e test. |
 | `LunoTests/SarvamRealtimeProtocolTests.swift` | ~120 | Unit tests for decoding, assembly, messages, backoff. |
 | `supabase/migrations/20261129000000_init.sql` | ~185 | Tables + RLS. |
@@ -196,6 +213,7 @@ open Luno.xcodeproj
   stray copy can claim `luno://` links and swallow the sign-in callback.
 - Listening path end to end (Swift harness built from the app's real STT and
   networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
+- Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with

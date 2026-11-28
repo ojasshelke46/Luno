@@ -98,6 +98,14 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - Switched partials to `stream_type=fast`: first partial ~0.4 s after speech began vs ~1.07 s on balanced, with the same finals.
 - **Still to do:** Cloudflare login and deploy, and enabling Google sign-in in Supabase.
 
+### Prompt 5 — Streamed replies and interruptible speech
+
+- Completed sentences go to the authenticated Worker’s warm `/tts` socket while the brain continues streaming. The player queues 24 kHz PCM in order and reuses short phrases from a bounded memory and disk cache.
+- The panel remembers the voice for each model and uses the detected spoken language. Bulbul v2 remains the requested default. The **Use Bulbul v3** switch enables the supported model. Rejection, disconnection and synthesis stalls switch unfinished sentences to the macOS voice. [Sarvam model availability](https://docs.sarvam.ai/api/api-guides-tutorials/text-to-speech/how-to/choose-a-model)
+- A new press stops playback and discards queued audio. Release plays Luno’s original 135 ms chime. The Option-click latency panel measures from key release through first *answer* playback, independently of the chime.
+- `scripts/test-tts-pipeline.sh` measured **575–590 ms** across three local runs with a simulated release, a 150 ms allowance for transcription and capture, the streaming stub brain, a real local Worker, a mock Sarvam service and Mac audio output. The playback node stopped in **2.5 ms** in the measured interruption. Model rejection exercised the real system synthesizer. A later empty audio response handed only the unfinished sentence to fallback. The listening harness, Worker auth checks, TypeScript check and unsigned Xcode build-for-testing also passed.
+- Still open: measure physical hotkey-to-speaker latency on the signed app once an authenticated deployed Worker is configured. Test with Bulbul v3 and check the first-audio timeline with the real microphone and screen capture.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and stub reply, and record the baseline latency numbers here.
@@ -112,7 +120,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
    2. Check the partials, then Option-click the menu bar icon: key up → final should be under 300 ms.
    3. If it isn't, look at the timeline: whether the socket was warm, and Sarvam's own finalize time.
 5. **Per-user rate limiting** on the Worker (required before any public build).
-6. **Prompts 5–7:** Bulbul TTS → brain providers and Luno's own prompt → always-on voice.
+6. **Prompts 6–7:** brain providers and Luno's own prompt → always-on voice.
 7. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions

@@ -1,104 +1,139 @@
-//
-//  LunoSpeechOutput.swift
-//  Luno
-//
-//  How Luno talks back. The real voice will be Sarvam Bulbul streamed over
-//  a WebSocket through our Cloudflare Worker. Until that exists, and later
-//  whenever it fails, Luno speaks with the macOS system voice, which works
-//  fully offline.
-//
-
+// Routes one streamed reply to Sarvam or the offline system voice.
+// Both engines queue sentences and can be interrupted synchronously on key down.
 import AVFoundation
-import Foundation
 
 @MainActor
-protocol LunoSpeechOutput: AnyObject {
-    var displayName: String { get }
-    var isSpeaking: Bool { get }
+final class LunoSpeechOutput {
+    let sarvam: SarvamTTSPlayer
+    private let system = SystemVoiceSpeechOutput()
+    private var usingSystem = false
+    private var languageCode: String?
+    private var onFirstAudio: ((String) -> Void)?
+    private var onFinished: (() -> Void)?
+    private var textFinished = false
 
-    /// Starts speaking `text` and returns as soon as audio is audible (or
-    /// speech was cancelled), not when it finishes. That return point is
-    /// what the latency log records as "speech started".
-    /// `languageCode` (e.g. "hi-IN") picks a voice for the user's language.
-    func speak(_ text: String, languageCode: String?) async
-
-    func stopSpeaking()
-}
-
-@MainActor
-final class SystemVoiceSpeechOutput: NSObject, LunoSpeechOutput {
-    let displayName = "macOS system voice"
-
-    private let speechSynthesizer = AVSpeechSynthesizer()
-
-    /// Resumed when the current utterance begins playing, so `speak` can
-    /// return at the moment sound starts. Tied to one utterance so a late
-    /// callback from a cancelled utterance can't resume a newer one.
-    private var pendingSpeechStartContinuation: CheckedContinuation<Void, Never>?
-    private var pendingUtteranceIdentifier: ObjectIdentifier?
-
-    override init() {
-        super.init()
-        speechSynthesizer.delegate = self
+    init(sarvam: SarvamTTSPlayer) {
+        self.sarvam = sarvam
     }
 
-    var isSpeaking: Bool {
-        speechSynthesizer.isSpeaking
+    var isSpeaking: Bool { onFinished != nil }
+    var displayName: String {
+        if usingSystem && isSpeaking || sarvam.unavailabilityReason() != nil { return "macOS system voice" }
+        return sarvam.voiceSettings.model.displayName
     }
 
-    func speak(_ text: String, languageCode: String?) async {
+    func begin(languageCode: String?, onFirstAudio: @escaping (String) -> Void, onFinished: @escaping () -> Void) {
         stopSpeaking()
+        self.languageCode = languageCode
+        self.onFirstAudio = onFirstAudio
+        self.onFinished = onFinished
+        textFinished = false
+        let sarvamLanguage = SarvamVoiceCatalog.ttsLanguageCode(forSpokenLanguageCode: languageCode)
+        usingSystem = sarvamLanguage == nil || sarvam.unavailabilityReason() != nil
 
-        let utterance = AVSpeechUtterance(string: text)
-        // Use an installed voice for the spoken language when there is one;
-        // otherwise the system default voice speaks.
-        if let languageCode, let languageVoice = AVSpeechSynthesisVoice(language: languageCode) {
-            utterance.voice = languageVoice
+        system.onStarted = { [weak self] in self?.reportFirstAudio("macOS system voice") }
+        system.onDrained = { [weak self] in self?.finishSystemIfDrained() }
+        guard !usingSystem, let sarvamLanguage else { return }
+        sarvam.beginReply(ttsLanguageCode: sarvamLanguage, callbacks: .init(
+            onFirstAudio: { [weak self] in
+                guard let self else { return }
+                reportFirstAudio(sarvam.activeModelName)
+            },
+            onFailure: { [weak self] sentences, _ in
+                guard let self else { return }
+                usingSystem = true
+                for sentence in sentences { enqueue(sentence) }
+                finishSystemIfDrained()
+            },
+            onFinished: { [weak self] in self?.complete() }
+        ))
+    }
+
+    func enqueue(_ sentence: String) {
+        guard isSpeaking else { return }
+        if usingSystem {
+            system.enqueue(sentence, languageCode: languageCode)
+        } else {
+            sarvam.enqueueSentence(sentence)
         }
-        await withCheckedContinuation { continuation in
-            pendingSpeechStartContinuation = continuation
-            pendingUtteranceIdentifier = ObjectIdentifier(utterance)
-            speechSynthesizer.speak(utterance)
-        }
+    }
+
+    func finishText() {
+        textFinished = true
+        if usingSystem { finishSystemIfDrained() } else { sarvam.finishReply() }
     }
 
     func stopSpeaking() {
-        if speechSynthesizer.isSpeaking {
-            speechSynthesizer.stopSpeaking(at: .immediate)
-        }
-        resumePendingSpeechStart(forUtteranceIdentifier: pendingUtteranceIdentifier)
+        onFirstAudio = nil
+        onFinished = nil
+        sarvam.stopImmediately()
+        system.stop()
     }
 
-    fileprivate func resumePendingSpeechStart(forUtteranceIdentifier utteranceIdentifier: ObjectIdentifier?) {
-        guard utteranceIdentifier == pendingUtteranceIdentifier else { return }
-        pendingSpeechStartContinuation?.resume()
-        pendingSpeechStartContinuation = nil
-        pendingUtteranceIdentifier = nil
+    private func reportFirstAudio(_ engine: String) {
+        let callback = onFirstAudio
+        onFirstAudio = nil
+        callback?(engine)
+    }
+
+    private func finishSystemIfDrained() {
+        if usingSystem && textFinished && system.isEmpty { complete() }
+    }
+
+    private func complete() {
+        let callback = onFinished
+        onFinished = nil
+        onFirstAudio = nil
+        callback?()
     }
 }
 
-extension SystemVoiceSpeechOutput: AVSpeechSynthesizerDelegate {
-    // AVSpeechSynthesizer calls its delegate off the main actor, so each
-    // callback hops back to the main actor before touching state.
+@MainActor
+private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    // Retain utterances until playback ends. Late delegate events from a
+    // stopped reply cannot affect the replacement reply.
+    private var queued: [ObjectIdentifier: AVSpeechUtterance] = [:]
+    var onStarted: (() -> Void)?
+    var onDrained: (() -> Void)?
+    var isEmpty: Bool { queued.isEmpty }
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func enqueue(_ sentence: String, languageCode: String?) {
+        let utterance = AVSpeechUtterance(string: sentence)
+        if let languageCode { utterance.voice = AVSpeechSynthesisVoice(language: languageCode) }
+        queued[ObjectIdentifier(utterance)] = utterance
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        queued.removeAll()
+        synthesizer.stopSpeaking(at: .immediate)
+    }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        let utteranceIdentifier = ObjectIdentifier(utterance)
+        let identifier = ObjectIdentifier(utterance)
         Task { @MainActor in
-            self.resumePendingSpeechStart(forUtteranceIdentifier: utteranceIdentifier)
+            if queued[identifier] != nil { onStarted?() }
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let utteranceIdentifier = ObjectIdentifier(utterance)
-        Task { @MainActor in
-            self.resumePendingSpeechStart(forUtteranceIdentifier: utteranceIdentifier)
-        }
+        remove(utterance)
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let utteranceIdentifier = ObjectIdentifier(utterance)
+        remove(utterance)
+    }
+
+    nonisolated private func remove(_ utterance: AVSpeechUtterance) {
+        let identifier = ObjectIdentifier(utterance)
         Task { @MainActor in
-            self.resumePendingSpeechStart(forUtteranceIdentifier: utteranceIdentifier)
+            if queued.removeValue(forKey: identifier) != nil && queued.isEmpty { onDrained?() }
         }
     }
 }

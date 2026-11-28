@@ -537,6 +537,32 @@ struct CompanionPanelView: View {
             pipelineStatusRow(iconName: "speaker.wave.2", label: "Voice", value: companionManager.speechOutputDisplayName)
             pipelineStatusRow(iconName: "mic.badge.waveform", label: "Listening", value: companionManager.listeningEngineDescription)
             speechInputModeRow
+            Toggle("Use Bulbul v3", isOn: Binding(
+                get: { companionManager.voiceSettings.model == .bulbulV3 },
+                set: { enabled in
+                    var settings = companionManager.voiceSettings
+                    settings.model = enabled ? .bulbulV3 : .bulbulV2
+                    companionManager.setVoiceSettings(settings)
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .pointerCursor()
+            .help("Bulbul v2 is the default. If Sarvam rejects it, Luno uses the macOS voice.")
+            Picker("Sarvam voice", selection: Binding(
+                get: { companionManager.voiceSettings.selectedVoiceName },
+                set: { speaker in
+                    var settings = companionManager.voiceSettings
+                    settings.selectedVoiceName = speaker
+                    companionManager.setVoiceSettings(settings)
+                }
+            )) {
+                ForEach(companionManager.voiceSettings.availableVoiceNames, id: \.self) { speaker in
+                    Text(speaker.capitalized).tag(speaker)
+                }
+            }
+            .pickerStyle(.menu)
+            .pointerCursor()
         }
     }
 

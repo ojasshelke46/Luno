@@ -119,7 +119,7 @@ private struct LatencyTurnRow: View {
                 metric("key↓→1st partial", turn.keyDownToFirstPartialMilliseconds, target: nil)
                 metric("held", turn.offset(.hotkeyReleased), target: nil)
                 metric("key↑→final", turn.keyUpToFinalTranscriptMilliseconds, target: LatencyLog.releaseToFinalTargetMilliseconds)
-                metric("key↑→voice", turn.keyUpToSpeechStartMilliseconds, target: nil)
+                metric("key↑→first audio", turn.keyUpToFirstAudioMilliseconds, target: 1000)
             }
 
             Text(stageTimeline)
@@ -132,6 +132,7 @@ private struct LatencyTurnRow: View {
     /// Every recorded stage in order, as offsets from key down.
     private var stageTimeline: String {
         LunoTurnTimer.Stage.allCases
+            .sorted { (turn.offset($0) ?? .max) < (turn.offset($1) ?? .max) }
             .compactMap { stage in turn.offset(stage).map { "\(stage.rawValue) \($0)ms" } }
             .joined(separator: " · ")
     }

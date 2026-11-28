@@ -2,7 +2,7 @@
 
 A macOS menu bar AI buddy that lives next to your cursor. Hold **Control + Option**, ask out loud, and Luno answers by voice and can point at things on your screen.
 
-> Early development. The AI calls are stubbed. Luno currently listens with Apple Speech, replies with a canned "brain", and speaks with the macOS system voice. See [docs/PROGRESS.md](docs/PROGRESS.md).
+> The brain currently streams a canned reply. Signed-in builds with a configured Worker can use Sarvam for listening and speaking. The menu bar panel offers a **Use Bulbul v3** switch and a voice picker. Bulbul v2 is selected by default and falls back to the macOS voice when rejected. Option-click the menu bar icon to see release-to-first-audio latency. [Project progress](docs/PROGRESS.md)
 
 ## Run it
 

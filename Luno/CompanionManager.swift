@@ -83,16 +83,32 @@ final class CompanionManager: ObservableObject {
     private(set) var lastSpokenLanguageCode: String?
     private var hasMarkedFirstPartialForCurrentTurn = false
 
+    @Published private(set) var voiceSettings = SarvamVoiceSettings.saved
+    private let speechOutput: LunoSpeechOutput
+
+    func setVoiceSettings(_ settings: SarvamVoiceSettings) {
+        settings.save()
+        voiceSettings = settings
+        speechOutput.sarvam.voiceSettingsDidChange(settings)
+    }
+
     init() {
         let backendClient = BackendClient()
         let authManager = AuthManager(backendClient: backendClient)
         let speechTranscriptionProvider = FallbackTranscriptionProvider(
             primaryProvider: SarvamRealtimeTranscriptionProvider(backendClient: backendClient, authManager: authManager)
         )
+        let player = SarvamTTSPlayer(backendClient: backendClient, audioOutput: AVAudioEngineSpeechAudioOutput())
+        player.canAuthenticate = { [weak authManager] in
+            if case .signedIn = authManager?.state { return true }
+            return false
+        }
+        self.speechOutput = LunoSpeechOutput(sarvam: player)
         self.backendClient = backendClient
         self.authManager = authManager
         self.speechTranscriptionProvider = speechTranscriptionProvider
         self.buddyDictationManager = BuddyDictationManager(transcriptionProvider: speechTranscriptionProvider)
+        player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -107,10 +123,6 @@ final class CompanionManager: ObservableObject {
     private let brainRouter = LunoBrainRouter(providersInPriorityOrder: [
         StubBrainProvider()
     ])
-
-    /// Sarvam Bulbul replaces this as the primary voice once the Worker
-    /// route exists; the system voice then stays as the fallback.
-    private let speechOutput: any LunoSpeechOutput = SystemVoiceSpeechOutput()
 
     var brainProviderDisplayName: String { brainRouter.primaryProviderDisplayName }
     var speechOutputDisplayName: String { speechOutput.displayName }
@@ -237,6 +249,8 @@ final class CompanionManager: ObservableObject {
         overlayWindowManager.hideOverlay()
         transientHideTask?.cancel()
         speechOutput.stopSpeaking()
+        authStateCancellable?.cancel()
+        speechOutput.sarvam.disconnect()
 
         currentResponseTask?.cancel()
         currentResponseTask = nil
@@ -400,6 +414,9 @@ final class CompanionManager: ObservableObject {
             .sink { [weak self] authState in
                 if case .signedIn = authState {
                     self?.speechTranscriptionProvider.warmUpPrimary()
+                    self?.speechOutput.sarvam.warmUp()
+                } else {
+                    self?.speechOutput.sarvam.disconnect()
                 }
             }
     }
@@ -426,6 +443,11 @@ final class CompanionManager: ObservableObject {
         switch transition {
         case .pressed:
             guard !buddyDictationManager.isDictationInProgress else { return }
+            currentResponseTask?.cancel()
+            currentResponseTask = nil
+            speechOutput.stopSpeaking()
+            speechOutput.sarvam.stopGotItSound()
+            voiceState = .idle
 
             let turnTimer = LunoTurnTimer()
             currentTurnTimer = turnTimer
@@ -447,9 +469,7 @@ final class CompanionManager: ObservableObject {
             // Dismiss the menu bar panel so it doesn't cover the screen
             NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
 
-            // Cancel any in-progress response and speech from a previous utterance
-            currentResponseTask?.cancel()
-            speechOutput.stopSpeaking()
+            speechOutput.sarvam.warmUp()
             clearDetectedElementLocation()
 
             dismissOnboardingPromptIfShowing()
@@ -485,10 +505,13 @@ final class CompanionManager: ObservableObject {
             // before the async startPushToTalk had a chance to begin recording.
             // Without this, a quick press-and-release drops the release event and
             // leaves the waveform overlay stuck on screen indefinitely.
+            guard pendingKeyboardShortcutStartTask != nil else { return }
             currentTurnTimer?.mark(.hotkeyReleased)
             pendingKeyboardShortcutStartTask?.cancel()
             pendingKeyboardShortcutStartTask = nil
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
+            speechOutput.sarvam.playGotItSound()
+            currentTurnTimer?.mark(.releaseChime)
         case .none:
             break
         }
@@ -504,6 +527,23 @@ final class CompanionManager: ObservableObject {
         speechOutput.stopSpeaking()
 
         let turnTimer = currentTurnTimer ?? LunoTurnTimer()
+
+        var firstAudioMarked = false
+        func beginSpeech() {
+            speechOutput.begin(languageCode: lastSpokenLanguageCode) { [weak self] engine in
+                guard let self, currentTurnTimer === turnTimer else { return }
+                if !firstAudioMarked {
+                    firstAudioMarked = true
+                    turnTimer.mark(.firstAudio, detail: engine)
+                }
+                if detectedElementScreenLocation == nil { voiceState = .responding }
+                liveTranscriptText = ""
+            } onFinished: { [weak self] in
+                guard let self, currentTurnTimer === turnTimer else { return }
+                voiceState = .idle
+                scheduleTransientHideIfNeeded()
+            }
+        }
 
         currentResponseTask = Task {
             voiceState = .processing
@@ -522,14 +562,27 @@ final class CompanionManager: ObservableObject {
                     replyLanguageCode: lastSpokenLanguageCode
                 )
 
+                beginSpeech()
+                var chunker = SpeechSentenceChunker()
+                var sentFirstSentence = false
+                @MainActor func enqueue(_ sentences: [String]) {
+                    for sentence in sentences {
+                        if !sentFirstSentence {
+                            sentFirstSentence = true
+                            turnTimer.mark(.firstSentence)
+                        }
+                        speechOutput.enqueue(sentence)
+                    }
+                }
                 var hasReceivedFirstToken = false
                 let (fullResponseText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
-                    onTextChunk: { _ in
+                    onTextChunk: { text in
                         if !hasReceivedFirstToken {
                             hasReceivedFirstToken = true
                             turnTimer.mark(.brainFirstToken)
                         }
+                        enqueue(chunker.append(text))
                     }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
@@ -579,31 +632,23 @@ final class CompanionManager: ObservableObject {
                     conversationHistory.removeFirst(conversationHistory.count - 10)
                 }
 
-                // Keep the spinner (processing state) until the audio actually
-                // starts playing, then switch to responding.
-                if !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    await speechOutput.speak(spokenText, languageCode: lastSpokenLanguageCode)
-                    guard !Task.isCancelled else { return }
-                    turnTimer.mark(.speechStarted, detail: speechOutput.displayName)
-                    voiceState = .responding
-                    liveTranscriptText = ""
-                }
+                enqueue(chunker.finish())
+                speechOutput.finishText()
             } catch is CancellationError {
                 turnTimer.mark(.turnCancelled)
             } catch {
+                guard !Task.isCancelled else { return }
                 turnTimer.mark(.turnFailed, detail: error.localizedDescription)
                 print("⚠️ Companion response error: \(error)")
-                await speechOutput.speak("sorry, i couldn't get an answer just now.", languageCode: nil)
-                liveTranscriptText = ""
-                voiceState = .responding
+                beginSpeech()
+                speechOutput.enqueue("Sorry, I couldn't get an answer just now.")
+                speechOutput.finishText()
             }
 
             // A cancelled task has already been replaced by a newer turn's
             // task, so only the task that ran to completion clears itself.
             if !Task.isCancelled {
-                voiceState = .idle
                 currentResponseTask = nil
-                scheduleTransientHideIfNeeded()
             }
         }
     }
