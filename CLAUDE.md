@@ -205,7 +205,7 @@ These rules apply to every change, by every agent, in every session.
 | Walkthroughs | Lesson packs + planned walkthroughs, screenshot-checked steps, rephrase, commands, PDF/HTML guides | Real-app runs of all three packs |
 | Pointing | Raw point snapped to matching AX element / OCR text, flight bends to it | Real 30-case benchmark |
 | Speaking | Sarvam Bulbul sentence streaming, short-phrase cache, barge-in and macOS fallback | Measure live signed-in hotkey latency |
-| Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
+| Backend | Deployed at `luno-worker.luno-worker.workers.dev` with Supabase and Sarvam secrets; signed-in routes not yet tested live | Live sign-in verified, rate-limited |
 
 ### Cloudflare Worker (`worker/`)
 

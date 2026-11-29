@@ -16,7 +16,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>LunoBackendBaseURL</key>
-	<string></string>
+	<string>https://luno-worker.luno-worker.workers.dev</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

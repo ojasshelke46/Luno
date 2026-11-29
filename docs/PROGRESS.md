@@ -231,6 +231,14 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - Regressions pass: `scripts/test-agents.sh`, `scripts/test-brain-pipeline.sh` and `--drawing`.
 - **Not yet done:** the same test against real Gmail. That needs the deployed Worker, sign-in, a Composio key and Gmail connected (see Blockers).
 
+### Backend deployed (2026-11-29)
+
+- The Worker is deployed at `https://luno-worker.luno-worker.workers.dev`, and `LunoBackendBaseURL` points to it. Wrangler registered the account's `workers.dev` subdomain as `luno-worker`.
+- Secrets set: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SARVAM_API_KEY`. Not set: `COMPOSIO_API_KEY`, `GEMINI_API_KEY`, `BEDROCK_API_KEY`.
+- Checked live: `scripts/smoke-test-backend.sh` passes without a token, the routines, connections and MCP routes answer 401, Supabase signs tokens with ES256, and the Google provider is on.
+- Not yet working: Google sign-in answers "missing OAuth secret" until the Client secret is saved in Supabase. Authenticated and `--live` checks are still to run.
+- Rotate the Sarvam key: it was pasted into a chat.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
@@ -254,7 +262,8 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Composio account:** needed for app connections (sign-up steps in [backend-setup.md](backend-setup.md#4b-composio-app-connections-for-agents)). Not created: Luno asks before creating cloud accounts.
 - **Long app jobs:** the `luno_apps` MCP server carries the user's Supabase access token, which expires after about an hour. A job that runs longer loses app access. Routines are short, but a refresh path is needed for long jobs.
 - **App-action approvals are instruction-based:** "ask before sending or deleting" in Gmail, Calendar, Notion, GitHub and Linear relies on the agent's instructions. Real Codex may also ask through MCP elicitation, which Luno currently declines. Verify against the live Codex once Composio is connected, and consider a Worker-side allow-list of write tools.
-- **Accounts and keys:** waiting on you for Cloudflare, Supabase (with Google OAuth) and Sarvam. AWS Bedrock and Gemini are optional for now.
+- **Google sign-in:** save the Google Client secret in Supabase (Authentication → Sign In / Providers → Google).
+- **Accounts and keys:** Cloudflare, Supabase and Sarvam are connected. AWS Bedrock and Gemini are optional for now.
 - **Sarvam model:** Sarvam now calls `saaras:v3-realtime` "legacy" and recommends `saaras:v4` on the same realtime socket. The stack rule says v3-realtime, so the Worker defaults to it and also allows v4. Switch? (v4 also supports keyterms.)
 - **Realtime STT beta:** Sarvam's realtime socket may need beta access on the account.
 - **Manual endpointing semantics:** Sarvam's docs build the message shapes from a schema without literal examples. If real Sarvam sends no final after `speech_end` + `flush`, the app still finishes 1.5 s after key-up using the last partial. The latency panel will show it, and the fix is in `SarvamRealtimeProtocol.swift`.
