@@ -66,6 +66,9 @@ final class NotchHubModel: ObservableObject {
 
     var firstName: String = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
     var lessons: [(id: String, title: String)] = []
+    /// Chat history and the Chat tab's live state (nil store: empty state only).
+    weak var chatStore: ChatStore?
+    let chatActions = ChatTabActions()
     /// The time used for the greeting (tests fix it).
     var clock: () -> Date = Date.init
 

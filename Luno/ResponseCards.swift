@@ -101,12 +101,10 @@ struct ResponseCard: Identifiable {
     var markdown = ""
 }
 
-private struct CardContent: View {
-    let card: ResponseCard
-    let pinned: Bool
-    let togglePin: () -> Void
-    let dismiss: () -> Void
-    let runAsAgent: (() -> Void)?
+/// Renders a card's Markdown blocks (paragraphs, headings, quotes, code,
+/// tables) in LunoDS. Used by response cards and chat messages.
+struct CardBlocksView: View {
+    let blocks: [CardBlock]
     @Environment(\.lunoPalette) private var palette
 
     private func inline(_ string: String) -> Text {
@@ -150,6 +148,23 @@ private struct CardContent: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+            ForEach(blocks.indices, id: \.self) { index in
+                blockView(blocks[index]).textSelection(.enabled)
+            }
+        }
+    }
+}
+
+private struct CardContent: View {
+    let card: ResponseCard
+    let pinned: Bool
+    let togglePin: () -> Void
+    let dismiss: () -> Void
+    let runAsAgent: (() -> Void)?
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
         LunoCard(tab: pinned ? LunoDS.Colors.writerPink : LunoDS.Colors.lunoYellow) {
             VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
                 HStack(alignment: .top, spacing: LunoDS.Spacing.xs) {
@@ -164,9 +179,7 @@ private struct CardContent: View {
                     LunoIconButton(systemImage: "xmark", help: "Close response", size: .small, action: dismiss)
                         .accessibilityLabel("Close response")
                 }
-                ForEach(card.blocks.indices, id: \.self) { index in
-                    blockView(card.blocks[index]).textSelection(.enabled)
-                }
+                CardBlocksView(blocks: card.blocks)
             }
         }
         .padding(.trailing, LunoDS.Shadow.small.width + 2)

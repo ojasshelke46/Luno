@@ -199,8 +199,20 @@ final class NotchHubController {
             self?.collapse()
             self?.companionManager.showSettings(tab: .connections)
         }
-        model.onNewChat = { [weak self] in self?.model.tab = .chat }
-        model.onSearchChats = { [weak self] in self?.model.tab = .chat }
+        model.onNewChat = { [weak self] in
+            self?.model.chatStore?.newChat()
+            self?.model.tab = .chat
+        }
+        model.onSearchChats = { [weak self] in
+            self?.model.tab = .chat
+            self?.model.chatActions.focusSearchRequest += 1
+        }
+        model.chatStore = companionManager.chatStore
+        model.chatActions.ask = { [weak self] text, speak, attachment, chatID in
+            self?.companionManager.askTyped(text, speak: speak, attachment: attachment, chatID: chatID)
+        }
+        model.chatActions.beginTalking = { [weak self] in self?.companionManager.beginHoldToTalk() }
+        model.chatActions.endTalking = { [weak self] in self?.companionManager.endHoldToTalk() }
         model.onAsk = { [weak self] in
             self?.collapse()
             self?.companionManager.showAskHint()
@@ -254,14 +266,18 @@ final class NotchHubController {
             .removeDuplicates()
             .sink { [weak self] state in self?.voiceStateChanged(state) }
             .store(in: &cancellables)
+        companionManager.$streamingAnswer
+            .sink { [weak self] text in self?.model.chatActions.streamingAnswer = text }
+            .store(in: &cancellables)
         companionManager.$liveTranscriptText
             .sink { [weak self] text in self?.model.liveTranscript = text }
             .store(in: &cancellables)
         companionManager.$currentAudioPowerLevel
             .throttle(for: .milliseconds(50), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] level in
-                guard let self, self.model.mode == .peek else { return }
-                self.model.audioLevel = level
+                guard let self else { return }
+                if self.model.mode == .peek { self.model.audioLevel = level }
+                if self.model.chatActions.isListening { self.model.chatActions.audioLevel = level }
             }
             .store(in: &cancellables)
         companionManager.agents.$jobs
@@ -273,6 +289,8 @@ final class NotchHubController {
     }
 
     func voiceStateChanged(_ state: CompanionVoiceState) {
+        model.chatActions.isAnswering = state == .processing || state == .responding
+        model.chatActions.isListening = state == .listening
         switch state {
         case .listening:
             model.voiceStatus = .listening

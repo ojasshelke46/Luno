@@ -210,7 +210,12 @@ struct NotchHubPanelContent: View {
             Group {
                 switch model.tab {
                 case .home: NotchHomeTab(model: model)
-                case .chat: NotchChatTab(model: model)
+                case .chat:
+                    if let store = model.chatStore {
+                        ChatTabView(store: store, actions: model.chatActions)
+                    } else {
+                        NotchChatTab(model: model)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)

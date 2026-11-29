@@ -174,7 +174,11 @@ final class CompanionManager: ObservableObject {
         self.agents.browser = browserBridge
         self.agents.appsMCPServer = { [weak self] in await self?.connections.agentMCPServer() }
         self.agents.connectedAppNames = { [weak self] in self?.connections.connectedApps.map(\.name) ?? [] }
-        self.agents.onJobFinished = { [weak self] job in self?.showRoutineResult(job) }
+        self.agents.onJobFinished = { [weak self] job in
+            self?.showRoutineResult(job)
+            self?.chatStore?.recordJob(title: job.title, summary: job.failure ?? job.summary, files: job.outputs,
+                                       report: FileManager.default.fileExists(atPath: job.report.path) ? job.report : nil)
+        }
         routineScheduler = RoutineScheduler(store: self.routines) { [weak self] routine in self?.runRoutine(routine) }
     }
 
@@ -248,6 +252,15 @@ final class CompanionManager: ObservableObject {
     private lazy var settingsWindow = SettingsWindowController(manager: self)
     let lessonLibrary = LessonPackLibrary()
     let usageCounter = UsageCounter()
+    /// Chat history in luno.db; nil if the database can't open (Luno still works).
+    lazy var chatStore: ChatStore? = {
+        guard let key = try? DatabaseCipher.keychainKey(), let database = try? LunoDatabase(cipher: DatabaseCipher(key: key)) else { return nil }
+        return ChatStore(database: database)
+    }()
+    /// The answer as it streams, for the chat view.
+    @Published private(set) var streamingAnswer = ""
+    /// Where the turn in progress came from (voice by default).
+    @Published private(set) var currentTurnSource: ChatMessage.Source = .voice
     /// Screens for walkthrough steps and checks; harnesses supply fixtures.
     var walkthroughScreenCapture: @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
     private var walkthroughStepTurnTimer: LunoTurnTimer?
@@ -569,6 +582,39 @@ final class CompanionManager: ObservableObject {
             }
     }
 
+    // MARK: - Hub chat
+
+    enum TypedAttachment: Equatable {
+        case none
+        /// Shielded screenshots of every display.
+        case screenshot
+        /// A text file's contents (first 20 KB) go along with the question.
+        case file(URL)
+    }
+
+    /// A question typed in the hub's Chat tab. It runs through the same
+    /// brain, pointing and drawing as voice; Luno speaks the answer only if
+    /// `speak` is on.
+    func askTyped(_ text: String, speak: Bool, attachment: TypedAttachment = .none, chatID: String? = nil) {
+        let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return }
+        var prompt = question
+        if case .file(let url) = attachment {
+            let contents = (try? String(contentsOf: url, encoding: .utf8)).map { String($0.prefix(20_000)) }
+            prompt += contents.map { "\n\nAttached file \(url.lastPathComponent):\n\($0)" } ?? "\n\n(Attached \(url.lastPathComponent), which isn't a text file.)"
+        }
+        let screens: Task<[CompanionScreenCapture], Error> = attachment == .screenshot
+            ? Task { try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG() }
+            : Task { [] }
+        currentTurnTimer = LunoTurnTimer()
+        sendTranscriptToBrainWithScreenshot(transcript: question, screens: screens, brainPrompt: prompt == question ? nil : prompt,
+                                            source: .typed, speaks: speak, chatID: chatID)
+    }
+
+    /// The hub's big mic button: hold to talk, like Control + Option.
+    func beginHoldToTalk() { handleShortcutTransition(.pressed) }
+    func endHoldToTalk() { handleShortcutTransition(.released) }
+
     private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition, dictating: Bool = false) {
         switch transition {
         case .pressed:
@@ -752,9 +798,14 @@ final class CompanionManager: ObservableObject {
         brainPrompt: String? = nil,
         recordsHistory: Bool = true,
         fallbackSpokenText: String? = nil,
+        source: ChatMessage.Source = .voice,
+        speaks: Bool = true,
+        chatID: String? = nil,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
         usageCounter.countQuestion()
+        currentTurnSource = source
+        streamingAnswer = ""
         currentResponseTask?.cancel()
         currentTurnPointedTarget = nil
         speechOutput.stopSpeaking()
@@ -763,6 +814,7 @@ final class CompanionManager: ObservableObject {
 
         var firstAudioMarked = false
         func beginSpeech() {
+            guard speaks else { return }
             speechOutput.begin(languageCode: lastSpokenLanguageCode) { [weak self] engine in
                 guard let self, currentTurnTimer === turnTimer else { return }
                 if !firstAudioMarked {
@@ -803,7 +855,7 @@ final class CompanionManager: ObservableObject {
                             sentFirstSentence = true
                             turnTimer.mark(.firstSentence)
                         }
-                        speechOutput.enqueue(sentence)
+                        if speaks { speechOutput.enqueue(sentence) }
                     }
                 }
                 var cardMarkdown: String?
@@ -842,7 +894,10 @@ final class CompanionManager: ObservableObject {
                         chunker = SpeechSentenceChunker()
                         beginSpeech()
                     },
-                    onTextChunk: { enqueue(chunker.append($0)) }
+                    onTextChunk: { chunk in
+                        streamingAnswer += chunk
+                        enqueue(chunker.append(chunk))
+                    }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
                 try Task.checkCancellation()
@@ -862,13 +917,21 @@ final class CompanionManager: ObservableObject {
                     assistantResponse: cardMarkdown.map { spokenText + "\n" + $0 } ?? spokenText
                 )) }
 
+                if recordsHistory {
+                    var chips: [String] = []
+                    if let pointed = currentTurnPointedTarget { chips.append("pointed at \(pointed.label)") }
+                    if !drawings.isEmpty { chips.append("drew \(drawings.count) mark\(drawings.count == 1 ? "" : "s")") }
+                    chatStore?.recordTurn(question: transcript, source: source, answer: spokenText, card: cardMarkdown, chips: chips,
+                                          screenshots: screenCaptures.compactMap { ChatThumbnail.make(from: $0.imageData) }, into: chatID)
+                }
+
                 // Keep only the last 10 exchanges to avoid unbounded context growth
                 if conversationHistory.count > 10 {
                     conversationHistory.removeFirst(conversationHistory.count - 10)
                 }
 
                 enqueue(chunker.finish())
-                speechOutput.finishText()
+                if speaks { speechOutput.finishText() } else { voiceState = .idle }
             } catch is CancellationError {
                 turnTimer.mark(.turnCancelled)
             } catch {

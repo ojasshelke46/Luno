@@ -58,6 +58,25 @@ struct NotchHubHarness {
               summary: "Three laptops under ₹80,000, with cited prices.", failure: nil, finishedAt: Date().addingTimeInterval(-3600)),
     ]
 
+    /// A chat store in a temporary database, with a voice turn, a typed
+    /// turn with a table card and a helper's result.
+    static let sampleChats: ChatStore = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("luno-notch-\(UUID().uuidString).db")
+        let store = ChatStore(database: try! LunoDatabase(url: url, cipher: DatabaseCipher(key: .init(size: .bits256))))
+        var components = DateComponents(); components.year = 2026; components.month = 11; components.day = 29; components.hour = 15
+        var clock = Calendar.current.date(from: components)!
+        store.now = { clock }
+        store.recordTurn(question: "Settings mein jaake dark mode on karo", source: .voice, answer: "Open Appearance, then pick Dark.",
+                         card: nil, chips: ["pointed at Appearance"], screenshots: [])
+        clock += 60
+        store.recordTurn(question: "Compare Light, Dark and Auto", source: .typed, answer: "Here's how they differ.",
+                         card: "| Mode | Best for |\n|---|---|\n| Light | Daytime |\n| Dark | Night |\n| Auto | Both |", chips: [], screenshots: [])
+        clock += 60
+        store.recordJob(title: "Three laptops under 80k", summary: "Acer Aspire Lite, ASUS Vivobook 16 and MacBook Neo, with cited prices.",
+                        files: [URL(fileURLWithPath: "/tmp/Laptops under 80k.pdf")], report: URL(fileURLWithPath: "/tmp/report.md"))
+        return store
+    }()
+
     static func snapshots(repo: URL, mode: String, output: URL) throws {
         let states: [(String, NotchHubModel, CGSize)] = [
             ("notch-collapsed-status", sampleModel { $0.voiceStatus = .listening; $0.jobs = Array(sampleJobs[1...2]) }, CGSize(width: 320, height: 60)),
@@ -65,6 +84,7 @@ struct NotchHubHarness {
                 $0.liveTranscript = "Settings mein jaake dark mode on karo" }, CGSize(width: 520, height: 150)),
             ("notch-home", sampleModel { $0.mode = .expanded; $0.jobs = sampleJobs }, CGSize(width: 800, height: 600)),
             ("notch-chat-empty", sampleModel { $0.mode = .expanded; $0.tab = .chat }, CGSize(width: 800, height: 600)),
+            ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
         ]
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         var failures = 0

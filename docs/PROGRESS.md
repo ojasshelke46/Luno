@@ -392,6 +392,23 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Demo:** `docs/design/demo-script.md` lists what to click to show every animation for the OJT recording.
 - **Tests:** CPU budget, design and notch snapshots, and the Xcode build pass.
 
+### Prompt 12C, step 2: database, chat history, Chat tab
+
+- **Storage:** `~/Library/Application Support/Luno/luno.db` uses the SQLite built into macOS. GRDB would be a third-party SDK, which the rules say to ask about first.
+  - Tables: chats, messages, attachments, memories, ideas, jobs.
+  - All user text (titles, messages, cards, file paths, thumbnails) is sealed with AES-GCM under a 256-bit key kept in the Keychain. The file itself only shows ids, kinds and times. It's readable by this user only (0600).
+- **Recording:**
+  - Every push-to-talk turn anywhere on the Mac is saved into the current chat: the question, the answer, its card, a "pointed at …" chip, a drawing chip, and small shielded thumbnails of what Luno looked at.
+  - Typed hub questions and finished helper jobs (files and report) are saved too.
+  - A new chat starts after 30 quiet minutes or on ⌘N. Titles come from the first words.
+- **Chat tab:**
+  - **Rail:** search (⌘K; searches decrypted titles and messages on the Mac), groups for Pinned, Today, Yesterday, This week and Older, kind icons (voice, typed, helper), right-click to pin, rename or delete, and paging (60 at a time) so thousands of chats stay smooth.
+  - **Conversation:** yellow bubbles for what you said (with a "Said" mic chip and screenshot thumbnails), Luno's answers with chips, rendered cards and tables, file cards (Open / Open image / Show in Finder) and a Full report button. The answer streams in while Luno replies.
+  - **Input bar:** a big hold-to-talk mic (bars dance while listening), attach (a file's text, or a screenshot of your screens), "Ask Luno…", a speaker toggle (does Luno also speak typed answers; remembered) and Send.
+- **Tests:**
+  - 26 chat checks: the 30-minute split, titles, cards, no plaintext in the database file, search, pin, rename, delete with its messages, paging over 130 chats, day groups, surviving a restart, and the wrong key opening nothing.
+  - Notch snapshots now include the Chat tab; the Xcode build passes.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

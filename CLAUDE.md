@@ -194,6 +194,13 @@ These rules apply to every change, by every agent, in every session.
   events (any script); shortcuts resolve letters through the current
   keyboard layout. Luno never reads or acts on its own windows: in-process
   AX calls run off the main thread and trap.
+- **Chat history and storage** (`Luno/Hub/`): every voice turn, typed hub
+  question and helper result is saved into the current chat in
+  `~/Library/Application Support/Luno/luno.db` (built-in SQLite, no
+  third-party code); a new chat starts after 30 quiet minutes or ⌘N. All
+  user text is sealed with AES-GCM; the key lives in the Keychain
+  (`in.luno.app.database`). Typed questions use `askTyped` (same brain,
+  pointing and drawing; speaking optional).
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -330,6 +337,9 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/ComputerSession.swift` | ~150 | Main-actor API: apps (find/open/quit/focus), links, screenshots after each step. |
 | `Luno/ComputerControl/KeyCombo.swift` | ~120 | "cmd+shift+s" parsing; letters via the current keyboard layout. |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
+| `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |
+| `Luno/Hub/ChatStore.swift` | ~260 | Chat history: 30-minute split, titles, paging, encrypted search, pin/rename/delete, turn and helper-result recording. |
+| `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
