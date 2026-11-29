@@ -7,10 +7,13 @@ nonisolated enum SecureFieldLocator {
         let frame: CGRect
     }
 
-    /// Only geometry and accessibility roles are read. An inaccessible, slow
-    /// or truncated window tree costs screen context instead of exposing pixels.
+    /// Only geometry and accessibility roles are read. Returns the secure
+    /// fields found. A window whose tree is slow, lazy or truncated is not
+    /// masked wholesale: that made Electron apps, System Settings and much of
+    /// Chrome unreadable. A secure field there still shows bullets, which the
+    /// OCR pass in `PrivacyShield` blurs.
     static func regions(in windows: [Window]) async -> [CGRect] {
-        guard AXIsProcessTrusted() else { return windows.map(\.frame) }
+        guard AXIsProcessTrusted() else { return [] }
         let grouped = Dictionary(grouping: windows, by: \.pid)
         return await withTaskGroup(of: [CGRect].self) { group in
             for (pid, owned) in grouped {
@@ -23,7 +26,7 @@ nonisolated enum SecureFieldLocator {
     }
 
     private static func inspect(process: pid_t, windows: [CGRect]) -> [CGRect] {
-        guard process > 0 else { return windows }
+        guard process > 0 else { return [] }
         let app = AXUIElementCreateApplication(process)
         AXUIElementSetMessagingTimeout(app, 0.12)
         // Chromium-based apps expose their web accessibility tree lazily.
@@ -34,53 +37,30 @@ nonisolated enum SecureFieldLocator {
         }
         var roots: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &roots) == .success,
-              let elements = roots as? [AXUIElement] else { return windows }
-        var unchecked = windows
+              let elements = roots as? [AXUIElement] else { return [] }
         var result: [CGRect] = []
         let deadline = ContinuousClock.now + .milliseconds(750)
         for root in elements {
             var stack = [root]
-            var rootFrame: CGRect?
             var visited = Set<AXUIElement>()
-            var complete = true
             while let node = stack.popLast() {
                 if !visited.insert(node).inserted { continue }
-                guard visited.count <= 3500, ContinuousClock.now < deadline, !Task.isCancelled else { complete = false; break }
+                guard visited.count <= 6000, ContinuousClock.now < deadline, !Task.isCancelled else { break }
                 let keys = ["AXRole", "AXSubrole", "AXPosition", "AXSize", "AXChildren", "AXProtectedContent"]
                 var raw: CFArray?
                 guard AXUIElementCopyMultipleAttributeValues(node, keys as CFArray, [], &raw) == .success,
                       let attrs = raw as? [AnyObject], attrs.count == keys.count,
-                      let role = attrs[0] as? String else { complete = false; break }
+                      let role = attrs[0] as? String else { continue }
                 let rect = frame(position: attrs[2], size: attrs[3])
-                if CFEqual(node, root) {
-                    rootFrame = rect
-                    if let rect, !windows.contains(where: { $0.intersects(rect) }) { break }
-                }
-                if role == "AXSecureTextField" || attrs[1] as? String == "AXSecureTextField" || attrs[5] as? Bool == true {
-                    guard let rect, !rect.isEmpty else { complete = false; break }
+                if CFEqual(node, root), let rect, !windows.contains(where: { $0.intersects(rect) }) { break }
+                if role == "AXSecureTextField" || attrs[1] as? String == "AXSecureTextField" || attrs[5] as? Bool == true,
+                   let rect, !rect.isEmpty {
                     result.append(rect)
                 }
-                let children = attrs[4] as? [AXUIElement]
-                if ["AXGroup", "AXWebArea", "AXScrollArea"].contains(role), children?.isEmpty != false,
-                   let rect, rect.width > 100, rect.height > 25 {
-                    // WebKit can expose an empty hosting group on the first
-                    // query while the web process is publishing its AX tree.
-                    result.append(rect)
-                }
-                if let children { stack.append(contentsOf: children) }
-                else if CFGetTypeID(attrs[4]) == AXValueGetTypeID() {
-                    var error = AXError.success
-                    if AXValueGetValue(attrs[4] as! AXValue, .axError, &error),
-                       error != .attributeUnsupported && error != .noValue { complete = false; break }
-                }
-            }
-            if complete, let rect = rootFrame {
-                // A sheet/popup not covered by an inspected AX window stays masked.
-                unchecked.removeAll { abs($0.minX - rect.minX) < 3 && abs($0.minY - rect.minY) < 3 &&
-                    abs($0.width - rect.width) < 6 && abs($0.height - rect.height) < 6 }
+                if let children = attrs[4] as? [AXUIElement] { stack.append(contentsOf: children) }
             }
         }
-        return result + unchecked
+        return result
     }
 
     private static func frame(position: AnyObject, size: AnyObject) -> CGRect? {

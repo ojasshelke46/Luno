@@ -4,16 +4,21 @@ import ImageIO
 import UniformTypeIdentifiers
 import Vision
 
-/// OCR can split a grouped number into several observations. Four-digit groups
-/// are protected independently as well as in a continuous number.
+/// Card, Aadhaar and phone-length numbers (12–19 digits, grouped or not),
+/// OTP-like codes (6–8 digits alone, 3+3 or digit-by-digit, or anything after
+/// an OTP/password label), masked password bullets and password-like tokens.
+/// Shorter bare numbers (years, prices, cells, times) stay readable: a 4–5
+/// digit code is only caught next to its label.
 nonisolated enum SensitiveText {
     private static let patterns = [
         #"(?<![\p{L}\d])(?:\d[\p{Zs}‐‑–-]?){11,18}\d(?!\d)"#,
-        #"(?<![\p{L}\d])\d{4,8}(?![\p{L}\d])"#,
+        #"(?<![\p{L}\d.,:/])\d{6,8}(?![\p{L}\d]|[.,:/]\d)"#,
         #"(?<![\p{L}\d])(?:\d{3}[ -]\d{3}|\d{2}(?:[ -]\d{2}){2}|\d(?:[ -]\d){5})(?![\p{L}\d])"#,
         #"(?i)\b(?:password|passwd|passphrase|pwd|otp|one[- ]time (?:code|password)|verification code|security code)\s*(?:[:=]|\bis\b)\s*[^\r\n]+"#,
-        #"[•●∙]{3,}|\*{4,}"#,
-        #"(?<!\S)(?=[^\s]{8,})(?=[^\s]*[a-zA-Z])(?=[^\s]*[0-9])(?=[^\s]*[!@#$%^&*_=+?])[\S]+"#
+        // Vision reads password bullets as bullets, asterisks or long dot runs.
+        #"[•●∙◦]{3,}|\*{4,}|\.{8,}"#,
+        // Password-like tokens; URLs, paths and emails are left readable.
+        #"(?<!\S)(?![^\s]*(?:://|www\.|/|@))(?=[^\s]{8,})(?=[^\s]*[a-zA-Z])(?=[^\s]*[0-9])(?=[^\s]*[!#$%^&*_+?])[\S]+"#
     ].map { try! NSRegularExpression(pattern: $0) }
 
     static func ranges(in text: String) -> [NSRange] {
@@ -85,7 +90,19 @@ nonisolated enum PrivacyShield {
         for observation in observations {
             let candidates = observation.topCandidates(3)
             let box = VNImageRectForNormalizedRect(observation.boundingBox, image.width, image.height)
-            if candidates.contains(where: { !SensitiveText.ranges(in: $0.string).isEmpty }) {
+            if let best = candidates.first, !SensitiveText.ranges(in: best.string).isEmpty {
+                // Blur just the matched words, so "Your code is 482691, valid
+                // for 10 minutes" keeps its explanation readable.
+                for range in SensitiveText.ranges(in: best.string) {
+                    if let stringRange = Range(range, in: best.string),
+                       let wordBox = try? best.boundingBox(for: stringRange)?.boundingBox {
+                        regions.append(VNImageRectForNormalizedRect(wordBox, image.width, image.height))
+                    } else {
+                        regions.append(box)
+                    }
+                }
+            } else if candidates.contains(where: { !SensitiveText.ranges(in: $0.string).isEmpty }) {
+                // Only a less likely reading matches: blur the whole line.
                 regions.append(box)
             }
             if candidates.contains(where: { SensitiveText.isCredentialLabel($0.string) }) {

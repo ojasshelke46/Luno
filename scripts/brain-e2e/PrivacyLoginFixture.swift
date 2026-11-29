@@ -70,6 +70,11 @@ enum PrivacyLoginFixture {
               let loggedBitmap = NSBitmapImageRep(data: logged.jpeg), let loggedImage = loggedBitmap.cgImage else {
             throw BrainFailure("Sent log is missing the login screenshot")
         }
+        if let dump = ProcessInfo.processInfo.environment["LUNO_PRIVACY_DUMP"] {
+            // For a human look at exactly what the log (and provider) got.
+            try logged.jpeg.write(to: URL(fileURLWithPath: dump + "/sent.jpg"))
+            try NSBitmapImageRep(cgImage: original).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dump + "/original.png"))
+        }
         let receipt = try JSONDecoder().decode(Receipt.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         let hash = SHA256.hash(data: logged.jpeg).map { String(format: "%02x", $0) }.joined()
         guard receipt.images == [hash], receipt.text == entry.text, !entry.text.contains("482691") else {

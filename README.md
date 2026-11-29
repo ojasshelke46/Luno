@@ -17,7 +17,7 @@ Requirements: macOS 14.2 or later, Xcode 26 or later.
 
 Hold **Control + Shift + Space**, speak, then release to paste at the focused caret. **Clean up dictation grammar** optionally edits the transcript through the fast lane. Dictation uses the same Sarvam listener and Apple fallback as questions, with no screen capture. Luno restores the clipboard after pasting and preserves any newer copy you make.
 
-For screen questions, Luno checks Accessibility secure fields and runs Vision OCR locally before resizing and sending each image. It blurs recognized OTPs, payment-card and Aadhaar-style numbers, password-like strings and credential fields. An unreadable window can be obscured, and a failed inspection produces a text-only question. **What Luno sent** in the menu bar panel shows the latest 20 brain requests on this Mac. You can inspect their images and text, delete one, or clear the log.
+For screen questions, Luno checks Accessibility secure fields and runs Vision OCR locally before resizing and sending each image. It blurs recognized OTPs, payment-card and Aadhaar-style numbers, password-like strings and credential fields. Only the matched words are blurred, so the rest of the screen stays useful, and a failed inspection produces a text-only question. **What Luno sent** in the menu bar panel shows the latest 20 brain requests on this Mac. You can inspect their images and text, delete one, or clear the log.
 
 ## Drawing and response cards
 
