@@ -68,7 +68,9 @@ nonisolated struct SarvamVoiceSettings: Equatable, Sendable {
             return stored
         }
         return SarvamVoiceSettings(
-            model: defaults.string(forKey: "sarvamTTSModel").flatMap(SarvamTTSModel.init(rawValue:)) ?? .bulbulV2,
+            // Luno speaks with Bulbul v3: Sarvam rejects v2 as deprecated, and an
+            // earlier saved v2 choice would only drop the reply to the macOS voice.
+            model: .bulbulV3,
             bulbulV2Speaker: speaker("sarvamTTSBulbulV2Speaker", allowed: SarvamVoiceCatalog.bulbulV2Speakers, defaultSpeaker: "anushka"),
             bulbulV3Speaker: speaker("sarvamTTSBulbulV3Speaker", allowed: SarvamVoiceCatalog.bulbulV3Speakers, defaultSpeaker: SarvamVoiceCatalog.defaultBulbulV3Speaker)
         )

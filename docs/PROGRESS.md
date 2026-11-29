@@ -238,6 +238,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - Checked live: `scripts/smoke-test-backend.sh` passes without a token, the routines, connections and MCP routes answer 401, Supabase signs tokens with ES256, and the Google provider is on.
 - Not yet working: Google sign-in answers "missing OAuth secret" until the Client secret is saved in Supabase. Authenticated and `--live` checks are still to run.
 - Rotate the Sarvam key: it was pasted into a chat.
+- Luno now always speaks with Bulbul v3, the Worker default is `bulbul:v3`, and the panel toggle is gone (Sarvam rejects v2).
 
 ## Next
 

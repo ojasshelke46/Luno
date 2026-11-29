@@ -110,7 +110,7 @@
 /* Begin PBXNativeTarget section */
 		28F22CBE2F56440300A0FC59 /* Luno */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 28F22CE02F56440300A0FC59 /* Build configuration list for PBXNativeTarget Luno */;
+			buildConfigurationList = 28F22CE02F56440300A0FC59 /* Build configuration list for PBXNativeTarget "Luno" */;
 			buildPhases = (
 				28F22CBB2F56440300A0FC59 /* Sources */,
 				28F22CBC2F56440300A0FC59 /* Frameworks */,
@@ -132,7 +132,7 @@
 		};
 		28F22CCB2F56440300A0FC59 /* LunoTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 28F22CE32F56440300A0FC59 /* Build configuration list for PBXNativeTarget LunoTests */;
+			buildConfigurationList = 28F22CE32F56440300A0FC59 /* Build configuration list for PBXNativeTarget "LunoTests" */;
 			buildPhases = (
 				28F22CC82F56440300A0FC59 /* Sources */,
 				28F22CC92F56440300A0FC59 /* Frameworks */,
@@ -155,7 +155,7 @@
 		};
 		28F22CD52F56440300A0FC59 /* LunoUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 28F22CE62F56440300A0FC59 /* Build configuration list for PBXNativeTarget LunoUITests */;
+			buildConfigurationList = 28F22CE62F56440300A0FC59 /* Build configuration list for PBXNativeTarget "LunoUITests" */;
 			buildPhases = (
 				28F22CD22F56440300A0FC59 /* Sources */,
 				28F22CD32F56440300A0FC59 /* Frameworks */,
@@ -199,7 +199,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 28F22CBA2F56440300A0FC59 /* Build configuration list for PBXProject Luno */;
+			buildConfigurationList = 28F22CBA2F56440300A0FC59 /* Build configuration list for PBXProject "Luno" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -409,6 +409,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 773VLW9SHD;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -447,6 +448,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 773VLW9SHD;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
@@ -555,7 +557,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		28F22CBA2F56440300A0FC59 /* Build configuration list for PBXProject Luno */ = {
+		28F22CBA2F56440300A0FC59 /* Build configuration list for PBXProject "Luno" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				28F22CDE2F56440300A0FC59 /* Debug */,
@@ -564,7 +566,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		28F22CE02F56440300A0FC59 /* Build configuration list for PBXNativeTarget Luno */ = {
+		28F22CE02F56440300A0FC59 /* Build configuration list for PBXNativeTarget "Luno" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				28F22CE12F56440300A0FC59 /* Debug */,
@@ -573,7 +575,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		28F22CE32F56440300A0FC59 /* Build configuration list for PBXNativeTarget LunoTests */ = {
+		28F22CE32F56440300A0FC59 /* Build configuration list for PBXNativeTarget "LunoTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				28F22CE42F56440300A0FC59 /* Debug */,
@@ -582,7 +584,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		28F22CE62F56440300A0FC59 /* Build configuration list for PBXNativeTarget LunoUITests */ = {
+		28F22CE62F56440300A0FC59 /* Build configuration list for PBXNativeTarget "LunoUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				28F22CE72F56440300A0FC59 /* Debug */,
@@ -592,7 +594,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
 	};
 	rootObject = 28F22CB72F56440300A0FC59 /* Project object */;
 }

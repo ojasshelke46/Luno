@@ -178,9 +178,8 @@ These rules apply to every change, by every agent, in every session.
 - **Speaking** (`LunoSpeechOutput`): each complete sentence from the brain goes
   straight to `SarvamTTSPlayer` on the warm authenticated `/tts` socket.
   It queues 24 kHz PCM in sentence order and caches short phrases by model,
-  speaker, language and text. Settings retain one voice per model. Bulbul v2
-  is the requested default. Enable **Use Bulbul v3** for a currently supported
-  Sarvam model. Unsupported languages, rejected models and mid-reply failures
+  speaker, language and text. Luno speaks with Bulbul v3 (Sarvam rejects v2
+  as deprecated); the panel's **Sarvam voice** picker chooses the v3 speaker. Unsupported languages, rejected models and mid-reply failures
   switch to the system voice. Key down cancels queued speech and starts a new
   press. Key up plays an original synthesized two-note acknowledgment.
 - **Latency log**: `LunoTurnTimer` records every stage into `LatencyLog`;
