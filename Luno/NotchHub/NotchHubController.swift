@@ -26,6 +26,10 @@ final class NotchHubController {
     private var idleTask: Task<Void, Never>?
     private var shrinkTask: Task<Void, Never>?
     private var flashTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
+    /// How long a "done" notice stays (tests shorten it).
+    var noticeDuration: Duration = .seconds(6)
+    private let focus = FocusMonitor()
     private var isPointerInside = false
     private var resizeStartSize: CGSize?
     private var knownRunningJobIDs: Set<String> = []
@@ -45,6 +49,7 @@ final class NotchHubController {
     }
 
     func start() {
+        NotchHubGallery.register()
         let window = NotchHubWindow()
         window.contentView = NSHostingView(rootView: NotchHubRootView(model: model).lunoThemed())
         self.window = window
@@ -109,12 +114,38 @@ final class NotchHubController {
 
     func collapse() {
         guard !model.isPoppedOut, model.mode != .collapsed else { return }
+        noticeTask?.cancel()
         idleTask?.cancel()
         model.mode = .collapsed
         shrinkWindowAfterAnimation()
     }
 
+    // MARK: Notices
+
+    /// "<job> is ready" for a few seconds under the notch (a dot in Focus).
+    private func showNotice(for job: AgentCenter.Job) {
+        guard !model.isFocusOn, !model.isPoppedOut, model.mode == .collapsed || model.mode == .notice else { return }
+        shrinkTask?.cancel()
+        model.notice = .init(jobID: job.id, title: job.title, helper: job.helper, succeeded: job.status == .finished)
+        setWindowFrame(for: .notice)
+        model.mode = .notice
+        noticeTask?.cancel()
+        noticeTask = Task { [weak self] in
+            try? await Task.sleep(for: self?.noticeDuration ?? .seconds(6))
+            guard let self, !Task.isCancelled, self.model.mode == .notice, !self.isPointerInside else { return }
+            self.dismissNotice()
+        }
+    }
+
+    func dismissNotice() {
+        guard model.mode == .notice else { return }
+        noticeTask?.cancel()
+        model.mode = .collapsed
+        shrinkWindowAfterAnimation()
+    }
+
     private func peek() {
+        if model.mode == .notice { noticeTask?.cancel(); model.mode = .collapsed }
         guard model.mode == .collapsed, !model.isPoppedOut else { return }
         shrinkTask?.cancel()
         setWindowFrame(for: .peek)
@@ -191,6 +222,7 @@ final class NotchHubController {
         switch mode {
         case .collapsed: frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info)
         case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
+        case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
         case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
         }
         window.setFrame(frame, display: true, animate: false)
@@ -216,6 +248,12 @@ final class NotchHubController {
             if inside { self.idleTask?.cancel() } else { self.scheduleIdleCollapse() }
         }
         model.onInteraction = { [weak self] in self?.scheduleIdleCollapse() }
+        model.onOpenNotice = { [weak self] in
+            guard let self, let jobID = self.model.notice?.jobID else { return }
+            self.model.onOpenJob(jobID)
+            self.dismissNotice()
+        }
+        model.onDismissNotice = { [weak self] in self?.dismissNotice() }
         model.onTogglePin = { [weak self] in
             guard let self else { return }
             self.model.isPinned.toggle()
@@ -297,6 +335,11 @@ final class NotchHubController {
     }
 
     private func observeCompanion() {
+        focus.$isFocused
+            .removeDuplicates()
+            .sink { [weak self] focused in self?.model.isFocusOn = focused }
+            .store(in: &cancellables)
+        focus.start()
         companionManager.$voiceState
             .removeDuplicates()
             .sink { [weak self] state in self?.voiceStateChanged(state) }
@@ -352,14 +395,18 @@ final class NotchHubController {
         model.jobs = jobs.map(\.notchSummary)
         // Flash only for jobs seen running, not ones that were already done.
         let finished = Set(jobs.filter { !$0.isRunning }.map(\.id))
-        if !finished.intersection(knownRunningJobIDs).isEmpty { flashFinished() }
+        let justFinished = finished.intersection(knownRunningJobIDs)
+        if !justFinished.isEmpty {
+            flashFinished()
+            if let job = jobs.first(where: { justFinished.contains($0.id) }) { showNotice(for: job) }
+        }
         let running = Set(jobs.filter(\.isRunning).map(\.id))
         if !running.subtracting(knownRunningJobIDs).isEmpty { model.helperLaunchCount += 1 }
         knownRunningJobIDs = Set(jobs.filter(\.isRunning).map(\.id))
         let asking = Set(jobs.filter { $0.needsYou != nil }.map(\.id))
         if !asking.subtracting(knownQuestionJobIDs).isEmpty {
+            // The pill pulses red and the helper shakes; a click opens Home at the question.
             model.tab = .home
-            expand(.needsYou)
         }
         knownQuestionJobIDs = asking
     }

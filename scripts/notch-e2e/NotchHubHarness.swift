@@ -95,6 +95,9 @@ struct NotchHubHarness {
             ("notch-home", sampleModel { $0.mode = .expanded; $0.jobs = sampleJobs }, CGSize(width: 800, height: 600)),
             ("notch-home-ideas", sampleModel { $0.mode = .expanded; $0.ideas = sampleIdeas }, CGSize(width: 800, height: 600)),
             ("notch-chat-empty", sampleModel { $0.mode = .expanded; $0.tab = .chat }, CGSize(width: 800, height: 600)),
+            ("notch-notice", sampleModel { $0.mode = .notice; $0.notice = .init(jobID: "c", title: "Three laptops under 80k", helper: .research, succeeded: true) },
+             CGSize(width: 480, height: 150)),
+            ("notch-needs-you", sampleModel { $0.jobs = [sampleJobs[0]] }, CGSize(width: 320, height: 60)),
             ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
             ("notch-settings-general", sampleModel { $0.mode = .expanded; $0.tab = .settings; $0.settingsSection = .general; $0.companionManager = snapshotManager },
              CGSize(width: 800, height: 600)),
@@ -213,16 +216,30 @@ struct NotchHubHarness {
         asking.needsYou = .init(requestID: .number(1), method: "item/fileChange/requestApproval", kind: .approval, title: "Delete 14 files?",
                                 detail: "From Downloads", options: [], questionIDs: [], requestedPermissionsJSON: nil, spokenSummary: "")
         hub.jobsChanged([asking])
-        try check(model.mode == .expanded && model.tab == .home && model.jobsNeedingYou.count == 1, "a job needing you opens the hub on Home")
+        try check(model.mode == .collapsed && model.tab == .home && model.jobsNeedingYou.count == 1, "a job needing you pulses the pill (stays collapsed)")
+        model.onClickPill()
+        try check(model.mode == .expanded && model.tab == .home, "clicking the pulsing pill opens Home at the question")
         model.onHoverPanel(false)
         try await Task.sleep(for: .milliseconds(1300))
         try check(model.mode == .expanded, "doesn't idle-collapse while a job needs you")
+        hub.collapse()
+        try await Task.sleep(for: .milliseconds(500))
+        hub.noticeDuration = .milliseconds(700)
         var finished = asking
         finished.status = .finished; finished.needsYou = nil; finished.finishedAt = Date()
         hub.jobsChanged([finished])
         try check(model.showsFinishedFlash, "a finished job flashes the check")
-        hub.collapse()
-        print("PASS  jobs: needs-you opens the hub and holds it open; finishing flashes a green check")
+        try check(model.mode == .notice && model.notice?.title == "Delete old downloads" && window.frame.height < 140, "a finished job shows a small notice under the notch")
+        try await Task.sleep(for: .milliseconds(1400))
+        try check(model.mode == .collapsed && window.frame == collapsedFrame, "the notice folds away by itself")
+        model.isFocusOn = true
+        var second = AgentCenter.Job(id: "y", title: "Summarise inbox", task: "summarise", folder: folder, startedAt: Date())
+        hub.jobsChanged([second])
+        second.status = .finished; second.finishedAt = Date()
+        hub.jobsChanged([second])
+        try check(model.mode == .collapsed, "in Focus, a finished job doesn't show a notice")
+        model.isFocusOn = false
+        print("PASS  jobs: needs-you pulses the pill, a click opens Home at the question; finishing flashes a check and a notice that folds away; Focus keeps it to a dot")
 
         model.onClickPill()
         model.onTogglePopOut()

@@ -18,6 +18,16 @@ final class NotchHubModel: ObservableObject {
         case peek
         /// The full hub.
         case expanded
+        /// A small card under the notch: a helper finished.
+        case notice
+    }
+
+    /// "Laptop comparison is ready" (or couldn't finish).
+    struct Notice: Equatable {
+        let jobID: String
+        let title: String
+        let helper: SubagentKind
+        let succeeded: Bool
     }
 
     enum Tab: Hashable { case home, chat, settings }
@@ -60,6 +70,9 @@ final class NotchHubModel: ObservableObject {
     @Published var jobs: [JobSummary] = []
     /// A job just finished: the collapsed pill flashes a green check.
     @Published var showsFinishedFlash = false
+    @Published var notice: Notice?
+    /// A macOS Focus is on: notices become a small dot on the pill.
+    @Published var isFocusOn = false
     /// Bumped when a helper launches: the main Luno does a little split squish.
     @Published var helperLaunchCount = 0
 
@@ -98,6 +111,8 @@ final class NotchHubModel: ObservableObject {
     var onDoIdea: (Idea) -> Void = { _ in }
     var onDismissIdea: (Idea) -> Void = { _ in }
     var onNeverIdea: (Idea) -> Void = { _ in }
+    var onOpenNotice: () -> Void = {}
+    var onDismissNotice: () -> Void = {}
     var onResize: (CGSize) -> Void = { _ in }
     var onResizeEnded: () -> Void = {}
 

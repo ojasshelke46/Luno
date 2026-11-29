@@ -21,6 +21,7 @@ struct NotchHubRootView: View {
             let wings = model.showsStatusWings ? 2 * NotchGeometry.statusWingWidth : 0
             return CGSize(width: model.notchSize.width + wings, height: model.notchSize.height)
         case .peek: return NotchGeometry.peekSize
+        case .notice: return NotchGeometry.noticeSize
         case .expanded: return model.hubSize
         }
     }
@@ -39,6 +40,10 @@ struct NotchHubRootView: View {
                     .frame(width: shapeSize.width, height: shapeSize.height, alignment: .top)
                     .clipShape(shape)
                 shape.strokeBorder(palette.line, lineWidth: isOpen ? LunoDS.Border.large : 0)
+                // A job needs you: the collapsed pill pulses red (not in Focus).
+                if !isOpen && !model.jobsNeedingYou.isEmpty && !model.isFocusOn {
+                    NotchNeedsYouPulse(shape: shape)
+                }
             }
             .frame(width: shapeSize.width, height: shapeSize.height)
             .background {
@@ -61,6 +66,10 @@ struct NotchHubRootView: View {
         if model.isPoppedOut || model.mode == .expanded {
             NotchHubPanelContent(model: model)
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.12)))
+        } else if model.mode == .notice, let notice = model.notice {
+            NotchNoticeContent(notice: notice, model: model)
+                .padding(.top, model.notchSize.height)
+                .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
         } else if model.mode == .peek {
             NotchPeekContent(model: model)
                 .padding(.top, model.notchSize.height)
@@ -80,6 +89,22 @@ private struct NotchStatusWings: View {
     @ObservedObject var model: NotchHubModel
 
     var body: some View {
+        if model.isFocusOn {
+            // Focus: just a quiet dot when something wants attention.
+            HStack {
+                Spacer()
+                if model.showsFinishedFlash || !model.jobsNeedingYou.isEmpty {
+                    Circle().fill(model.jobsNeedingYou.isEmpty ? LunoDS.Colors.researchGreen : LunoDS.Colors.errorRed).frame(width: 7, height: 7)
+                        .frame(width: NotchGeometry.statusWingWidth)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        } else {
+            wings
+        }
+    }
+
+    private var wings: some View {
         HStack(spacing: 0) {
             ZStack {
                 switch model.voiceStatus {
@@ -497,5 +522,48 @@ private struct NotchChatTab: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+
+// MARK: - Notifications
+
+/// A red glow that pulses around the pill while a job waits for the user.
+private struct NotchNeedsYouPulse: View {
+    let shape: UnevenRoundedRectangle
+    @State private var bright = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        shape.strokeBorder(LunoDS.Colors.errorRed, lineWidth: 3)
+            .opacity(reduceMotion ? 1 : (bright ? 1 : 0.25))
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { bright = true }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// "<job> is ready" under the notch, with the helper hopping.
+private struct NotchNoticeContent: View {
+    let notice: NotchHubModel.Notice
+    @ObservedObject var model: NotchHubModel
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: LunoDS.Spacing.sm) {
+            SubagentMascotView(kind: notice.helper, phase: notice.succeeded ? .done : .failed, size: 46)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).lunoText(.headline).foregroundStyle(palette.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(notice.succeeded ? "is ready" : "couldn't finish").lunoText(.callout).foregroundStyle(palette.secondaryText)
+            }
+            Spacer(minLength: LunoDS.Spacing.xs)
+            LunoButton(title: "Open", kind: .primary, size: .small) { model.onOpenNotice() }
+            LunoIconButton(systemImage: "xmark", help: "Dismiss", size: .small) { model.onDismissNotice() }
+        }
+        .padding(.horizontal, LunoDS.Spacing.md)
+        .frame(maxHeight: .infinity)
+        .onHover { model.onHoverPanel($0) }
     }
 }

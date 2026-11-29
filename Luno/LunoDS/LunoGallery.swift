@@ -69,6 +69,8 @@ struct LunoGalleryView: View {
 
 /// Every section, for one palette.
 struct LunoGalleryContent: View {
+    /// Extra sections registered by the app (e.g. every Notch Hub state).
+    static var extraSections: [(title: String, view: () -> AnyView)] = []
     @Environment(\.lunoPalette) private var palette
     @ObservedObject var toasts: LunoToastCenter
     var includesInteractiveDemos = true
@@ -88,6 +90,10 @@ struct LunoGalleryContent: View {
             LunoGallerySection(title: "Progress") { LunoGalleryProgress() }
             if includesInteractiveDemos {
                 LunoGallerySection(title: "Toasts and panels") { LunoGalleryPopups(toasts: toasts) }
+                // Screens from outside LunoDS (the notch hub registers its states at launch).
+                ForEach(Array(Self.extraSections.enumerated()), id: \.offset) { _, section in
+                    LunoGallerySection(title: section.title) { section.view() }
+                }
             }
         }
         .padding(LunoDS.Spacing.xl)

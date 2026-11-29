@@ -461,6 +461,16 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - The auto-collapse setting overwrote the test's shorter delay at start-up; only changes apply now.
 - **Tests:** 21 settings checks (every setting survives a restart, defaults match the old behaviour, shortcut clashes, event and Carbon matching). There are new General and Shortcuts snapshots, and every suite passes: notch, voice, drawing, agents, walkthrough, routines, browser and design. The Xcode build passes.
 
+### Prompt 12C, step 6: notifications through the notch, Focus, gallery
+
+- **Needs you:** a helper waiting for an answer pulses the pill red (no sound and no auto-open, so it never jumps over your work); one click opens Home at the question.
+- **Done:** a finished helper flashes a check, then shows a notice under the notch for 6 s with its mascot, "<job> is ready", **Open** (the job's folder or answer) and ✕. Long titles wrap to two lines.
+- **Focus:** while a macOS Focus is on, notices shrink to a dot on the pill. Luno asks for Focus status once (`NSFocusStatusUsageDescription`); if you decline, it behaves as if no Focus is on. macOS sends no change notification, so it checks every 20 s.
+- **Luno Gallery:** every hub state (collapsed with a helper, needs-you, peek, notice, Home with ideas, empty Chat) now appears in the gallery. The hub registers them at launch, so the design system still compiles on its own.
+- **Tests:** the notch suite now checks the pulse, the notice and its fold-away, and the Focus dot. There are new `notch-notice` and `notch-needs-you` snapshots. Notch, voice, drawing, agents and design all pass, and so does the Xcode build.
+- **To check on your Mac:** macOS may only grant Focus status to apps with the Communication Notifications capability. If Settings never asks, the dot mode stays off. Everything else still works.
+- **12C is complete.** Not done: syncing chats and memories to Supabase. It needs new tables and a decision on who holds the encryption key.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -180,6 +180,12 @@ These rules apply to every change, by every agent, in every session.
   out. The window is only as big as the current state, so the area around
   the pill never takes clicks. `NotchHubModel` holds view state with no
   window logic; `NotchHubController` owns the window and the triggers.
+  A helper that needs the user pulses the pill red; clicking it opens Home at
+  the question. A finished helper shows a 6 s notice ("<job> is ready", Open,
+  ✕) under the notch. While a macOS Focus is on (`FocusMonitor`,
+  INFocusStatusCenter, checked every 20 s), notices become a dot on the pill.
+  `NotchHubGallery` registers every hub state in the Luno Gallery through
+  `LunoGalleryContent.extraSections`, so LunoDS never references app types.
 - **Computer control** (`Luno/ComputerControl/`, computer-control prompt):
   `ComputerSession` (main actor) is the one API. Each `ComputerAction` returns
   a `ComputerActionResult` (chip text, route) plus fresh shielded
@@ -343,9 +349,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/UsageCounter.swift` | ~50 | Today's questions and jobs (local) for the panel. |
 | `Luno/LunoDS/LunoGallery.swift` | ~330 | The Luno Gallery window. |
 | `Luno/NotchHub/NotchGeometry.swift` | ~95 | Notch rect from the menu bar halves, display choice, hub sizing and window frames (pure, tested). |
-| `Luno/NotchHub/NotchHubModel.swift` | ~120 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
-| `Luno/NotchHub/NotchHubView.swift` | ~470 | The morphing shape, collapsed status wings, peek, the hub's top bar, Home and Chat tabs, resize grip. |
-| `Luno/NotchHub/NotchHubController.swift` | ~330 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
+| `Luno/NotchHub/NotchHubModel.swift` | ~150 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
+| `Luno/NotchHub/NotchHubView.swift` | ~570 | The morphing shape, collapsed status wings, needs-you pulse, peek, notice, the hub's top bar, Home and Chat tabs, resize grip. |
+| `Luno/NotchHub/FocusMonitor.swift` | ~40 | Whether a macOS Focus is on (asked only from the real app bundle). |
+| `Luno/NotchHub/NotchHubGallery.swift` | ~75 | Every hub state, with sample content, registered in the Luno Gallery. |
+| `Luno/NotchHub/NotchHubController.swift` | ~460 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
 | `Luno/ComputerControl/ComputerAction.swift` | ~210 | Actions, targets, wait conditions, results, `ScreenElement` and `ScreenSummary` (the planner's text). |
 | `Luno/ComputerControl/ComputerController.swift` | ~470 | The actor: AX tree reading, AX actions, CGEvent click/type/key/scroll/drag, waits, window OCR. |
 | `Luno/ComputerControl/ComputerSession.swift` | ~150 | Main-actor API: apps (find/open/quit/focus), links, screenshots after each step. |
@@ -362,7 +370,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Hub/MicrophoneDevices.swift` | ~75 | Core Audio input list; points the mic engine at the chosen device, noise suppression. |
 | `Luno/SettingsPages.swift` | ~420 | Integrations, Routines and Memory pages (shown in the hub's Settings); `SettingsTab`. |
 | `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
-| `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
+| `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you pulse, notice, Focus dot, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
 | `Luno/BrowserBridge.swift` | ~185 | App-side socket server and `send(command, params)` with ids and timeouts. |
