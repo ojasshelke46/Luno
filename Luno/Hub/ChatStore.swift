@@ -237,6 +237,58 @@ final class ChatStore: ObservableObject {
         revision += 1
     }
 
+    // MARK: Context for the brain and memory
+
+    struct Exchange: Equatable {
+        let question: String
+        let answer: String
+        let at: Date
+    }
+
+    /// Question/answer pairs in a chat, oldest first.
+    func exchanges(in chatID: String) -> [Exchange] {
+        var result: [Exchange] = []
+        var pendingQuestion: (String, Date)?
+        for message in messages(in: chatID) {
+            switch message.role {
+            case .user: pendingQuestion = (message.text, message.createdAt)
+            case .assistant:
+                let answer = message.extras.card.map { message.text + "\n" + $0 } ?? message.text
+                result.append(Exchange(question: pendingQuestion?.0 ?? "", answer: answer, at: pendingQuestion?.1 ?? message.createdAt))
+                pendingQuestion = nil
+            }
+        }
+        return result
+    }
+
+    func summary(of chatID: String) -> (text: String, through: Date)? {
+        guard let row = ((try? database.query("SELECT summary, summarized_through FROM chats WHERE id = ?", [.text(chatID)])) ?? []).first,
+              let text = database.cipher.open(row["summary"] as? Data), !text.isEmpty else { return nil }
+        return (text, Date(timeIntervalSince1970: row["summarized_through"] as? Double ?? 0))
+    }
+
+    func setSummary(_ text: String, of chatID: String, through: Date) {
+        try? database.run("UPDATE chats SET summary = ?, summarized_through = ? WHERE id = ?",
+                          [.blob(database.cipher.seal(text)), .real(through.timeIntervalSince1970), .text(chatID)])
+    }
+
+    /// Chats that have gone quiet and haven't had their facts extracted.
+    func chatsReadyForMemory(idleFor interval: TimeInterval = ChatStore.splitAfter) -> [String] {
+        let cutoff = now().timeIntervalSince1970 - interval
+        return ((try? database.query("SELECT id FROM chats WHERE memory_extracted = 0 AND updated_at < ? ORDER BY updated_at LIMIT 5",
+                                     [.real(cutoff)])) ?? []).compactMap { $0["id"] as? String }
+    }
+
+    func markMemoryExtracted(_ chatID: String) {
+        try? database.run("UPDATE chats SET memory_extracted = 1 WHERE id = ?", [.text(chatID)])
+    }
+
+    /// The chat before the current one (for "continue what we did yesterday").
+    func previousChat(before chatID: String?) -> ChatSummary? {
+        let rows = (try? database.query("SELECT * FROM chats ORDER BY updated_at DESC LIMIT 3")) ?? []
+        return rows.map(summary).first { $0.id != chatID }
+    }
+
     // MARK: Editing
 
     func rename(_ chatID: String, to title: String) {

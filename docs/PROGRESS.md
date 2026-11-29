@@ -409,6 +409,23 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - 26 chat checks: the 30-minute split, titles, cards, no plaintext in the database file, search, pin, rename, delete with its messages, paging over 130 chats, day groups, surviving a restart, and the wrong key opening nothing.
   - Notch snapshots now include the Chat tab; the Xcode build passes.
 
+### Prompt 12C, step 3: memory
+
+- **Short-term:**
+  - Every brain request carries the current chat's last 6 turns.
+  - Older turns are folded into a rolling summary (up to 6 bullets) made by the brain in the background and stored sealed with the chat, so long chats stay cheap.
+- **Long-term:**
+  - Every 5 minutes, chats that have been quiet for 30 minutes are mined for durable facts the user stated (name, studies, work, projects, preferences, people, plans). Each fact is saved with a link back to its chat.
+  - **Never stored:** passwords, OTPs, PINs, card and bank numbers, ID numbers (Aadhaar, PAN, passport), anything the privacy shield redacts, and health details unless you say "remember this". `MemoryFilter` enforces this in code, after the brain.
+- **Recall:**
+  - Apple's on-device sentence embeddings (`NLEmbedding`), plus a stemmed word-overlap fallback, pick the most related memories (up to 8, above a threshold).
+  - Those memories, the chat's summary, and (for "continue what we did yesterday" and similar) the previous chat's summary go into a short "what you know about the user" note in the request.
+- **Voice:** "remember that…", "forget that…" and "what do you remember about me?" are handled on the Mac, spoken, and saved into the chat. The list shows as a card.
+- **Settings → Memory (new tab):** memory cards with edit, delete and "where did this come from" (opens that chat in the notch hub), search, Pause memory (saves nothing new and uses nothing remembered), and Delete everything with a confirmation.
+- **Fixed while testing:** the harnesses build a real CompanionManager, so a test run had created an empty `luno.db` and a Keychain item for a test binary. I removed both (the database was empty, confirmed), and now any process that isn't the real app gets a throwaway database with an in-memory key.
+- **Tests:** 46 memory checks (the never-store list, commands, fact parsing, recall ranking, duplicates, pause, extraction through a fake brain with a password fact filtered out, each chat mined once, the rolling summary, "yesterday") and 26 chat checks. The voice, drawing and notch tests and the Xcode build pass.
+- **Not done:** optional Supabase sync of chats and memories. It needs new Supabase tables and Worker routes, plus a decision on encryption: if the key stays in this Mac's Keychain, other devices can't read the synced data. It stays off (the default) until you decide.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

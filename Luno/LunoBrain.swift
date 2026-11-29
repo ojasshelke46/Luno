@@ -8,6 +8,8 @@ struct LunoBrainRequest {
     /// it even when the transcript was translated to English. nil = unknown.
     var replyLanguageCode: String?
     let isDictationCleanup: Bool
+    /// "What you know about the user" and earlier-conversation notes.
+    var memoryContext: String?
 
     init(userTranscript: String, screenCaptures: [CompanionScreenCapture],
          conversationHistory: [(userTranscript: String, assistantResponse: String)], replyLanguageCode: String? = nil,
@@ -58,7 +60,8 @@ extension LunoBrainRequest {
 
     var question: String {
         let language = replyLanguageCode.map { "Spoken language: \($0)\n" } ?? ""
-        return language + userTranscript
+        let memory = (isDictationCleanup ? nil : memoryContext).map { SensitiveText.redacted($0) + "\n\nThe user asks:\n" } ?? ""
+        return memory + language + userTranscript
     }
 }
 

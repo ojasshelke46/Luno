@@ -200,7 +200,16 @@ These rules apply to every change, by every agent, in every session.
   third-party code); a new chat starts after 30 quiet minutes or ⌘N. All
   user text is sealed with AES-GCM; the key lives in the Keychain
   (`in.luno.app.database`). Typed questions use `askTyped` (same brain,
-  pointing and drawing; speaking optional).
+  pointing and drawing; speaking optional). Test harnesses (no `in.luno.app`
+  bundle id) get a throwaway database with an in-memory key: never point a
+  harness at the real store or Keychain.
+- **Memory**: each request carries the current chat's last 6 turns, an
+  AES-sealed rolling summary of older turns, and a short "what you know about
+  the user" note (`LunoBrainRequest.memoryContext`, sent in the user turn so
+  prewarmed Codex threads get it). Quiet chats are mined for facts the user
+  stated (through the brain, then `MemoryFilter`); "remember / forget / what
+  do you remember" are handled locally. Settings → Memory edits, deletes,
+  pauses and wipes.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -339,6 +348,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |
 | `Luno/Hub/ChatStore.swift` | ~260 | Chat history: 30-minute split, titles, paging, encrypted search, pin/rename/delete, turn and helper-result recording. |
+| `Luno/Hub/MemoryStore.swift` | ~230 | Memories (sealed, with on-device NLEmbedding vectors), the never-store `MemoryFilter`, recall ranking, `MemoryCommand` parsing. |
+| `Luno/Hub/MemoryService.swift` | ~200 | Request context (recent turns, rolling summary, recalled facts, "yesterday"), fact extraction from quiet chats, voice commands. |
 | `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |

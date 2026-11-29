@@ -13,6 +13,7 @@
 
 import AVFoundation
 import Combine
+import CryptoKit
 import Foundation
 import ScreenCaptureKit
 import SwiftUI
@@ -254,8 +255,25 @@ final class CompanionManager: ObservableObject {
     let usageCounter = UsageCounter()
     /// Chat history in luno.db; nil if the database can't open (Luno still works).
     lazy var chatStore: ChatStore? = {
+        // Only the real app uses the Keychain key and Application Support.
+        // Test harnesses (no in.luno.app bundle) get a throwaway database
+        // with a key that lives only in memory, so they never touch the
+        // user's history or create Keychain items another binary owns.
+        if Bundle.main.bundleIdentifier != "in.luno.app" {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("luno-harness-\(UUID().uuidString).db")
+            guard let database = try? LunoDatabase(url: url, cipher: DatabaseCipher(key: .init(size: .bits256))) else { return nil }
+            return ChatStore(database: database)
+        }
         guard let key = try? DatabaseCipher.keychainKey(), let database = try? LunoDatabase(cipher: DatabaseCipher(key: key)) else { return nil }
         return ChatStore(database: database)
+    }()
+    lazy var memoryStore: MemoryStore? = chatStore.map { MemoryStore(database: $0.database) }
+    lazy var memoryService: MemoryService? = {
+        guard let chatStore, let memoryStore else { return nil }
+        return MemoryService(chats: chatStore, memories: memoryStore) { [weak self] prompt in
+            guard let self else { return "" }
+            return try await self.walkthroughAskSilently(prompt, screens: []).spoken
+        }
     }()
     /// The answer as it streams, for the chat view.
     @Published private(set) var streamingAnswer = ""
@@ -314,6 +332,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func start() {
+        memoryService?.start()
         refreshAllPermissions()
         print("🔑 Luno start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
         print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
@@ -371,6 +390,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
+        memoryService?.stop()
         agents.close()
         browserBridge.stop()
         routineScheduler?.stop()
@@ -684,6 +704,7 @@ final class CompanionManager: ObservableObject {
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         if let screens {
                             // Questions only: dictation never becomes a lesson command or a job.
+                            if self.routeMemoryCommand(finalTranscript) { return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { return }
                             if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
@@ -839,12 +860,16 @@ final class CompanionManager: ObservableObject {
                 try Task.checkCancellation()
                 captureTask = nil
 
-                let brainRequest = LunoBrainRequest(
+                // Short-term memory: the current chat's recent turns (and its
+                // summary); long-term: recalled facts about the user.
+                let memoryContext = recordsHistory ? memoryService?.context(for: transcript, chatID: chatID) : nil
+                var brainRequest = LunoBrainRequest(
                     userTranscript: brainPrompt ?? transcript,
                     screenCaptures: screenCaptures,
-                    conversationHistory: conversationHistory,
+                    conversationHistory: memoryContext.map { $0.history.isEmpty && chatStore == nil ? conversationHistory : $0.history } ?? conversationHistory,
                     replyLanguageCode: lastSpokenLanguageCode
                 )
+                brainRequest.memoryContext = memoryContext?.note
 
                 beginSpeech()
                 var chunker = SpeechSentenceChunker()
@@ -923,6 +948,7 @@ final class CompanionManager: ObservableObject {
                     if !drawings.isEmpty { chips.append("drew \(drawings.count) mark\(drawings.count == 1 ? "" : "s")") }
                     chatStore?.recordTurn(question: transcript, source: source, answer: spokenText, card: cardMarkdown, chips: chips,
                                           screenshots: screenCaptures.compactMap { ChatThumbnail.make(from: $0.imageData) }, into: chatID)
+                    memoryService?.afterTurn(in: chatStore?.currentChatID)
                 }
 
                 // Keep only the last 10 exchanges to avoid unbounded context growth
@@ -1237,6 +1263,20 @@ extension CompanionManager {
     }
 
     /// Agent lines wait until Luno isn't listening or answering, one at a time.
+    /// "Remember that…", "forget that…", "what do you remember about me?":
+    /// handled on the Mac, saved into the chat like any turn.
+    func routeMemoryCommand(_ transcript: String) -> Bool {
+        guard let command = MemoryCommand.parse(transcript), let memoryService else { return false }
+        captureTask?.cancel()
+        captureTask = nil
+        let reply = memoryService.handle(command, chatID: chatStore?.currentChatID)
+        speakWhenFree(reply.spoken)
+        if let card = reply.card { responseCards.show(question: transcript, markdown: card) }
+        chatStore?.recordTurn(question: transcript, source: .voice, answer: reply.spoken, card: reply.card, chips: ["memory"], screenshots: [])
+        voiceState = .idle
+        return true
+    }
+
     func speakWhenFree(_ line: String) {
         let previous = agentSpeechQueue
         agentSpeechQueue = Task {

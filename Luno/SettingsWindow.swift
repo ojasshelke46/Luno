@@ -14,6 +14,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case connections = "Connections"
     case routines = "Routines"
+    case memory = "Memory"
     var id: String { rawValue }
 }
 
@@ -65,7 +66,7 @@ struct SettingsView: View {
                 LunoMascotView(state: .idle, size: 56)
                 Text("Settings").lunoText(.title).foregroundStyle(palette.text).padding(.bottom, LunoDS.Spacing.xs)
                 ForEach(SettingsTab.allCases) { tab in
-                    SettingsSidebarButton(title: tab.rawValue, systemImage: tab == .connections ? "link" : "alarm",
+                    SettingsSidebarButton(title: tab.rawValue, systemImage: tab == .connections ? "link" : (tab == .routines ? "alarm" : "brain.head.profile"),
                                           isSelected: selection.tab == tab) {
                         withAnimation(LunoDS.Motion.stateChange) { selection.tab = tab }
                     }
@@ -77,6 +78,12 @@ struct SettingsView: View {
                 switch selection.tab {
                 case .connections: ConnectionsSettingsView(connections: connections, browser: browser, browserSetup: browserSetup)
                 case .routines: RoutinesSettingsView(manager: manager, routines: routines)
+                case .memory:
+                    if let memories = manager.memoryStore {
+                        MemorySettingsView(memories: memories, chats: manager.chatStore)
+                    } else {
+                        Text("Memory isn't available: Luno couldn't open its database.").lunoText(.body).foregroundStyle(palette.secondaryText)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -348,5 +355,110 @@ private struct RoutineEditor: View {
         .padding(LunoDS.Spacing.lg)
         .frame(width: 520)
         .background(palette.background)
+    }
+}
+
+// MARK: - Memory
+
+extension Notification.Name {
+    /// Opens a chat in the notch hub (object: the chat id).
+    static let lunoOpenChat = Notification.Name("lunoOpenChat")
+}
+
+struct MemorySettingsView: View {
+    @ObservedObject var memories: MemoryStore
+    let chats: ChatStore?
+    @State private var query = ""
+    @State private var editing: Memory?
+    @State private var editText = ""
+    @State private var confirmingDeleteAll = false
+    private let palette = LunoPalette.light
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            HStack {
+                Text("Memory").lunoText(.title).foregroundStyle(palette.text)
+                Spacer()
+                Toggle("Pause memory", isOn: $memories.isPaused).toggleStyle(.luno).fixedSize()
+            }
+            Text(memories.isPaused
+                 ? "Paused: Luno won't save new facts or use what it remembers."
+                 : "Things you've told Luno, kept encrypted on this Mac. Luno never saves passwords, codes, card, bank or ID numbers, or health details unless you say \u{201C}remember this\u{201D}.")
+                .lunoText(.callout).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+            LunoInput(placeholder: "Search memories", text: $query, systemImage: "magnifyingglass")
+            let shown = memories.search(query)
+            if shown.isEmpty {
+                VStack(spacing: LunoDS.Spacing.sm) {
+                    LunoMascotView(state: .thinking, size: 80)
+                    Text(query.isEmpty ? "Nothing remembered yet" : "No memory matches").lunoText(.title).foregroundStyle(palette.text)
+                    Text("Say \u{201C}Luno, remember that I prefer short answers\u{201D}, or just chat: Luno picks up facts you state.")
+                        .lunoText(.body).foregroundStyle(palette.secondaryText).multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: LunoDS.Spacing.sm) {
+                        ForEach(Array(shown.enumerated()), id: \.element.id) { index, memory in
+                            memoryCard(memory).lunoStaggerIn(index: index)
+                        }
+                    }
+                    .padding(.trailing, LunoDS.Shadow.small.width + 2)
+                    .padding(.bottom, LunoDS.Shadow.small.height + 2)
+                }
+                .scrollIndicators(.never)
+            }
+            HStack {
+                Text("\(memories.memories.count) memories").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                Spacer()
+                LunoButton(title: "Delete everything", systemImage: "trash", kind: .danger, size: .small) { confirmingDeleteAll = true }
+                    .disabled(memories.memories.isEmpty)
+            }
+        }
+        .sheet(item: $editing) { memory in
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+                Text("Edit memory").lunoText(.title).foregroundStyle(palette.text)
+                LunoInput(placeholder: "What Luno should remember", text: $editText, systemImage: "pencil") { save(memory) }
+                HStack {
+                    Spacer()
+                    LunoButton(title: "Cancel") { editing = nil }
+                    LunoButton(title: "Save", kind: .primary) { save(memory) }
+                }
+            }
+            .padding(LunoDS.Spacing.lg)
+            .frame(width: 420)
+            .background(palette.background)
+            .lunoPalette(.light)
+        }
+        .alert("Delete everything Luno remembers?", isPresented: $confirmingDeleteAll) {
+            Button("Delete all memories", role: .destructive) { memories.deleteAll() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This deletes all \(memories.memories.count) memories from this Mac. Your chats stay.")
+        }
+    }
+
+    private func save(_ memory: Memory) {
+        memories.update(memory.id, text: editText)
+        editing = nil
+    }
+
+    private func memoryCard(_ memory: Memory) -> some View {
+        LunoCard(padding: LunoDS.Spacing.sm) {
+            HStack(alignment: .top, spacing: LunoDS.Spacing.sm) {
+                LunoIconTile(systemImage: "brain.head.profile", fill: LunoDS.Colors.lime, size: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(memory.text).lunoText(.body).foregroundStyle(palette.text).fixedSize(horizontal: false, vertical: true)
+                    Text("Saved \(memory.createdAt.formatted(.relative(presentation: .named)))").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+                if let chatID = memory.sourceChatID, chats != nil {
+                    LunoIconButton(systemImage: "bubble.left.and.text.bubble.right", help: "Where did this come from?", size: .small) {
+                        NotificationCenter.default.post(name: .lunoOpenChat, object: chatID)
+                    }
+                }
+                LunoIconButton(systemImage: "pencil", help: "Edit", size: .small) { editText = memory.text; editing = memory }
+                LunoIconButton(systemImage: "trash", help: "Delete", size: .small) { memories.delete(memory.id) }
+            }
+        }
     }
 }

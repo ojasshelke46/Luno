@@ -52,6 +52,14 @@ final class NotchHubController {
         window.orderFrontRegardless()
         observeCompanion()
         installMonitors()
+        NotificationCenter.default.publisher(for: .lunoOpenChat)
+            .sink { [weak self] notification in
+                guard let self, let chatID = notification.object as? String else { return }
+                self.model.chatStore?.select(chatID)
+                self.model.tab = .chat
+                self.expand(.request)
+            }
+            .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
             .sink { [weak self] _ in self?.updateGeometry() }
             .store(in: &cancellables)
