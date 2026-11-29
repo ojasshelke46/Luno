@@ -149,7 +149,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - 35 walkthrough unit checks pass.
   - The unsigned Xcode build-for-testing succeeds.
   - `scripts/test-walkthrough.sh` runs the real manager, session, system voice, pointing and exporter on a rendered Terminal. All 9 Git steps were confirmed by screenshot checks, a typo on step 4 was caught and rephrased, "go back" worked, and save guide produced a 10-page PDF and HTML with 9 inlined images, in 64 s.
-LIVE_RESULTS_PLACEHOLDER
+- **Live run blocked:** `--live` (ChatGPT judging every rendered screen) couldn't run. Codex answers "ChatGPT returned an error or reached a limit" because the plan's usage limit is hit; the single-question live fixture fails the same way. That exposed a real gap, now fixed: a step whose brain call fails reads its written instruction aloud, checks give up after two failures and say so once, "next" finishes the lesson, and those steps still save into the guide (`scripts/test-walkthrough.sh --brain-down`: 9/9 steps, 10-page PDF).
 - **Not yet done:** your own run of the Git pack in the real Terminal, and the VS Code and Sheets packs on real apps.
 
 ## Next
