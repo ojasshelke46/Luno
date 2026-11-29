@@ -10,6 +10,10 @@ export interface Env {
   SARVAM_API_KEY?: string;
   BEDROCK_API_KEY?: string;
   GEMINI_API_KEY?: string;
+  COMPOSIO_API_KEY?: string;
+
+  /** Local tests only: point Composio calls at a mock. Never set in production. */
+  COMPOSIO_BASE_URL?: string;
 
   /** Local tests only: point the relays at a mock Sarvam. Never set in production. */
   SARVAM_STT_UPSTREAM_URL?: string;

@@ -195,6 +195,42 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - The PDF had no margins.
 - **Not yet done:** a run in the signed app from Xcode (the hotkey, real spoken lines and the HUD on screen).
 
+### Browser control, app connections and routines
+
+- **Browser control:**
+  - A Manifest V3 Chrome extension (`browser-extension/`) plus a native messaging host, `in.luno.browser`, which is the Luno binary itself. Chrome starts it, and it relays to the running app over a private Unix socket. Launch order doesn't matter, and it reconnects after Luno restarts.
+  - Agents can list, open, switch and close tabs, read a page as text with element refs, click, type, fill forms and scroll.
+  - Passwords, one-time codes and card security codes are always left to the user. The page script refuses to type or fill them, and reads never contain their values.
+  - Clicking buy, pay, send, post, delete, subscribe and similar buttons asks the user first. So does submitting any form other than a search box.
+  - Settings › Connections › **Set up Chrome…** writes the extension and the host manifests (Chrome, plus other installed Chromium browsers). The message format is in [browser-protocol.md](browser-protocol.md).
+- **App connections (Composio through MCP):**
+  - Gmail, Google Calendar, Notion, GitHub and Linear. The Composio key lives only on the Worker (`COMPOSIO_API_KEY`).
+  - Settings › Connections lists each app and connects (Composio's sign-in page in the browser, then back to Luno) or disconnects it.
+  - Each agent job gets the Worker's `/mcp` relay as its `luno_apps` MCP server. Luno's instructions tell the agent which apps are connected, and that it must ask before sending, creating, changing or deleting anything.
+- **Routines:**
+  - Agent jobs on a schedule: daily, weekdays, weekly or any 5-field cron, in the user's time zone. They're stored in Supabase `routines` through the Worker and run locally by a scheduler in the app.
+  - Add one in Settings › Routines ("every morning at 9 summarise my unread Gmail") or by voice ("Luno routine, every weekday at 6 pm, …").
+  - Settings lists them with next and last run, and can edit (name, instructions, cron, presets), pause or resume, run now and delete.
+  - When the Mac wakes, or Luno launches, a missed run executes once. Paused time is never replayed.
+  - A finished run shows a response card "<title> · routine" with the summary and its files.
+- **Tested:**
+  - Worker: typecheck; `npm run test:apps` 27/27 (routes need sign-in, routine validation, Composio session and Connect Link, disconnect only your own account, MCP relay adds the key, the app never sees the key); `npm run test:local` still passes.
+  - Extension: `node browser-extension/test/background.test.mjs` 7/7.
+  - 62 routine and browser unit checks pass. The unsigned Xcode build-for-testing succeeds.
+  - `scripts/test-browser.sh`, using the shipped page script in a real WebKit page:
+    - the password field was refused and its value never appeared in a read
+    - the relay worked through a relaunched host
+    - a scripted agent filled a form, clicked "Buy now" and submitted a newsletter form only after approval, and submitted a search box freely
+    - the host reconnected after Luno restarted
+  - **The prompt's test** (`scripts/test-routines.sh`, using a local Worker, fake Supabase, fake Composio and a scripted agent):
+    - "every morning at 9 summarise my unread Gmail" was saved to Supabase as `0 9 * * *`
+    - the Mac "slept" through 9:00, and the run started on wake
+    - the agent read Gmail through the Worker's MCP relay (with the key added server-side)
+    - the card "Summarise my unread Gmail · routine" showed the 3 unread emails
+    - the run time was saved back to Supabase, and 9:00 didn't run twice
+  - Regressions pass: `scripts/test-agents.sh`, `scripts/test-brain-pipeline.sh` and `--drawing`.
+- **Not yet done:** the same test against real Gmail. That needs the deployed Worker, sign-in, a Composio key and Gmail connected (see Blockers).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
@@ -208,12 +244,16 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
    1. Hold the hotkey and say "Settings mein jaake dark mode on karo".
    2. Check the partials, then Option-click the menu bar icon: key up → final should be under 300 ms.
    3. If it isn't, look at the timeline: whether the socket was warm, and Sarvam's own finalize time.
-5. **Per-user rate limiting** on the Worker (required before any public build).
-6. **Prompt 7:** always-on voice.
-7. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
+5. **Live routine test:** after the Worker is deployed with `COMPOSIO_API_KEY`, sign in, connect Gmail in Settings › Connections, add "every morning at 9 summarise my unread Gmail", and use **Run now** (then leave it overnight). Load the extension from Settings › Connections › Set up Chrome and run a browser job.
+6. **Per-user rate limiting** on the Worker (required before any public build).
+7. **Prompt 7:** always-on voice.
+8. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions
 
+- **Composio account:** needed for app connections (sign-up steps in [backend-setup.md](backend-setup.md#4b-composio-app-connections-for-agents)). Not created: Luno asks before creating cloud accounts.
+- **Long app jobs:** the `luno_apps` MCP server carries the user's Supabase access token, which expires after about an hour. A job that runs longer loses app access. Routines are short, but a refresh path is needed for long jobs.
+- **App-action approvals are instruction-based:** "ask before sending or deleting" in Gmail, Calendar, Notion, GitHub and Linear relies on the agent's instructions. Real Codex may also ask through MCP elicitation, which Luno currently declines. Verify against the live Codex once Composio is connected, and consider a Worker-side allow-list of write tools.
 - **Accounts and keys:** waiting on you for Cloudflare, Supabase (with Google OAuth) and Sarvam. AWS Bedrock and Gemini are optional for now.
 - **Sarvam model:** Sarvam now calls `saaras:v3-realtime` "legacy" and recommends `saaras:v4` on the same realtime socket. The stack rule says v3-realtime, so the Worker defaults to it and also allows v4. Switch? (v4 also supports keyterms.)
 - **Realtime STT beta:** Sarvam's realtime socket may need beta access on the account.

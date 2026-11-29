@@ -75,6 +75,8 @@ final class AgentCenter: ObservableObject {
         var finishedAt: Date?
         var threadID: String?
         var turnID: String?
+        /// Set when a routine started this job: its result becomes a card.
+        var routineID: String?
 
         var isRunning: Bool { status == .working || status == .needsYou }
         var report: URL { folder.appendingPathComponent("report.md") }
@@ -87,6 +89,14 @@ final class AgentCenter: ObservableObject {
     /// Every request that leaves the Mac goes to the sent log.
     var recordSentRequest: (_ provider: String, _ instructions: String, _ text: String, _ captures: [CompanionScreenCapture]) -> Void = { _, _, _, _ in }
     var playsSounds = true
+    /// Chrome, when the Luno extension is connected.
+    var browser: BrowserBridge?
+    /// The luno_apps MCP server config (Composio through the Worker), when signed in.
+    var appsMCPServer: () async -> [String: Any]? = { nil }
+    /// Names of the apps the user connected, for the agent's instructions.
+    var connectedAppNames: () -> [String] = { [] }
+    /// Called once a job finishes, fails or stops.
+    var onJobFinished: (Job) -> Void = { _ in }
     /// Reasoning effort for agent turns; the slow lane can afford to think.
     var effort = "medium"
 
@@ -116,13 +126,15 @@ final class AgentCenter: ObservableObject {
     /// Starts a background job and returns its id. `context` is text the user
     /// was looking at (an answer card); `screenCaptures` are already shielded.
     @discardableResult
-    func start(task: String, context: String? = nil, screenCaptures: [CompanionScreenCapture] = []) -> String {
+    func start(task: String, context: String? = nil, screenCaptures: [CompanionScreenCapture] = [], routineID: String? = nil) -> String {
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = workspace.newJobID(for: task)
         let record = AgentJobRecord(id: id, title: Self.title(for: task), task: task, status: .working,
                                     startedAt: Date(), finishedAt: nil, outputs: [], note: nil)
         let folder = (try? workspace.create(record)) ?? workspace.folder(for: id)
-        jobs.append(Job(id: id, title: record.title, task: task, folder: folder, startedAt: record.startedAt))
+        var job = Job(id: id, title: record.title, task: task, folder: folder, startedAt: record.startedAt)
+        job.routineID = routineID
+        jobs.append(job)
         if playsSounds { AgentSound.launch.play() }
         Self.logger.info("🚀 agent job \(id, privacy: .public) · \(task, privacy: .public)")
         Task { await run(jobID: id, task: task, context: context, screenCaptures: screenCaptures) }
@@ -137,11 +149,19 @@ final class AgentCenter: ObservableObject {
             guard (account["account"] as? [String: Any])?["type"] as? String == "chatgpt" else {
                 throw BrainFailure("Connect ChatGPT in Luno's settings to run agents.")
             }
+            var config = try await agentThreadConfig()
+            if let apps = await appsMCPServer() {
+                var servers = config["mcp_servers"] as? [String: Any] ?? [:]
+                servers["luno_apps"] = apps
+                config["mcp_servers"] = servers
+            }
             let instructions = AgentInstructions.developerInstructions(jobFolder: folder)
+                + AgentInstructions.capabilities(connectedApps: config["mcp_servers"].flatMap { ($0 as? [String: Any])?["luno_apps"] } == nil ? [] : connectedAppNames(),
+                                                 browserConnected: browser?.isConnected == true)
             let started = try await server.request("thread/start", [
                 "modelProvider": "openai", "cwd": folder.path, "sandbox": "workspace-write", "approvalPolicy": "on-request",
-                "developerInstructions": instructions, "ephemeral": true, "config": try await agentThreadConfig(),
-                "dynamicTools": AgentTools.specs,
+                "developerInstructions": instructions, "ephemeral": true, "config": config,
+                "dynamicTools": AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : []),
             ], timeout: .seconds(45))
             guard let threadID = (started["thread"] as? [String: Any])?["id"] as? String else { throw BrainFailure("Codex returned no thread") }
             update(jobID) { $0.threadID = threadID; $0.activity = "Planning…" }
@@ -203,7 +223,11 @@ final class AgentCenter: ObservableObject {
 
     func answer(_ jobID: String, _ answer: Answer) {
         guard let pending = job(jobID)?.needsYou else { return }
-        server.respond(to: pending.requestID, result: Self.response(to: pending, answer: answer))
+        if pending.method == Self.browserClickApproval {
+            confirmBrowserClick(jobID, pending, approved: answer != .decline)
+        } else {
+            server.respond(to: pending.requestID, result: Self.response(to: pending, answer: answer))
+        }
         Self.logger.info("✅ agent job \(jobID, privacy: .public) answered \(String(describing: answer), privacy: .public)")
         update(jobID) {
             $0.needsYou = nil
@@ -327,7 +351,9 @@ final class AgentCenter: ObservableObject {
         case "item/tool/call":
             let tool = params["tool"] as? String
             let arguments = params["arguments"] as? [String: Any] ?? [:]
-            if tool == "render_pdf" {
+            if let tool, tool.hasPrefix("browser_") {
+                runBrowserTool(jobID, requestID: id, tool: tool, arguments: arguments)
+            } else if tool == "render_pdf" {
                 renderPDF(jobID, requestID: id, arguments: arguments)
             } else if tool == "ask_user" {
                 let question = arguments["question"] as? String ?? "The agent has a question."
@@ -444,6 +470,7 @@ final class AgentCenter: ObservableObject {
         ensureReport(jobID)
         saveRecord(jobID)
         if let threadID = job.threadID { Task { _ = try? await server.request("thread/unsubscribe", ["threadId": threadID]) } }
+        if let finished = self.job(jobID) { onJobFinished(finished) }
         Self.logger.info("🏁 agent job \(jobID, privacy: .public) \(status.rawValue, privacy: .public) · \(outputs.count) file(s) \(failure ?? "", privacy: .public)")
         switch status {
         case .finished:
@@ -498,6 +525,31 @@ final class AgentCenter: ObservableObject {
 
 /// Luno's tools for agents, declared as Codex dynamic tools.
 enum AgentTools {
+    private static func tool(_ name: String, _ description: String, _ properties: [String: Any], required: [String] = []) -> [String: Any] {
+        ["type": "function", "name": name, "description": description,
+         "inputSchema": ["type": "object", "properties": properties, "required": required, "additionalProperties": false]]
+    }
+
+    private static let tabID: [String: Any] = ["type": "integer", "description": "Tab from browser_tabs or browser_open; omit for the active tab"]
+
+    /// Chrome control through the Luno extension (declared only while it's connected).
+    static let browserSpecs: [[String: Any]] = [
+        tool("browser_tabs", "List the user's open Chrome tabs (tab_id, url, title).", [:]),
+        tool("browser_open", "Open an http(s) URL in a new Chrome tab and wait for it to load.",
+             ["url": ["type": "string"], "background": ["type": "boolean", "description": "Open without switching to it"]], required: ["url"]),
+        tool("browser_read", "Read a tab as text plus its interactive elements, each with a ref like e12 to click or type into. Password fields show only that they're secret.",
+             ["tab_id": tabID, "max_chars": ["type": "integer"]]),
+        tool("browser_click", "Click an element by ref from the latest browser_read. Buttons that buy, send, post, delete or submit ask the user first.",
+             ["tab_id": tabID, "ref": ["type": "string"]], required: ["ref"]),
+        tool("browser_type", "Type text into a field by ref (replaces its contents). Never for passwords or security codes: ask the user to type those.",
+             ["tab_id": tabID, "ref": ["type": "string"], "text": ["type": "string"], "submit": ["type": "boolean", "description": "Press Enter / submit the form afterwards"]],
+             required: ["ref", "text"]),
+        tool("browser_fill", "Fill several form fields at once. Values for checkboxes are true/false. Password fields are refused.",
+             ["tab_id": tabID, "fields": ["type": "array", "items": ["type": "object", "properties": ["ref": ["type": "string"], "value": ["type": "string"]],
+                                                                     "required": ["ref", "value"], "additionalProperties": false]]], required: ["fields"]),
+        tool("browser_scroll", "Scroll the page.", ["tab_id": tabID, "direction": ["type": "string", "enum": ["down", "up", "top", "bottom"]]], required: ["direction"]),
+    ]
+
     static let specs: [[String: Any]] = [
         [
             "type": "function",
@@ -545,12 +597,138 @@ enum AgentTrigger {
         let words = transcript.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return nil }
         let normalized = words.prefix(4).map { PointSnapper.normalizedWords(String($0)).joined() }
-        guard let agentIndex = normalized.firstIndex(where: { $0 == "agent" || $0 == "agents" || $0 == "एजेंट" }) else { return nil }
+        // "Luno routine, every morning at 9 …" works too.
+        guard let agentIndex = normalized.firstIndex(where: { ["agent", "agents", "एजेंट", "routine", "routines"].contains($0) }) else { return nil }
         let lead = normalized[..<agentIndex]
         let allowedLead: Set<String> = ["luno", "luna", "loona", "lunar", "luno's", "hey", "ok", "okay", "lunu", "लूनो", "लूना"]
         guard lead.allSatisfy({ allowedLead.contains($0) }), lead.count <= 2 else { return nil }
         let task = words.dropFirst(agentIndex + 1).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " ,.:;-–—").union(.whitespacesAndNewlines))
         return task.count >= 3 ? task : nil
+    }
+}
+
+// MARK: - Browser tools
+
+extension AgentCenter {
+    static let browserClickApproval = "luno/browserClick"
+    /// Clicking something that sends, pays, deletes or publishes waits for the user.
+    static let riskyClickWords = #"\b(buy|pay|purchase|order|checkout|check out|place order|subscribe|donate|send|submit|post|publish|tweet|reply|delete|remove|cancel subscription|transfer|confirm|book now|sign up|unsubscribe)\b"#
+
+    static func isRiskyClick(_ label: String) -> Bool {
+        label.range(of: riskyClickWords, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func toolText(_ requestID: CodexAppServer.RequestID, _ text: String, success: Bool = true) {
+        let limited = text.count > 60_000 ? String(text.prefix(60_000)) + "\n[truncated]" : text
+        server.respond(to: requestID, result: ["contentItems": [["type": "inputText", "text": limited]], "success": success])
+    }
+
+    private static func json(_ value: Any) -> String {
+        (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    func runBrowserTool(_ jobID: String, requestID: CodexAppServer.RequestID, tool: String, arguments: [String: Any]) {
+        guard let browser, browser.isConnected else {
+            toolText(requestID, "Chrome isn't connected to Luno. Tell the user to set up the Luno extension in Luno's Settings, or do the job without the browser.", success: false)
+            return
+        }
+        let tabID = arguments["tab_id"] as? Int
+        var params: [String: Any] = [:]
+        if let tabID { params["tabId"] = tabID }
+        let command: String
+        switch tool {
+        case "browser_tabs": command = "tabs.list"
+        case "browser_open":
+            command = "tabs.open"
+            params["url"] = arguments["url"] as? String ?? ""
+            params["active"] = !(arguments["background"] as? Bool ?? false)
+        case "browser_read":
+            command = "page.read"
+            params["maxChars"] = arguments["max_chars"] as? Int ?? 20_000
+        case "browser_click":
+            command = "page.click"
+            params["ref"] = arguments["ref"] as? String ?? ""
+        case "browser_type":
+            command = "page.type"
+            params["ref"] = arguments["ref"] as? String ?? ""
+            params["text"] = arguments["text"] as? String ?? ""
+            params["submit"] = arguments["submit"] as? Bool ?? false
+        case "browser_fill":
+            command = "page.fill"
+            params["fields"] = arguments["fields"] as? [[String: Any]] ?? []
+        case "browser_scroll":
+            command = "page.scroll"
+            params["direction"] = arguments["direction"] as? String ?? "down"
+        default:
+            toolText(requestID, "Unknown browser tool \(tool)", success: false)
+            return
+        }
+        update(jobID) { $0.activity = Self.browserActivity(tool, arguments) }
+        Task {
+            do {
+                // Look before acting: clicks on risky buttons and form
+                // submissions (other than search boxes) need the user's OK.
+                if command == "page.click" {
+                    let described = try await browser.send("page.describe", params)
+                    let label = described["label"] as? String ?? ""
+                    if Self.isRiskyClick(label) {
+                        askBeforeBrowserAction(jobID, requestID: requestID, command: command, params: params,
+                                               title: "Click \u{201C}\(label)\u{201D}?",
+                                               detail: "The agent wants to click \u{201C}\(label)\u{201D} on \(described["url"] as? String ?? "the page"). This may send, buy, post or delete something.",
+                                               spoken: "it wants to click \(label) in Chrome.")
+                        return
+                    }
+                } else if command == "page.type", params["submit"] as? Bool == true {
+                    let described = try await browser.send("page.describe", params)
+                    let submit = described["submit"] as? [String: Any]
+                    if submit?["search"] as? Bool != true {
+                        let field = described["label"] as? String ?? "a field"
+                        let button = (submit?["button"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "the form"
+                        askBeforeBrowserAction(jobID, requestID: requestID, command: command, params: params,
+                                               title: "Submit \u{201C}\(button)\u{201D}?",
+                                               detail: "The agent typed into \u{201C}\(field)\u{201D} on \(described["url"] as? String ?? "the page") and wants to submit the form. This may send something.",
+                                               spoken: "it wants to submit a form in Chrome.")
+                        return
+                    }
+                }
+                let result = try await browser.send(command, params, timeout: command == "tabs.open" ? .seconds(40) : .seconds(30))
+                toolText(requestID, Self.json(result))
+            } catch let error as BrowserError {
+                toolText(requestID, "\(error.code): \(error.message)", success: false)
+            } catch {
+                toolText(requestID, error.localizedDescription, success: false)
+            }
+        }
+    }
+
+    private func askBeforeBrowserAction(_ jobID: String, requestID: CodexAppServer.RequestID, command: String, params: [String: Any],
+                                        title: String, detail: String, spoken: String) {
+        let stored = try? JSONSerialization.data(withJSONObject: ["command": command, "params": params])
+        needUser(jobID, NeedsYou(requestID: requestID, method: Self.browserClickApproval, kind: .approval, title: title, detail: detail,
+                                 options: [], questionIDs: [], requestedPermissionsJSON: stored, spokenSummary: spoken))
+    }
+
+    private func confirmBrowserClick(_ jobID: String, _ pending: NeedsYou, approved: Bool) {
+        update(jobID) { $0.needsYou = nil; $0.status = .working; $0.activity = approved ? "Continuing in Chrome" : "Continuing without that step" }
+        Task {
+            let stored = pending.requestedPermissionsJSON.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            guard approved, let browser, let command = stored?["command"] as? String, let params = stored?["params"] as? [String: Any] else {
+                toolText(pending.requestID, "The user said no. Don't do that; continue without it or finish and explain.", success: false)
+                return
+            }
+            do { toolText(pending.requestID, Self.json(try await browser.send(command, params))) }
+            catch { toolText(pending.requestID, error.localizedDescription, success: false) }
+        }
+    }
+
+    static func browserActivity(_ tool: String, _ arguments: [String: Any]) -> String {
+        switch tool {
+        case "browser_open": return "Opening \(URL(string: arguments["url"] as? String ?? "")?.host ?? "a page") in Chrome"
+        case "browser_read": return "Reading the page in Chrome"
+        case "browser_click": return "Clicking in Chrome"
+        case "browser_type", "browser_fill": return "Typing in Chrome"
+        default: return "Using Chrome"
+        }
     }
 }

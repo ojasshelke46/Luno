@@ -1,0 +1,187 @@
+//
+//  BrowserBridge.swift
+//  Luno
+//
+//  The app end of browser control: a Unix socket the native host connects
+//  to, and `send(_:_:)` for agents. Commands go out as
+//  { "type": "command", "id": n, "command": "page.read", "params": {…} } and
+//  the extension answers { "type": "response", "id": n, "ok": true, "result": {…} }
+//  (docs/browser-protocol.md). One browser connection at a time; a new one
+//  replaces the old.
+//
+
+import Combine
+import Foundation
+import os
+
+struct BrowserError: LocalizedError, Equatable {
+    let code: String
+    let message: String
+    var errorDescription: String? { message }
+}
+
+@MainActor
+final class BrowserBridge: ObservableObject {
+    /// The connected browser's user agent, from the extension's hello.
+    @Published private(set) var connectedBrowser: String?
+    @Published private(set) var extensionVersion: String?
+
+    var isConnected: Bool { connectedBrowser != nil }
+
+    private let server: BrowserSocketServer
+    private var nextID = 0
+    private var pending: [Int: CheckedContinuation<Reply, Error>] = [:]
+
+    /// A decoded JSON result; only ever touched on the main actor.
+    private struct Reply: @unchecked Sendable {
+        let object: [String: Any]
+    }
+    private static let logger = Logger(subsystem: "in.luno.app", category: "browser")
+
+    init(socketPath: String = BrowserNativeHost.socketPath) {
+        server = BrowserSocketServer(path: socketPath)
+    }
+
+    func start() {
+        server.start(
+            onFrame: { [weak self] data in MainActor.assumeIsolated { self?.receive(data) } },
+            onDisconnect: { [weak self] in MainActor.assumeIsolated { self?.disconnected() } }
+        )
+    }
+
+    func stop() {
+        server.stop()
+        disconnected()
+    }
+
+    /// Sends one command to the extension and waits for its result.
+    func send(_ command: String, _ params: [String: Any] = [:], timeout: Duration = .seconds(30)) async throws -> [String: Any] {
+        guard isConnected else {
+            throw BrowserError(code: "not_connected", message: "Chrome isn't connected to Luno. Set up the Luno extension in Luno's Settings.")
+        }
+        nextID += 1
+        let id = nextID
+        let message: [String: Any] = ["type": "command", "id": id, "command": command, "params": params]
+        let frame = try JSONSerialization.data(withJSONObject: message)
+        let reply: Reply = try await withCheckedThrowingContinuation { continuation in
+            pending[id] = continuation
+            server.send(frame)
+            Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                self?.resolve(id, .failure(BrowserError(code: "timeout", message: "Chrome didn't answer \(command) in time.")))
+            }
+        }
+        return reply.object
+    }
+
+    private func receive(_ data: Data) {
+        guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        switch message["type"] as? String {
+        case "hello":
+            connectedBrowser = message["browser"] as? String ?? "Chrome"
+            extensionVersion = message["version"] as? String
+            Self.logger.info("🌐 browser connected · extension \(self.extensionVersion ?? "?", privacy: .public)")
+        case "response":
+            guard let id = message["id"] as? Int else { return }
+            if message["ok"] as? Bool == true {
+                resolve(id, .success(Reply(object: message["result"] as? [String: Any] ?? [:])))
+            } else {
+                let error = message["error"] as? [String: Any]
+                resolve(id, .failure(BrowserError(code: error?["code"] as? String ?? "failed", message: error?["message"] as? String ?? "The browser command failed.")))
+            }
+        default:
+            break
+        }
+    }
+
+    private func resolve(_ id: Int, _ result: Result<Reply, Error>) {
+        pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    private func disconnected() {
+        if connectedBrowser != nil { Self.logger.info("🌐 browser disconnected") }
+        connectedBrowser = nil
+        extensionVersion = nil
+        for id in Array(pending.keys) {
+            resolve(id, .failure(BrowserError(code: "disconnected", message: "Chrome disconnected from Luno.")))
+        }
+    }
+}
+
+/// POSIX Unix-socket server. Accepting and reading happen on background
+/// threads; frames and disconnects are delivered on the main queue.
+nonisolated final class BrowserSocketServer: @unchecked Sendable {
+    private let path: String
+    private let lock = NSLock()
+    private var listener: Int32 = -1
+    private var client: Int32 = -1
+    private let writer = DispatchQueue(label: "in.luno.browser.write")
+
+    init(path: String) {
+        self.path = path
+    }
+
+    func start(onFrame: @escaping @Sendable (Data) -> Void, onDisconnect: @escaping @Sendable () -> Void) {
+        lock.lock()
+        guard listener < 0 else { lock.unlock(); return }
+        lock.unlock()
+        try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        unlink(path)
+        guard var address = BrowserNativeHost.unixAddress(path) else { return }
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard bound == 0, listen(descriptor, 4) == 0 else { close(descriptor); return }
+        chmod(path, 0o600)
+        lock.lock(); listener = descriptor; lock.unlock()
+
+        Thread { [weak self] in
+            while let self {
+                let accepted = accept(descriptor, nil, nil)
+                guard accepted >= 0 else {
+                    if errno == EINTR { continue }
+                    return  // listener closed
+                }
+                var noSigPipe: Int32 = 1
+                setsockopt(accepted, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+                self.lock.lock()
+                let previous = self.client
+                self.client = accepted
+                self.lock.unlock()
+                if previous >= 0 { shutdown(previous, SHUT_RDWR) }
+                Thread {
+                    while let frame = BrowserNativeHost.readFrame(accepted) {
+                        DispatchQueue.main.async { onFrame(frame) }
+                    }
+                    self.lock.lock()
+                    let wasCurrent = self.client == accepted
+                    if wasCurrent { self.client = -1 }
+                    self.lock.unlock()
+                    close(accepted)
+                    if wasCurrent { DispatchQueue.main.async { onDisconnect() } }
+                }.start()
+            }
+        }.start()
+    }
+
+    func send(_ frame: Data) {
+        lock.lock()
+        let descriptor = client
+        lock.unlock()
+        guard descriptor >= 0 else { return }
+        writer.async { BrowserNativeHost.writeFrame(descriptor, frame) }
+    }
+
+    func stop() {
+        lock.lock()
+        let listening = listener, connected = client
+        listener = -1
+        client = -1
+        lock.unlock()
+        if connected >= 0 { shutdown(connected, SHUT_RDWR) }
+        if listening >= 0 { shutdown(listening, SHUT_RDWR); close(listening) }
+        unlink(path)
+    }
+}

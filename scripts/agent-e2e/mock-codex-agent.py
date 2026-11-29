@@ -7,6 +7,7 @@ server requests (approvals, ask_user, render_pdf) wait for Luno's answer.
 import json
 import os
 import sys
+import urllib.request
 
 args = sys.argv[1:]
 assert "--disable" not in args or "shell_tool" not in args, "agent lane must keep the shell"
@@ -73,6 +74,54 @@ def delete_script(thread):
     assert reply["success"] and "Declined" in text, reply
     finish(thread, "You declined, so I deleted nothing and only listed the old files in report.md.")
 
+def tool_text(reply):
+    return reply["contentItems"][0]["text"]
+
+def browser_script(thread):
+    plan(thread, 0)
+    reply = yield ask(thread, "item/tool/call", {"callId": "b1", "namespace": None, "tool": "browser_read", "arguments": {}})
+    page = json.loads(tool_text(reply))
+    refs = {element.get("label"): element["ref"] for element in page["elements"]}
+    assert any(element.get("secret") for element in page["elements"]), page
+    reply = yield ask(thread, "item/tool/call", {"callId": "b2", "namespace": None, "tool": "browser_type",
+                      "arguments": {"ref": refs["Password"], "text": "hunter2"}})
+    assert reply["success"] is False and "password_field" in tool_text(reply), reply
+    reply = yield ask(thread, "item/tool/call", {"callId": "b3", "namespace": None, "tool": "browser_fill",
+                      "arguments": {"fields": [{"ref": refs["Email"], "value": "ada@example.com"}, {"ref": refs["Search the shop"], "value": "blue mug"}]}})
+    assert reply["success"] is True, reply
+    reply = yield ask(thread, "item/tool/call", {"callId": "b4", "namespace": None, "tool": "browser_click", "arguments": {"ref": refs["Read more"]}})
+    assert reply["success"] is True, reply
+    reply = yield ask(thread, "item/tool/call", {"callId": "b5", "namespace": None, "tool": "browser_click", "arguments": {"ref": refs["Buy now"]}})
+    assert reply["success"] is True and "Buy now" in tool_text(reply), reply
+    reply = yield ask(thread, "item/tool/call", {"callId": "b6", "namespace": None, "tool": "browser_type",
+                      "arguments": {"ref": refs["Search the shop"], "text": "blue mug", "submit": True}})
+    assert reply["success"] is True, reply
+    reply = yield ask(thread, "item/tool/call", {"callId": "b7", "namespace": None, "tool": "browser_type",
+                      "arguments": {"ref": refs["Newsletter email"], "text": "ada@example.com", "submit": True}})
+    assert reply["success"] is True, reply
+    finish(thread, "Filled the form, left the password to you, and bought the blue mug after you approved.")
+
+def gmail_script(thread):
+    """Calls Gmail through the luno_apps MCP server exactly as configured by Luno."""
+    plan(thread, 0)
+    server = threads[thread]["config"]["mcp_servers"]["luno_apps"]
+    assert "Gmail" in threads[thread]["rules"], "connected apps must be named in the instructions"
+    request = urllib.request.Request(server["url"], method="POST", data=json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "GMAIL_FETCH_EMAILS", "arguments": {"query": "is:unread"}}}).encode(),
+        headers={**server["http_headers"], "content-type": "application/json", "accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        body = response.read().decode()
+    data = next(line[5:].strip() for line in body.splitlines() if line.startswith("data:"))
+    emails = json.loads(json.loads(data)["result"]["content"][0]["text"])["emails"]
+    digest = "\n".join(f"- **{mail['from']}**: {mail['subject']}" for mail in emails)
+    with open(os.path.join(threads[thread]["cwd"], "output", "Unread Gmail.md"), "w") as output:
+        output.write(f"# Unread Gmail\n\n{digest}\n")
+    with open(os.path.join(threads[thread]["cwd"], "report.md"), "w") as report:
+        report.write(f"# Report\n\nSummarised {len(emails)} unread emails from Gmail (GMAIL_FETCH_EMAILS, is:unread).\n")
+    plan(thread, 4)
+    finish(thread, f"You have {len(emails)} unread emails: " + "; ".join(f"{mail['from']} about {mail['subject']}" for mail in emails) + ".")
+    yield None
+
 def slow_script(thread):
     plan(thread, 0)
     note(thread, "item/started", turnId=threads[thread]["turn"], item={"type": "reasoning", "id": "r1"})
@@ -101,19 +150,21 @@ for line in sys.stdin:
         result = {"data": [{"name": "mail"}]}
     elif method == "thread/start":
         assert params["sandbox"] == "workspace-write" and params["approvalPolicy"] == "on-request", params
-        assert params["config"]["mcp_servers"] == {"mail": {"enabled": False}}, params["config"]
-        assert {tool["name"] for tool in params["dynamicTools"]} == {"render_pdf", "ask_user"}
+        assert params["config"]["mcp_servers"]["mail"] == {"enabled": False}, params["config"]
+        assert {"render_pdf", "ask_user"} <= {tool["name"] for tool in params["dynamicTools"]}
         rules = params["developerInstructions"]
         assert "Never invent facts" in rules and "output/" in rules and "spending money" in rules
         thread = f"thread-{len(threads) + 1}"
-        threads[thread] = {"cwd": params["cwd"], "script": None, "turn": f"turn-{len(threads) + 1}"}
+        threads[thread] = {"cwd": params["cwd"], "script": None, "turn": f"turn-{len(threads) + 1}", "config": params["config"],
+                           "rules": params["developerInstructions"]}
         result = {"thread": {"id": thread}}
     elif method == "turn/start":
         thread = params["threadId"]
         policy = params["sandboxPolicy"]
         assert policy["type"] == "workspaceWrite" and policy["writableRoots"] == [threads[thread]["cwd"]] and not policy["networkAccess"]
         task = params["input"][0]["text"].lower()
-        script = laptops_script if "laptop" in task else (delete_script if "delete" in task else slow_script)
+        script = (gmail_script if "gmail" in task else browser_script if "browser" in task else laptops_script if "laptop" in task
+                  else delete_script if "delete" in task else slow_script)
         threads[thread]["script"] = script(thread)
         send({"id": message["id"], "result": {"turn": {"id": threads[thread]["turn"], "status": "inProgress", "items": []}}})
         note(thread, "turn/started", turn={"id": threads[thread]["turn"], "status": "inProgress", "items": []})

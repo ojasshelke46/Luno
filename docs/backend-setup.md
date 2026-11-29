@@ -85,6 +85,14 @@ The `/bedrock/chat` and `/gemini/chat` routes already check sign-in. Until their
   3. Under **API keys**, generate a key.
   4. AWS recommends long-term keys only for exploration. Moving to short-lived credentials is tracked in `docs/PROGRESS.md`.
 
+## 4b. Composio (app connections for agents)
+
+Composio connects agents to Gmail, Google Calendar, Notion, GitHub and Linear. Its key stays on the Worker.
+
+1. Go to <https://platform.composio.dev> and sign up.
+2. Create a project named `Luno` and open **Settings → API Keys**. Copy the project API key.
+3. Nothing else is needed for the five apps: Luno uses Composio's managed sign-in for each one. To show your own OAuth app on Google's consent screen later, add an auth config for that toolkit in the Composio dashboard.
+
 ## 5. Add the keys to the Worker
 
 Each command prompts for the value, so it never lands in a file or in your shell history:
@@ -97,6 +105,7 @@ npx wrangler secret put SUPABASE_PUBLISHABLE_KEY # sb_publishable_…
 npx wrangler secret put SARVAM_API_KEY
 npx wrangler secret put GEMINI_API_KEY           # optional for now
 npx wrangler secret put BEDROCK_API_KEY          # optional for now
+npx wrangler secret put COMPOSIO_API_KEY         # app connections for agents
 ```
 
 Then put the Worker URL (`https://luno-worker.<subdomain>.workers.dev`) into `LunoBackendBaseURL` in `Luno/Info.plist`. It's a public address that only answers signed-in users, so it's fine in the repo.

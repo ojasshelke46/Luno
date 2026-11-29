@@ -12,6 +12,11 @@
  *   POST /bedrock/chat   → Claude on Amazon Bedrock (SSE)
  *   POST /gemini/chat    → Gemini (SSE)
  *   POST /usage          → usage_events in Supabase
+ *   GET/POST /routines, PATCH/DELETE /routines/:id → scheduled agent jobs (Supabase)
+ *   GET /connections, POST /connections/:app/connect, DELETE /connections/:app → Composio
+ *   GET/POST/DELETE /mcp → MCP relay to the user's Composio tools (agents)
+ *
+ * Public: GET /connections/callback (Composio returns the browser here).
  *
  * Ping: any signed-in route answers a request carrying `X-Luno-Ping: 1`
  * right after verifying the token, without calling the provider. That lets
@@ -23,15 +28,18 @@
 
 import { authenticate } from "./auth";
 import { handleBedrockChat } from "./bedrock";
+import { handleConnect, handleConnectCallback, handleDisconnect, handleListConnections, handleMcp } from "./composio";
 import type { AuthenticatedUser, Env } from "./env";
 import { handleGeminiChat } from "./gemini";
 import { HttpError, RequestTimer, errorResponse, jsonResponse } from "./http";
 import { relayWebSocket, speechToTextTarget, textToSpeechTarget } from "./sarvamRelay";
 import { handleAuthorize, handleLogout, handleRefresh, handleTokenExchange } from "./supabaseAuthProxy";
+import { handleRoutines } from "./routines";
 import { handleUsage } from "./usage";
 
 interface ProtectedRoute {
-  method: "GET" | "POST";
+  /** "ANY": the handler checks the method itself (REST collections, MCP). */
+  method: "GET" | "POST" | "ANY";
   /** The secret this route can't work without; reported by pings. */
   providerSecret: keyof Env;
   handle: (request: Request, env: Env, user: AuthenticatedUser) => Promise<Response>;
@@ -53,6 +61,28 @@ const protectedRoutes: Record<string, ProtectedRoute> = {
   "/usage": { method: "POST", providerSecret: "SUPABASE_PUBLISHABLE_KEY", handle: handleUsage },
 };
 
+/** Routes with a path parameter or several methods. */
+function dynamicRoute(path: string, method: string): ProtectedRoute | null {
+  if (path === "/routines") {
+    return { method: "ANY", providerSecret: "SUPABASE_PUBLISHABLE_KEY", handle: (request, env, user) => handleRoutines(request, env, user, null) };
+  }
+  const routine = path.match(/^\/routines\/([^/]+)$/);
+  if (routine) {
+    return { method: "ANY", providerSecret: "SUPABASE_PUBLISHABLE_KEY", handle: (request, env, user) => handleRoutines(request, env, user, routine[1]) };
+  }
+  if (path === "/connections") return { method: "GET", providerSecret: "COMPOSIO_API_KEY", handle: handleListConnections };
+  const connect = path.match(/^\/connections\/([a-z]+)\/connect$/);
+  if (connect) {
+    return { method: "POST", providerSecret: "COMPOSIO_API_KEY", handle: (request, env, user) => handleConnect(request, env, user, connect[1]) };
+  }
+  const app = path.match(/^\/connections\/([a-z]+)$/);
+  if (app && method === "DELETE") {
+    return { method: "ANY", providerSecret: "COMPOSIO_API_KEY", handle: (request, env, user) => handleDisconnect(request, env, user, app[1]) };
+  }
+  if (path === "/mcp") return { method: "ANY", providerSecret: "COMPOSIO_API_KEY", handle: handleMcp };
+  return null;
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -66,13 +96,15 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === "/auth/refresh" && request.method === "POST") return handleRefresh(request, env);
   if (path === "/auth/logout" && request.method === "POST") return handleLogout(request, env);
 
-  const protectedRoute = protectedRoutes[path];
+  if (path === "/connections/callback" && request.method === "GET") return handleConnectCallback(request);
+
+  const protectedRoute = protectedRoutes[path] ?? dynamicRoute(path, request.method);
   if (!protectedRoute) {
     throw new HttpError(404, "not_found", "No such route.");
   }
 
   const isPing = request.headers.get("x-luno-ping") === "1";
-  if (!isPing && request.method !== protectedRoute.method) {
+  if (!isPing && protectedRoute.method !== "ANY" && request.method !== protectedRoute.method) {
     throw new HttpError(405, "method_not_allowed", `Use ${protectedRoute.method} for ${path}.`);
   }
 

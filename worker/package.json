@@ -7,7 +7,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "build-check": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
-    "test:local": "node test/local-auth-test.mjs"
+    "test:local": "node test/local-auth-test.mjs",
+    "test:apps": "node test/apps-routines-test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

@@ -66,7 +66,10 @@ struct CompanionPanelView: View {
                 Toggle("Clean up dictation grammar", isOn: $companionManager.cleanupDictation)
                     .toggleStyle(.switch).pointerCursor()
                 if !companionManager.dictationMessage.isEmpty { Text(companionManager.dictationMessage).font(.caption) }
-                Button("What Luno sent") { companionManager.sentRequests.show() }.pointerCursor()
+                HStack {
+                    Button("What Luno sent") { companionManager.sentRequests.show() }.pointerCursor()
+                    Button("Settings…") { companionManager.showSettings(tab: .connections) }.pointerCursor()
+                }
             }.font(.callout).padding(.horizontal, 16).padding(.bottom, 8)
 
             BrainSettingsView(manager: companionManager, codex: companionManager.codexProvider)

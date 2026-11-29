@@ -171,4 +171,16 @@ enum AgentInstructions {
         Today is \(date). The user is in \(region); their currency is \(currency). Read amounts like "80k" in that currency.
         """
     }
+
+    /// What this job can reach beyond the web search and its folder.
+    static func capabilities(connectedApps: [String], browserConnected: Bool) -> String {
+        var lines: [String] = []
+        if !connectedApps.isEmpty {
+            lines.append("\nConnected apps: \(connectedApps.joined(separator: ", ")), through the luno_apps tools (search for the right tool, then run it). Reading is fine. Ask with ask_user before sending email or messages, creating, changing or deleting events, pages, issues or files, unless the user's request already said exactly that.")
+        }
+        if browserConnected {
+            lines.append("\nThe user's Chrome is connected (browser_* tools). Use it for sites the user is signed in to or when web search isn't enough. Read the page first and use element refs. Never type passwords or security codes: ask the user to type them. Risky clicks ask the user automatically.")
+        }
+        return lines.joined()
+    }
 }

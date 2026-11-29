@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 # Non-secret defaults. Every key and project-specific URL is a secret, added
 # with `npx wrangler secret put <NAME>` (see docs/backend-setup.md):
 #   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SARVAM_API_KEY,
-#   BEDROCK_API_KEY, GEMINI_API_KEY
+#   BEDROCK_API_KEY, GEMINI_API_KEY, COMPOSIO_API_KEY
 [vars]
 SARVAM_STT_DEFAULT_MODEL = "saaras:v3-realtime"
 SARVAM_TTS_DEFAULT_MODEL = "bulbul:v2"

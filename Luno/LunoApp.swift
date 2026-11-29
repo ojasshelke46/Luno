@@ -10,7 +10,17 @@
 import ServiceManagement
 import SwiftUI
 
+/// Chrome launches this same binary as the Luno extension's native messaging
+/// host, passing the extension's origin. That run relays messages and never
+/// starts the app (no menu bar item, no second Luno).
 @main
+enum LunoMain {
+    static func main() {
+        if BrowserNativeHost.isHostLaunch(CommandLine.arguments) { BrowserNativeHost.run() }
+        LunoApp.main()
+    }
+}
+
 struct LunoApp: App {
     @NSApplicationDelegateAdaptor(CompanionAppDelegate.self) var appDelegate
 
@@ -55,6 +65,12 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     /// every link also opens the panel so the user sees the result.
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
+            if url.host == "connections" {
+                // Back from connecting an app in the browser.
+                Task { await companionManager.connections.refresh() }
+                companionManager.showSettings(tab: .connections)
+                continue
+            }
             let wasSignInCallback = companionManager.authManager.handleCallbackURL(url)
             // Never log the callback URL itself: it carries a one-time sign-in code.
             print("🌙 Luno: opened via \(wasSignInCallback ? "sign-in callback" : "URL \(url.absoluteString)")")

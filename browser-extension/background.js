@@ -1,0 +1,143 @@
+// Luno's Chrome extension service worker. It connects to the Luno app
+// through the native messaging host "in.luno.browser" (the Luno binary in
+// host mode) and runs the commands Luno's agents send. See
+// docs/browser-protocol.md for the message format.
+import { lunoPage } from "./page-actions.js";
+
+const HOST = "in.luno.browser";
+const VERSION = chrome.runtime.getManifest().version;
+let port = null;
+
+function connect() {
+  if (port) return;
+  try {
+    port = chrome.runtime.connectNative(HOST);
+  } catch (error) {
+    port = null;
+    return;
+  }
+  port.onMessage.addListener((message) => handle(message));
+  port.onDisconnect.addListener(() => {
+    // Luno quit or isn't installed yet; the alarm below reconnects.
+    port = null;
+    void chrome.runtime.lastError;
+  });
+  port.postMessage({ type: "hello", version: VERSION, browser: navigator.userAgent });
+}
+
+function reply(id, result) {
+  port?.postMessage({ type: "response", id, ok: true, result });
+}
+
+function fail(id, code, message) {
+  port?.postMessage({ type: "response", id, ok: false, error: { code, message } });
+}
+
+async function targetTab(tabId) {
+  if (Number.isInteger(tabId)) return chrome.tabs.get(tabId);
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) throw Object.assign(new Error("No open tab"), { code: "no_tab" });
+  return tab;
+}
+
+function waitForLoad(tabId, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, timeoutMs);
+    function done() {
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(listener);
+      resolve();
+    }
+    function listener(updatedId, change) {
+      if (updatedId === tabId && change.status === "complete") done();
+    }
+    chrome.tabs.onUpdated.addListener(listener);
+    chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete") done(); }).catch(done);
+  });
+}
+
+function summarize(tab) {
+  return { tabId: tab.id, windowId: tab.windowId, url: tab.url ?? "", title: tab.title ?? "", active: tab.active };
+}
+
+async function runInPage(tab, action, args) {
+  if (!/^https?:/.test(tab.url ?? "")) {
+    throw Object.assign(new Error("Luno only works on web pages (http or https)."), { code: "unsupported_page" });
+  }
+  const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: lunoPage, args: [action, args] });
+  const result = injection?.result;
+  if (result?.error) throw Object.assign(new Error(result.error.message), { code: result.error.code });
+  return result;
+}
+
+const commands = {
+  async "tabs.list"() {
+    const tabs = await chrome.tabs.query({});
+    return { tabs: tabs.map(summarize) };
+  },
+  async "tabs.open"({ url, active = true }) {
+    let parsed;
+    try { parsed = new URL(url); } catch { throw Object.assign(new Error("Not a valid URL"), { code: "invalid_url" }); }
+    if (!["http:", "https:"].includes(parsed.protocol)) throw Object.assign(new Error("Only http and https pages can be opened."), { code: "invalid_url" });
+    const tab = await chrome.tabs.create({ url: parsed.href, active });
+    await waitForLoad(tab.id);
+    return summarize(await chrome.tabs.get(tab.id));
+  },
+  async "tabs.activate"({ tabId }) {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return summarize(tab);
+  },
+  async "tabs.close"({ tabId }) {
+    await chrome.tabs.remove(tabId);
+    return { closed: tabId };
+  },
+  async "page.read"({ tabId, maxChars }) {
+    const tab = await targetTab(tabId);
+    return { tabId: tab.id, ...(await runInPage(tab, "read", { maxChars })) };
+  },
+  async "page.describe"({ tabId, ref }) {
+    const tab = await targetTab(tabId);
+    return { tabId: tab.id, ...(await runInPage(tab, "describe", { ref })) };
+  },
+  async "page.click"({ tabId, ref }) {
+    const tab = await targetTab(tabId);
+    const result = await runInPage(tab, "click", { ref });
+    // A click may navigate; give the page a moment, then report where it is.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await waitForLoad(tab.id, 10000);
+    const after = await chrome.tabs.get(tab.id);
+    return { tabId: tab.id, ...result, url: after.url, title: after.title };
+  },
+  async "page.type"({ tabId, ref, text, clear, submit }) {
+    const tab = await targetTab(tabId);
+    return { tabId: tab.id, ...(await runInPage(tab, "type", { ref, text, clear, submit })) };
+  },
+  async "page.fill"({ tabId, fields }) {
+    const tab = await targetTab(tabId);
+    return { tabId: tab.id, ...(await runInPage(tab, "fill", { fields })) };
+  },
+  async "page.scroll"({ tabId, direction }) {
+    const tab = await targetTab(tabId);
+    return { tabId: tab.id, ...(await runInPage(tab, "scroll", { direction })) };
+  },
+};
+
+async function handle(message) {
+  if (message?.type !== "command" || typeof message.id !== "number") return;
+  const command = commands[message.command];
+  if (!command) return fail(message.id, "unknown_command", `Unknown command ${message.command}`);
+  try {
+    reply(message.id, await command(message.params ?? {}));
+  } catch (error) {
+    fail(message.id, error.code ?? "command_failed", error.message ?? String(error));
+  }
+}
+
+// Service workers sleep; an open native port keeps this one alive, and the
+// alarm reconnects after Luno restarts.
+chrome.alarms.create("luno-reconnect", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(() => connect());
+chrome.runtime.onStartup.addListener(connect);
+chrome.runtime.onInstalled.addListener(connect);
+connect();

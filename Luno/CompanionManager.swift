@@ -105,9 +105,10 @@ final class CompanionManager: ObservableObject {
 
     /// `brainProviders` replaces the saved provider order (tests and harnesses).
     init(codexProvider: CodexProvider = CodexProvider(), sentRequests: SentRequestLog = SentRequestLog(),
-         brainProviders: [any LLMProvider]? = nil, agents: AgentCenter? = nil) {
+         brainProviders: [any LLMProvider]? = nil, agents: AgentCenter? = nil, routines: RoutineStore? = nil) {
         self.sentRequests = sentRequests
         self.agents = agents ?? AgentCenter()
+        self.routines = routines
         self.codexProvider = codexProvider
         self.brainProvidersOverride = brainProviders
         codexProvider.onSend = sentRequests.record
@@ -144,6 +145,23 @@ final class CompanionManager: ObservableObject {
             self.speakWhenFree("On it. I'll work on that in the background.")
         }
         agentHUD = AgentHUDController(center: self.agents)
+        connections = AppConnections(
+            backendClient: backendClient,
+            isSignedIn: { [weak authManager] in if case .signedIn = authManager?.state { return true } else { return false } },
+            accessToken: { [weak authManager] in
+                guard let authManager else { throw BackendError.notSignedIn }
+                return try await authManager.validAccessToken()
+            })
+        if self.routines == nil {
+            self.routines = RoutineStore(remote: WorkerRoutineRemote(
+                backendClient: backendClient,
+                isSignedIn: { [weak authManager] in if case .signedIn = authManager?.state { return true } else { return false } }))
+        }
+        self.agents.browser = browserBridge
+        self.agents.appsMCPServer = { [weak self] in await self?.connections.agentMCPServer() }
+        self.agents.connectedAppNames = { [weak self] in self?.connections.connectedApps.map(\.name) ?? [] }
+        self.agents.onJobFinished = { [weak self] job in self?.showRoutineResult(job) }
+        routineScheduler = RoutineScheduler(store: self.routines) { [weak self] routine in self?.runRoutine(routine) }
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -206,6 +224,13 @@ final class CompanionManager: ObservableObject {
     let agents: AgentCenter
     private var agentHUD: AgentHUDController?
     private var agentSpeechQueue: Task<Void, Never>?
+    /// Composio apps for agents, Chrome control and scheduled routines.
+    private(set) var connections: AppConnections!
+    let browserBridge = BrowserBridge()
+    let browserSetup = BrowserExtensionSetup()
+    private(set) var routines: RoutineStore!
+    private var routineScheduler: RoutineScheduler?
+    private lazy var settingsWindow = SettingsWindowController(manager: self)
     let lessonLibrary = LessonPackLibrary()
     /// Screens for walkthrough steps and checks; harnesses supply fixtures.
     var walkthroughScreenCapture: @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
@@ -265,6 +290,7 @@ final class CompanionManager: ObservableObject {
         print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
         // Open the TLS connection to the Worker now, so the first real request is fast.
         backendClient.warmUpConnection()
+        startBackgroundServices()
         bindListeningStatus()
         bindAuthStateToSpeechWarmUp()
         startPermissionPolling()
@@ -317,6 +343,8 @@ final class CompanionManager: ObservableObject {
 
     func stop() {
         agents.close()
+        browserBridge.stop()
+        routineScheduler?.stop()
         dictationHotkey.stop()
         insertionGeneration = UUID()
         pasteQueue?.cancel()
@@ -1086,6 +1114,17 @@ extension CompanionManager {
     func routeAgentTranscript(_ transcript: String, screens: Task<[CompanionScreenCapture], Error>) -> Bool {
         guard let task = AgentTrigger.task(in: transcript) else { return false }
         voiceState = .idle
+        // "… every morning at 9 …" makes a routine instead of running once.
+        if let parsed = RoutineRequest.parse(task) {
+            captureTask = nil
+            currentTurnTimer?.mark(.agentLaunched, detail: "routine \(parsed.cron)")
+            Task {
+                let created = await routines.create(title: AgentCenter.title(for: parsed.task), instructions: parsed.task, cron: parsed.cron)
+                let when = created?.schedule?.summary.lowercased() ?? "on schedule"
+                speakWhenFree(created == nil ? "Sorry, I couldn't save that routine." : "Okay. I'll do that \(when). It's in Settings, under Routines.")
+            }
+            return true
+        }
         currentTurnTimer?.mark(.agentLaunched, detail: task)
         // The screen goes along only when the job is about it ("summarize
         // this page"); "compare laptops" needs no screenshot.
@@ -1113,5 +1152,49 @@ extension CompanionManager {
             try? await Task.sleep(for: .milliseconds(300))
             while speechOutput.isSpeaking { try? await Task.sleep(for: .milliseconds(200)) }
         }
+    }
+}
+
+// MARK: - Routines, connections and settings
+
+extension CompanionManager {
+    func showSettings(tab: SettingsTab) {
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        settingsWindow.show(tab: tab)
+    }
+
+    /// Starts services that live for the whole session (called from start()).
+    func startBackgroundServices() {
+        browserBridge.start()
+        routineScheduler?.start()
+        Task { await connections.refresh() }
+    }
+
+    func runRoutine(_ routine: Routine) {
+        agents.start(task: routine.instructions.isEmpty ? routine.title : routine.instructions, routineID: routine.id)
+    }
+
+    /// A routine's result appears as a card, like an answer, plus the HUD card.
+    func showRoutineResult(_ job: AgentCenter.Job) {
+        guard let routineID = job.routineID else { return }
+        let title = routines.routines.first { $0.id == routineID }?.title ?? job.title
+        responseCards.show(question: "\(title) · routine", markdown: Self.routineCardMarkdown(job))
+    }
+
+    static func routineCardMarkdown(_ job: AgentCenter.Job) -> String {
+        var lines: [String] = []
+        switch job.status {
+        case .finished: lines.append(job.summary.isEmpty ? "Done." : job.summary)
+        case .stopped: lines.append("Stopped before it finished.")
+        default: lines.append("Couldn't finish: \(job.failure ?? "unknown problem").")
+        }
+        if !job.outputs.isEmpty {
+            lines.append("")
+            lines.append("**Files**")
+            lines.append(contentsOf: job.outputs.map { "- [\($0.lastPathComponent)](\($0.absoluteString))" })
+        }
+        lines.append("")
+        lines.append("[Report](\(job.report.absoluteString))")
+        return lines.joined(separator: "\n")
     }
 }
