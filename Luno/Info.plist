@@ -28,6 +28,8 @@
 	<string>Luno looks at your screen only when you hold the hotkey, so it can help with what you see.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Luno uses Apple speech recognition as a backup to turn your voice into text.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Luno turns dark mode on or off and controls Music and Spotify when you ask it to.</string>
 	<key>NSFocusStatusUsageDescription</key>
 	<string>Luno stays quiet while a Focus is on: finished-job notices become a small dot on the notch.</string>
 </dict>

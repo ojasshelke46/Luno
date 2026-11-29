@@ -323,6 +323,34 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Not checked from the terminal:** OCR text and screenshots, because the terminal has no Screen Recording permission (Luno does). A 600 pt scroll moved the list 360 pt, since macOS scales pixel scroll events; the agent checks the result after each scroll anyway.
 - **Next (computer control):** 2 system controls · 3 agent loop, take-over mode and kill switch · 4 safety tiers, confirm cards and blocklist · 5 WhatsApp flow and app recipes · 6 Operator subagent and tests.
 
+### Computer control, step 2: system controls
+
+- **Instant, with no screenshot or brain call.** Short requests are recognised on the Mac and done in milliseconds; Luno says a one-line result ("Brightness 40%.") and saves it in the chat. Typed questions in the hub work the same way. Questions ("how do I turn on dark mode?"), long requests and anything that sends or shares still go to the brain.
+- **Brightness:** up, down, by an amount ("down 30%") or to an exact level. It uses the same private framework as the brightness keys, then DDC/CI over the cable for most external monitors (Apple Silicon), then the keys themselves. A monitor that refuses is named: "Your LG doesn't accept brightness changes from apps".
+- **Volume and mute:** Core Audio. Turning the volume up unmutes, like the keys do. Outputs that set their own volume (some HDMI) are named too.
+- **Dark mode:** System Events via AppleScript. The app now has the Apple Events entitlement and a usage string, so macOS asks once.
+- **Do Not Disturb and Bluetooth:** macOS has no public API for these, so they go through a tiny "Luno Helper" shortcut. Say "set up the Luno helper" and Luno builds it and signs it on this Mac. Shortcuts then shows its own Add Shortcut dialog, so adding it is your choice. Until you add it, Luno explains how instead of failing silently.
+- **Wi‑Fi:** CoreWLAN.
+- **Media:** play, pause, next and previous with the media keys (whatever is playing). With "on Spotify" or "in Apple Music", Luno controls that app and says the track.
+- **Your own Shortcuts:** "run my Morning shortcut" finds the closest name, runs it and stops it after two minutes.
+- **Also:** lock the screen, sleep the display, a silent screenshot into your screenshot folder (one per display), show the desktop, and 40 Settings panes ("open Bluetooth settings", "open settings for screen recording").
+- **Languages:** Hinglish and Devanagari work too ("brightness kam karo", "wifi chalu karo", "ब्राइटनेस कम करो").
+- **Tested:**
+  - 85 unit checks: phrases, what's left to the brain, level maths, DDC packet bytes and reply parsing, shortcut name matching, the helper workflow.
+  - `scripts/test-system-controls.sh` on this Mac, all passing:
+    - volume set to 23% in 6 ms, then down 10, mute and toggle, then restored
+    - built-in brightness set and restored
+    - a hung command stopped after its timeout
+    - Shortcuts lists, and the helper signs
+    - Do Not Disturb explains the missing helper
+    - all 40 Settings pane ids exist
+  - Voice, agents and the Xcode build pass.
+- **Please check on your Mac:**
+  1. Say "set up the Luno helper", click Add Shortcut, then say "turn on Do Not Disturb" and "Bluetooth off". The helper's actions were written from macOS's own action definitions, but importing it needs you.
+  2. Say "dark mode on" and allow Automation.
+  3. If you have an external monitor, try "brightness 40%".
+  4. Take a screenshot from Luno (the terminal can't, because it has no Screen Recording permission).
+
 ### Prompt 12B, step 2: the mascot
 
 - `LunoMascotView` is drawn in code (`Luno/LunoDS/LunoMascot.swift`): the ref-4 blob with its curling tail, a 3 pt outline, a hard shadow, pill eyes and no mouth. It goes from 16 pt (menu bar) to 160 pt (onboarding).

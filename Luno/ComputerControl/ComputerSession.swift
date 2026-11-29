@@ -21,6 +21,7 @@ struct ComputerStep {
 @MainActor
 final class ComputerSession {
     let controller = ComputerController()
+    let systemControls = SystemControls()
     /// How long the UI gets to react before the after-screenshot.
     var settleDelay: Duration = .milliseconds(350)
     var captureScreens: () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
@@ -32,6 +33,7 @@ final class ComputerSession {
         case .quitApp(let name): result = quitApp(name)
         case .focusApp(let name): result = await focusApp(name)
         case .openURL(let text): result = await openURL(text)
+        case .system(let command): result = await systemControls.perform(command)
         default: result = await controller.perform(action)
         }
         var screenshots: [CompanionScreenCapture] = []

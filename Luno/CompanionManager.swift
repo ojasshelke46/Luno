@@ -262,6 +262,8 @@ final class CompanionManager: ObservableObject {
     private var routineScheduler: RoutineScheduler?
     let lessonLibrary = LessonPackLibrary()
     let usageCounter = UsageCounter()
+    /// Brightness, volume, dark mode and the other direct controls (no brain call).
+    let systemControls = SystemControls()
     /// Chat history in luno.db; nil if the database can't open (Luno still works).
     lazy var chatStore: ChatStore? = {
         // Only the real app uses the Keychain key and Application Support.
@@ -638,6 +640,7 @@ final class CompanionManager: ObservableObject {
     func askTyped(_ text: String, speak: Bool, attachment: TypedAttachment = .none, chatID: String? = nil) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
+        if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { return }
         var prompt = question
         if case .file(let url) = attachment {
             let contents = (try? String(contentsOf: url, encoding: .utf8)).map { String($0.prefix(20_000)) }
@@ -761,6 +764,7 @@ final class CompanionManager: ObservableObject {
                         if let screens {
                             // Questions only: dictation never becomes a lesson command or a job.
                             if self.routeMemoryCommand(finalTranscript) { return }
+                            if self.routeSystemCommand(finalTranscript, source: .voice) { return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { return }
                             if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
@@ -1401,5 +1405,51 @@ extension CompanionManager {
         lines.append("")
         lines.append("[Report](\(job.report.absoluteString))")
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - System controls
+
+/// Short requests that change the Mac directly ("volume to 20%", "dark mode
+/// on", "next song") are recognised on the Mac and done in milliseconds:
+/// no screenshot, no brain call. Anything less certain goes to the brain.
+extension CompanionManager {
+    func routeSystemCommand(_ transcript: String, source: ChatMessage.Source, speaks: Bool = true, chatID: String? = nil) -> Bool {
+        // During a walkthrough "next" and "back" belong to it.
+        if walkthroughSession.isActive, WalkthroughCommand.parse(transcript) != nil { return false }
+        guard let command = SystemCommandParser.parse(transcript) else { return false }
+        captureTask?.cancel()
+        captureTask = nil
+        let timer = currentTurnTimer
+        timer?.mark(.systemCommand, detail: command.name)
+        voiceState = .processing
+        Task {
+            let result = await systemControls.perform(command)
+            timer?.mark(.systemCommandDone, detail: "\(result.succeeded ? "done" : "failed") · \(result.summary)")
+            let line = Self.spokenLine(for: result)
+            if voiceState == .processing { voiceState = .idle }
+            if speaks { speakWhenFree(line) }
+            if !result.succeeded {
+                toasts.show(.error, Self.sentenceCase(result.summary), detail: result.detail)
+            } else if !speaks {
+                toasts.show(.success, Self.sentenceCase(result.summary), detail: result.detail?.contains("\n") == true ? nil : result.detail)
+            }
+            chatStore?.recordTurn(question: transcript, source: source, answer: line, card: nil, chips: [result.summary], screenshots: [], into: chatID)
+        }
+        return true
+    }
+
+    /// "Brightness 40%." or "Couldn't change the brightness. Your LG doesn't accept…"
+    static func spokenLine(for result: ComputerActionResult) -> String {
+        var line = sentenceCase(result.summary) + "."
+        if let detail = result.detail, !detail.contains("\n"), !detail.hasPrefix("/") {
+            line += " " + detail
+        }
+        return line
+    }
+
+    static func sentenceCase(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.uppercased() + text.dropFirst()
     }
 }

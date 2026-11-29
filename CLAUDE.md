@@ -200,6 +200,29 @@ These rules apply to every change, by every agent, in every session.
   events (any script); shortcuts resolve letters through the current
   keyboard layout. Luno never reads or acts on its own windows: in-process
   AX calls run off the main thread and trap.
+- **System controls** (`ComputerAction.system(SystemCommand)`, run by
+  `SystemControls`): direct APIs, with no clicking:
+  - brightness: DisplayServices, then DDC/CI over IOAVService for external
+    monitors, then the brightness keys
+  - volume and mute: Core Audio
+  - dark mode, Music and Spotify: AppleScript, which needs the
+    `automation.apple-events` entitlement and `NSAppleEventsUsageDescription`
+  - Wi‑Fi: CoreWLAN
+  - Do Not Disturb and Bluetooth: the user's "Luno Helper" shortcut. Luno
+    builds and signs it with `shortcuts sign`, and Shortcuts' own Add dialog
+    is the consent. Voice "set up the Luno helper" starts it.
+  - the user's own shortcuts: `shortcuts run`
+  - lock (SACLockScreenImmediate), `pmset displaysleepnow`, silent
+    `screencapture -x` into the user's screenshot folder, show desktop (Dock
+    notification), and 40 Settings panes whose ids the tests check against
+    the installed extensions
+  Private symbols are looked up with `dlsym`, so a missing one falls back to
+  the next route. `SystemCommandParser` recognises short requests on the
+  Mac, including Hinglish and Devanagari ("brightness kam karo"), and
+  `routeSystemCommand` does them before any screenshot or brain call. It
+  speaks a one-line result and records it in the chat. Questions ("how do
+  I…"), long requests and anything that sends or shares go to the brain
+  instead.
 - **Chat history and storage** (`Luno/Hub/`): every voice turn, typed hub
   question and helper result is saved into the current chat in
   `~/Library/Application Support/Luno/luno.db` (built-in SQLite, no
@@ -354,10 +377,15 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/NotchHub/FocusMonitor.swift` | ~40 | Whether a macOS Focus is on (asked only from the real app bundle). |
 | `Luno/NotchHub/NotchHubGallery.swift` | ~75 | Every hub state, with sample content, registered in the Luno Gallery. |
 | `Luno/NotchHub/NotchHubController.swift` | ~460 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
-| `Luno/ComputerControl/ComputerAction.swift` | ~210 | Actions, targets, wait conditions, results, `ScreenElement` and `ScreenSummary` (the planner's text). |
+| `Luno/ComputerControl/ComputerAction.swift` | ~190 | Actions, targets, wait conditions, results, `ScreenElement` and `ScreenSummary` (the planner's text). |
 | `Luno/ComputerControl/ComputerController.swift` | ~470 | The actor: AX tree reading, AX actions, CGEvent click/type/key/scroll/drag, waits, window OCR. |
 | `Luno/ComputerControl/ComputerSession.swift` | ~150 | Main-actor API: apps (find/open/quit/focus), links, screenshots after each step. |
 | `Luno/ComputerControl/KeyCombo.swift` | ~120 | "cmd+shift+s" parsing; letters via the current keyboard layout. |
+| `Luno/ComputerControl/SystemCommand.swift` | ~390 | System commands, level maths, the Settings pane catalogue and the spoken-request parser. |
+| `Luno/ComputerControl/SystemControls.swift` | ~485 | Runs each command; AppleScript, process and Shortcuts runners; the Luno Helper shortcut builder. |
+| `Luno/ComputerControl/DisplayBrightness.swift` | ~275 | DisplayServices, DDC/CI packets over IOAVService, brightness and media key events. |
+| `Luno/ComputerControl/SystemVolume.swift` | ~85 | Core Audio output volume and mute. |
+| `scripts/test-system-controls.sh` + `scripts/system-e2e/` | | Real volume, mute and brightness changes, all restored; Shortcuts signing; timeouts; Settings pane ids (`--all` flips dark mode). |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |
 | `Luno/Hub/ChatStore.swift` | ~260 | Chat history: 30-minute split, titles, paging, encrypted search, pin/rename/delete, turn and helper-result recording. |
@@ -483,6 +511,7 @@ open Luno.xcodeproj
 - Background agents: `scripts/test-agents.sh` (scripted app-server) or `--live` (your ChatGPT plan makes the laptop PDF).
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
 - Computer control: `scripts/test-computer.sh` (takes focus for ~20 s; don't use the mouse meanwhile).
+- System controls: `scripts/test-system-controls.sh` (changes volume and brightness for a moment, then restores them).
 - Notch Hub: `scripts/test-notch.sh` (`--record` after an intended visual change).
 - Motion CPU budget (idle cursor mascot under 2%): `scripts/test-motion-perf.sh`.
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.

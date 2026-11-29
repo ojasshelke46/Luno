@@ -67,6 +67,8 @@ nonisolated enum ComputerAction: Equatable, Sendable {
     case openURL(String)
     case waitFor(WaitCondition, timeout: Double)
     case readScreen
+    /// Brightness, volume, dark mode, Wi‑Fi and the rest, by direct API.
+    case system(SystemCommand)
 
     /// Short name used in logs and the action schema.
     var name: String {
@@ -86,6 +88,7 @@ nonisolated enum ComputerAction: Equatable, Sendable {
         case .openURL: "open_url"
         case .waitFor: "wait_for"
         case .readScreen: "read_screen"
+        case .system(let command): command.name
         }
     }
 }
@@ -98,6 +101,8 @@ nonisolated struct ComputerActionResult: Equatable, Sendable {
         case events
         /// NSWorkspace: apps and links.
         case workspace
+        /// A direct system API (Core Audio, DisplayServices, CoreWLAN, AppleScript, Shortcuts).
+        case system
         /// Reading only.
         case none
     }
