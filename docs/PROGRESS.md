@@ -323,6 +323,24 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Not checked from the terminal:** OCR text and screenshots, because the terminal has no Screen Recording permission (Luno does). A 600 pt scroll moved the list 360 pt, since macOS scales pixel scroll events; the agent checks the result after each scroll anyway.
 - **Next (computer control):** 2 system controls · 3 agent loop, take-over mode and kill switch · 4 safety tiers, confirm cards and blocklist · 5 WhatsApp flow and app recipes · 6 Operator subagent and tests.
 
+### Prompt 12B, step 2: the mascot
+
+- `LunoMascotView` is drawn in code (`Luno/LunoDS/LunoMascot.swift`): the ref-4 blob with its curling tail, a 3 pt outline, a hard shadow, pill eyes and no mouth. It goes from 16 pt (menu bar) to 160 pt (onboarding).
+- **Ten states, each moving:**
+  - idle: breathes, blinks every 3–6 s, sways
+  - listening: tall eyes, bounces with the mic level
+  - thinking: looks up left, then up right, with three orbiting dots
+  - speaking: squash and stretch driven by the speech level
+  - flying: a comet with a tail trail and speed lines, eyes forward
+  - drawing: holds a pen and its eyes follow the stroke
+  - step done: a hop, ^ ^ eyes and a star burst
+  - needs you: shakes with a red "!" chip
+  - offline: flat eyes, droops and turns grey
+  - sleeping: closed eyes, floating z's
+- **Smooth changes:** switching state blends the two poses over 0.35 s. With Reduce Motion, each state holds one still pose.
+- **Gallery:** a Luno section with a live 160 pt mascot, buttons for every state, the 16/28/64 pt sizes, and a still row of all ten. Snapshots are recorded.
+- **Tests:** 37 LunoDS checks (blink timing, blending, each state's face, Reduce Motion, helper classification).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

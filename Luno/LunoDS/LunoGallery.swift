@@ -74,6 +74,8 @@ struct LunoGalleryContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.xl + LunoDS.Spacing.md) {
+            LunoGallerySection(title: "Luno") { LunoGalleryMascot(frozen: !includesInteractiveDemos) }
+            LunoGallerySection(title: "Helpers") { LunoGallerySubagents(frozen: !includesInteractiveDemos) }
             LunoGallerySection(title: "Colour") { LunoGalleryColours() }
             LunoGallerySection(title: "Type") { LunoGalleryType() }
             LunoGallerySection(title: "Buttons") { LunoGalleryButtons() }
@@ -107,6 +109,74 @@ private struct LunoGallerySection<Content: View>: View {
 }
 
 // MARK: - Sections
+
+/// Every mascot state, live (pick one to watch it) and as a still row.
+struct LunoGalleryMascot: View {
+    @Environment(\.lunoPalette) private var palette
+    var frozen = false
+    @State private var state: MascotState = .idle
+    @State private var level: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            if !frozen {
+                HStack(alignment: .center, spacing: LunoDS.Spacing.xl) {
+                    LunoMascotView(state: state, size: 160, audioLevel: level, direction: -0.4)
+                    VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: LunoDS.Spacing.sm)], alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                            ForEach(MascotState.allCases) { option in
+                                LunoButton(title: option.title, kind: option == state ? .primary : .secondary, size: .small) { state = option }
+                            }
+                        }
+                        .frame(maxWidth: 480)
+                        HStack(spacing: LunoDS.Spacing.md) {
+                            ForEach([16, 28, 64], id: \.self) { size in LunoMascotView(state: state, size: CGFloat(size), audioLevel: level) }
+                        }
+                    }
+                }
+                .onReceive(Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()) { _ in
+                    // A fake voice level so listening and speaking move.
+                    level = (state == .listening || state == .speaking) ? CGFloat(abs(sin(Date().timeIntervalSinceReferenceDate * 3.1)) * 0.9) : 0
+                }
+            }
+            HStack(alignment: .bottom, spacing: LunoDS.Spacing.md) {
+                ForEach(MascotState.allCases) { option in
+                    VStack(spacing: 6) {
+                        LunoMascotView(state: option, size: 72, audioLevel: 0.6, direction: -0.3, frozenTime: frozen ? 0.42 : nil)
+                        Text(option.title).lunoText(.caption).foregroundStyle(palette.secondaryText)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Luno and the helpers, with their phases.
+struct LunoGallerySubagents: View {
+    @Environment(\.lunoPalette) private var palette
+    var frozen = false
+    @State private var phase: SubagentPhase = .working
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            if !frozen {
+                LunoTabs(options: SubagentPhase.allCases.map { ($0, $0.rawValue.capitalized.replacingOccurrences(of: "Needsyou", with: "Needs you")) }, selection: $phase)
+            }
+            HStack(alignment: .bottom, spacing: LunoDS.Spacing.lg) {
+                VStack(spacing: 6) {
+                    LunoMascotView(state: .idle, size: 76, frozenTime: frozen ? 0.42 : nil)
+                    Text("Luno").lunoText(.headline).foregroundStyle(palette.text)
+                }
+                ForEach(SubagentKind.allCases) { kind in
+                    VStack(spacing: 6) {
+                        SubagentMascotView(kind: kind, phase: phase, size: 76, frozenTime: frozen ? 0.42 : nil).id("\(kind.rawValue)-\(phase.rawValue)")
+                        Text(kind.title).lunoText(.headline).foregroundStyle(palette.text)
+                    }
+                }
+            }
+        }
+    }
+}
 
 private struct LunoGalleryColours: View {
     @Environment(\.lunoPalette) private var palette

@@ -1,0 +1,449 @@
+//
+//  LunoMascot.swift
+//  Luno
+//
+//  The Luno mascot, drawn in code (ref-4): a rounded blob whose top-right
+//  corner curls up into a tail, a 3 pt ink outline, a hard shadow, two pill
+//  eyes and no mouth. Every part is a parameter of a `MascotPose`, and each
+//  state is a pose that moves over time. When the state changes, the old and
+//  new poses blend over 0.35 s, so nothing ever snaps.
+//
+
+import SwiftUI
+
+/// What Luno is doing; each has its own motion.
+enum MascotState: String, CaseIterable, Identifiable, Sendable {
+    case idle, listening, thinking, speaking, flying, drawing, stepDone, needsYou, error, sleeping
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .idle: "Idle"
+        case .listening: "Listening"
+        case .thinking: "Thinking"
+        case .speaking: "Speaking"
+        case .flying: "Flying"
+        case .drawing: "Drawing"
+        case .stepDone: "Step done"
+        case .needsYou: "Needs you"
+        case .error: "Offline"
+        case .sleeping: "Sleeping"
+        }
+    }
+}
+
+// MARK: - Body shape
+
+/// The blob with its curling tail, traced from ref-4 (unit square).
+struct LunoMascotBody: Shape {
+    func path(in rect: CGRect) -> Path {
+        // Points in the reference image's 0…1 space; the body spans 0.15…0.85.
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (x - 0.15) / 0.70 * rect.width, y: rect.minY + (y - 0.15) / 0.70 * rect.height)
+        }
+        var path = Path()
+        path.move(to: point(0.168, 0.53))
+        path.addCurve(to: point(0.47, 0.198), control1: point(0.168, 0.33), control2: point(0.32, 0.20))
+        path.addCurve(to: point(0.66, 0.205), control1: point(0.55, 0.196), control2: point(0.60, 0.21))
+        path.addCurve(to: point(0.765, 0.165), control1: point(0.71, 0.20), control2: point(0.74, 0.17))
+        path.addCurve(to: point(0.825, 0.235), control1: point(0.80, 0.155), control2: point(0.835, 0.19))
+        path.addCurve(to: point(0.762, 0.37), control1: point(0.815, 0.28), control2: point(0.765, 0.32))
+        path.addCurve(to: point(0.778, 0.53), control1: point(0.76, 0.42), control2: point(0.778, 0.47))
+        path.addCurve(to: point(0.51, 0.792), control1: point(0.778, 0.70), control2: point(0.66, 0.792))
+        path.addLine(to: point(0.46, 0.792))
+        path.addCurve(to: point(0.168, 0.53), control1: point(0.30, 0.792), control2: point(0.168, 0.68))
+        path.closeSubpath()
+        return path
+    }
+
+    /// Where the eyes sit, in the same space.
+    static let leftEye = CGPoint(x: 0.395, y: 0.49)
+    static let rightEye = CGPoint(x: 0.568, y: 0.49)
+
+    static func position(_ point: CGPoint, in size: CGFloat) -> CGPoint {
+        CGPoint(x: (point.x - 0.15) / 0.70 * size, y: (point.y - 0.15) / 0.70 * size)
+    }
+}
+
+// MARK: - Pose
+
+/// Everything that moves. Poses blend linearly; eye style switches halfway.
+struct MascotPose {
+    enum EyeStyle { case pills, happy, flat, closed }
+
+    var scaleX: CGFloat = 1
+    var scaleY: CGFloat = 1
+    /// Degrees, around the bottom centre.
+    var rotation: Double = 0
+    /// Fractions of the size; negative is up.
+    var offsetX: CGFloat = 0
+    var offsetY: CGFloat = 0
+    var eyeHeight: CGFloat = 1
+    /// Where the eyes look, as a fraction of the size (−1…1 → about ±4% of size).
+    var look = CGPoint.zero
+    var eyeStyle: EyeStyle = .pills
+    /// 0 = full colour, 1 = grey.
+    var grey: CGFloat = 0
+    /// 0…1: how much of the state's decoration is shown (fades with blending).
+    var decoration: CGFloat = 1
+
+    static func blend(_ from: MascotPose, _ to: MascotPose, _ progress: CGFloat) -> MascotPose {
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * progress }
+        var pose = MascotPose()
+        pose.scaleX = mix(from.scaleX, to.scaleX)
+        pose.scaleY = mix(from.scaleY, to.scaleY)
+        pose.rotation = Double(mix(CGFloat(from.rotation), CGFloat(to.rotation)))
+        pose.offsetX = mix(from.offsetX, to.offsetX)
+        pose.offsetY = mix(from.offsetY, to.offsetY)
+        pose.eyeHeight = mix(from.eyeHeight, to.eyeHeight)
+        pose.look = CGPoint(x: mix(from.look.x, to.look.x), y: mix(from.look.y, to.look.y))
+        pose.eyeStyle = progress < 0.5 ? from.eyeStyle : to.eyeStyle
+        pose.grey = mix(from.grey, to.grey)
+        return pose
+    }
+
+    /// The pose for `state` at `time` seconds into it.
+    static func pose(for state: MascotState, time: Double, audioLevel: CGFloat, direction: CGFloat, reduceMotion: Bool) -> MascotPose {
+        var pose = MascotPose()
+        let audio = min(max(audioLevel, 0), 1)
+        if reduceMotion {
+            // Still poses: no loops, only the state's face.
+            switch state {
+            case .listening: pose.eyeHeight = 1.3
+            case .thinking: pose.look = CGPoint(x: -0.6, y: -0.8)
+            case .stepDone: pose.eyeStyle = .happy
+            case .error: pose.eyeStyle = .flat; pose.grey = 0.85
+            case .sleeping: pose.eyeStyle = .closed
+            case .flying: pose.look = CGPoint(x: cos(direction), y: sin(direction))
+            default: break
+            }
+            return pose
+        }
+        let breath = sin(time * 2 * .pi / 3.2)
+        switch state {
+        case .idle:
+            pose.scaleY = 1 + 0.025 * breath
+            pose.scaleX = 1 - 0.012 * breath
+            pose.rotation = 1.2 * sin(time * 2 * .pi / 4.1)
+            pose.eyeHeight = blinkOpenness(at: time)
+        case .listening:
+            pose.eyeHeight = 1.35 * blinkOpenness(at: time * 0.7)
+            pose.offsetY = -0.06 * audio - 0.01 * abs(sin(time * 7))
+            pose.scaleY = 1 + 0.06 * audio
+            pose.scaleX = 1 - 0.03 * audio
+            pose.rotation = 2.5 * sin(time * 2 * .pi / 1.1)
+        case .thinking:
+            let phase = (time / 1.3).truncatingRemainder(dividingBy: 2)
+            pose.look = phase < 1 ? CGPoint(x: -0.7, y: -0.8) : CGPoint(x: 0.7, y: -0.8)
+            pose.scaleY = 1 + 0.015 * breath
+            pose.rotation = -1.5
+        case .speaking:
+            let wobble = CGFloat(abs(sin(time * 9)))
+            let drive = max(audio, 0.25 * wobble)
+            pose.scaleY = 1 + 0.08 * drive
+            pose.scaleX = 1 - 0.05 * drive
+            pose.offsetY = -0.015 * CGFloat(sin(time * 5))
+            pose.rotation = 2 * sin(time * 3.3)
+            pose.eyeHeight = blinkOpenness(at: time)
+        case .flying:
+            // Stretches into a comet along its heading.
+            pose.scaleX = 1.22
+            pose.scaleY = 0.84
+            pose.rotation = Double(direction) * 180 / .pi
+            pose.look = CGPoint(x: 1, y: 0)
+        case .drawing:
+            pose.look = CGPoint(x: CGFloat(cos(time * 1.6)) * 0.8, y: CGFloat(sin(time * 2.1)) * 0.5)
+            pose.rotation = 3 * sin(time * 1.6)
+            pose.eyeHeight = blinkOpenness(at: time)
+        case .stepDone:
+            // A happy hop in the first 0.6 s, then a gentle bob.
+            let hop = time < 0.6 ? sin(time / 0.6 * .pi) : 0
+            pose.offsetY = -0.18 * hop
+            pose.scaleY = time < 0.6 ? 1 + 0.06 * hop : 1 + 0.02 * breath
+            pose.scaleX = time < 0.6 ? 1 - 0.04 * hop : 1
+            pose.eyeStyle = time < 0.6 ? .happy : .pills
+        case .needsYou:
+            pose.rotation = 5 * sin(time * 24) * max(0, 1 - (time.truncatingRemainder(dividingBy: 1.6)) / 0.5)
+            pose.offsetX = 0.02 * CGFloat(sin(time * 24))
+            pose.eyeHeight = 1.15
+        case .error:
+            pose.eyeStyle = .flat
+            pose.grey = 0.85
+            pose.scaleY = 0.93
+            pose.offsetY = 0.03
+            pose.rotation = -3
+        case .sleeping:
+            pose.eyeStyle = .closed
+            pose.scaleY = 1 + 0.03 * sin(time * 2 * .pi / 4.5)
+            pose.offsetY = 0.01
+        }
+        return pose
+    }
+
+    /// Open most of the time; a quick blink every 3–6 s at varying moments.
+    static func blinkOpenness(at time: Double) -> CGFloat {
+        let period = 4.5
+        let cycle = floor(time / period)
+        // A stable pseudo-random moment in each cycle.
+        let jitter = (sin(cycle * 12.9898) * 43758.5453).truncatingRemainder(dividingBy: 1)
+        let blinkAt = cycle * period + 1.5 * abs(jitter) + 0.4
+        let since = time - blinkAt
+        guard since > 0, since < 0.16 else { return 1 }
+        return 0.12 + 0.88 * CGFloat(abs(since - 0.08) / 0.08)
+    }
+}
+
+// MARK: - The view
+
+/// The mascot. `size` runs from 16 (menu bar) to 160 (onboarding).
+struct LunoMascotView: View {
+    var state: MascotState = .idle
+    var color: Color = LunoDS.Colors.lunoYellow
+    var size: CGFloat = 64
+    /// Mic or speech level, 0…1 (listening and speaking).
+    var audioLevel: CGFloat = 0
+    /// Heading in radians when flying (0 = right).
+    var direction: CGFloat = 0
+    var badge: SubagentKind? = nil
+    var showsShadow = true
+    /// Fixed time for snapshots; nil animates live.
+    var frozenTime: Double? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.lunoPalette) private var palette
+    @State private var previousState: MascotState = .idle
+    @State private var currentState: MascotState = .idle
+    @State private var changedAt = Date.distantPast
+
+    var body: some View {
+        Group {
+            if let frozenTime {
+                frame(time: frozenTime, now: Date.distantFuture)
+            } else {
+                TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion && changedAt.timeIntervalSinceNow < -0.4)) { context in
+                    frame(time: context.date.timeIntervalSince(changedAt == .distantPast ? context.date : changedAt), now: context.date)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear { currentState = state; previousState = state }
+        .onChange(of: state) { _, new in
+            previousState = currentState
+            currentState = new
+            changedAt = Date()
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Luno, \(state.title.lowercased())")
+    }
+
+    private func frame(time: Double, now: Date) -> some View {
+        let blendProgress: CGFloat = frozenTime != nil ? 1 : CGFloat(min(1, max(0, now.timeIntervalSince(changedAt) / 0.35)))
+        let eased = blendProgress < 0.5 ? 2 * blendProgress * blendProgress : 1 - pow(-2 * blendProgress + 2, 2) / 2
+        let shownState = frozenTime != nil ? state : currentState
+        let target = MascotPose.pose(for: shownState, time: time, audioLevel: audioLevel, direction: direction, reduceMotion: reduceMotion)
+        let start = MascotPose.pose(for: previousState, time: time + 10, audioLevel: audioLevel, direction: direction, reduceMotion: reduceMotion)
+        var pose = MascotPose.blend(start, target, eased)
+        pose.decoration = eased
+        return LunoMascotFrame(pose: pose, state: shownState, time: time, color: color, size: size, badge: badge,
+                               showsShadow: showsShadow, palette: palette, direction: direction)
+    }
+}
+
+/// One drawn frame of the mascot.
+private struct LunoMascotFrame: View {
+    let pose: MascotPose
+    let state: MascotState
+    let time: Double
+    let color: Color
+    let size: CGFloat
+    let badge: SubagentKind?
+    let showsShadow: Bool
+    let palette: LunoPalette
+    let direction: CGFloat
+
+    private var lineWidth: CGFloat { min(3, max(1.2, size * 0.022)) }
+    private var fill: Color {
+        pose.grey > 0.01 ? Color(nsColor: NSColor(color).blended(withFraction: pose.grey * 0.8, of: NSColor(LunoDS.Colors.mutedGray)) ?? NSColor(color)) : color
+    }
+
+    var body: some View {
+        ZStack {
+            if state == .flying, pose.decoration > 0 {
+                cometTrail.opacity(Double(pose.decoration))
+            }
+            ZStack {
+                if showsShadow {
+                    LunoMascotBody().fill(palette.shadow).offset(x: size * 0.035, y: size * 0.06)
+                }
+                LunoMascotBody().fill(fill)
+                LunoMascotBody().stroke(palette.line, style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
+                eyes
+                if let badge { SubagentBadge(kind: badge, size: size, time: time, isWorking: state != .sleeping && state != .error) }
+            }
+            .scaleEffect(x: pose.scaleX, y: pose.scaleY, anchor: .bottom)
+            .rotationEffect(.degrees(pose.rotation), anchor: UnitPoint(x: 0.5, y: 0.85))
+            .offset(x: pose.offsetX * size, y: pose.offsetY * size)
+            decorations.opacity(Double(pose.decoration))
+        }
+        .frame(width: size, height: size)
+    }
+
+    // MARK: Eyes
+
+    private var eyes: some View {
+        let eyeWidth = size * 0.052
+        let eyeHeight = size * 0.105
+        let lookShift = CGPoint(x: pose.look.x * size * 0.035, y: pose.look.y * size * 0.03)
+        return ZStack {
+            ForEach([LunoMascotBody.leftEye, LunoMascotBody.rightEye], id: \.x) { eye in
+                let center = LunoMascotBody.position(eye, in: size)
+                eyeShape(width: eyeWidth, height: eyeHeight)
+                    .position(x: center.x + lookShift.x, y: center.y + lookShift.y)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    @ViewBuilder
+    private func eyeShape(width: CGFloat, height: CGFloat) -> some View {
+        switch pose.eyeStyle {
+        case .pills:
+            Capsule(style: .circular).fill(LunoDS.Colors.ink)
+                .frame(width: width, height: max(width * 0.6, height * pose.eyeHeight))
+        case .happy:
+            // ^ ^
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: height * 0.55))
+                path.addLine(to: CGPoint(x: width * 1.1, y: 0))
+                path.addLine(to: CGPoint(x: width * 2.2, y: height * 0.55))
+            }
+            .stroke(LunoDS.Colors.ink, style: StrokeStyle(lineWidth: width * 0.75, lineCap: .round, lineJoin: .round))
+            .frame(width: width * 2.2, height: height * 0.55)
+        case .flat:
+            Capsule(style: .circular).fill(LunoDS.Colors.ink).frame(width: width * 2, height: width * 0.6)
+        case .closed:
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 0))
+                path.addQuadCurve(to: CGPoint(x: width * 2, y: 0), control: CGPoint(x: width, y: height * 0.35))
+            }
+            .stroke(LunoDS.Colors.ink, style: StrokeStyle(lineWidth: width * 0.6, lineCap: .round))
+            .frame(width: width * 2, height: height * 0.35)
+        }
+    }
+
+    // MARK: Decorations
+
+    @ViewBuilder private var decorations: some View {
+        switch state {
+        case .thinking:
+            // Three small dots orbiting above the head.
+            ZStack {
+                ForEach(0..<3, id: \.self) { index in
+                    let angle = time * 2.4 + Double(index) * 2 * .pi / 3
+                    Circle().fill(LunoDS.Colors.ink)
+                        .frame(width: size * 0.07, height: size * 0.07)
+                        .offset(x: CGFloat(cos(angle)) * size * 0.16, y: -size * 0.46 + CGFloat(sin(angle)) * size * 0.05)
+                }
+            }
+        case .needsYou:
+            Text("!")
+                .font(LunoDS.headingFont(size: max(8, size * 0.2)))
+                .foregroundStyle(LunoDS.Colors.ink)
+                .frame(width: size * 0.26, height: size * 0.26)
+                .background(Circle().fill(LunoDS.Colors.errorRed))
+                .overlay(Circle().strokeBorder(LunoDS.Colors.ink, lineWidth: max(1, lineWidth * 0.8)))
+                .scaleEffect(1 + 0.12 * CGFloat(max(0, sin(time * 6))))
+                .offset(x: size * 0.2, y: -size * 0.42)
+        case .sleeping:
+            ZStack {
+                ForEach(0..<3, id: \.self) { index in
+                    let phase = (time / 2.4 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+                    Text("z")
+                        .font(LunoDS.headingFont(size: max(6, size * (0.1 + 0.06 * phase))))
+                        .foregroundStyle(palette.text)
+                        .opacity(1 - phase)
+                        .offset(x: size * (0.22 + 0.12 * phase), y: -size * (0.25 + 0.3 * phase))
+                }
+            }
+        case .stepDone where time < 1.0:
+            // A small star burst.
+            ZStack {
+                ForEach(0..<6, id: \.self) { index in
+                    let angle = Double(index) / 6 * 2 * .pi - .pi / 2
+                    let travel = CGFloat(min(1, time / 0.6))
+                    LunoSparkle().fill(LunoDS.Colors.lunoYellow)
+                        .overlay(LunoSparkle().stroke(LunoDS.Colors.ink, lineWidth: max(0.8, lineWidth * 0.5)))
+                        .frame(width: size * 0.13, height: size * 0.13)
+                        .offset(x: CGFloat(cos(angle)) * size * (0.3 + 0.25 * travel), y: CGFloat(sin(angle)) * size * (0.3 + 0.25 * travel) - size * 0.05)
+                        .opacity(Double(1 - max(0, (time - 0.6) / 0.4)))
+                }
+            }
+        case .drawing:
+            // Holds a small outlined pen at its side, tip following the stroke.
+            LunoPen(lineWidth: max(1, lineWidth * 0.8))
+                .frame(width: size * 0.12, height: size * 0.42)
+                .rotationEffect(.degrees(35 + 10 * sin(time * 3.2)))
+                .offset(x: size * 0.4, y: size * 0.14)
+        default:
+            EmptyView()
+        }
+    }
+
+    /// The tail becomes a tapering trail behind the comet, with speed lines.
+    private var cometTrail: some View {
+        let center = CGPoint(x: size / 2, y: size / 2)
+        return ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: center.x - size * 0.1, y: center.y - size * 0.2))
+                path.addQuadCurve(to: CGPoint(x: center.x - size * 0.95, y: center.y), control: CGPoint(x: center.x - size * 0.5, y: center.y - size * 0.14))
+                path.addQuadCurve(to: CGPoint(x: center.x - size * 0.1, y: center.y + size * 0.2), control: CGPoint(x: center.x - size * 0.5, y: center.y + size * 0.14))
+                path.closeSubpath()
+            }
+            .fill(color)
+            .overlay(Path { path in
+                path.move(to: CGPoint(x: center.x - size * 0.1, y: center.y - size * 0.2))
+                path.addQuadCurve(to: CGPoint(x: center.x - size * 0.95, y: center.y), control: CGPoint(x: center.x - size * 0.5, y: center.y - size * 0.14))
+                path.addQuadCurve(to: CGPoint(x: center.x - size * 0.1, y: center.y + size * 0.2), control: CGPoint(x: center.x - size * 0.5, y: center.y + size * 0.14))
+            }.stroke(palette.line, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)))
+            ForEach(0..<3, id: \.self) { index in
+                let y = center.y + size * (CGFloat(index) - 1) * 0.3
+                Path { path in
+                    path.move(to: CGPoint(x: center.x - size * 0.62, y: y))
+                    path.addLine(to: CGPoint(x: center.x - size * (0.9 + 0.08 * CGFloat(index % 2)), y: y))
+                }
+                .stroke(palette.line, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .opacity(index == 1 ? 0 : 1)
+            }
+        }
+        .rotationEffect(.radians(Double(direction)))
+    }
+}
+
+/// A small pencil: yellow body, cream cut, ink tip, all outlined.
+struct LunoPen: View {
+    var lineWidth: CGFloat = 2
+    var body: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width, height = geometry.size.height
+            ZStack(alignment: .top) {
+                RoundedRectangle(cornerRadius: width * 0.25, style: .continuous)
+                    .fill(LunoDS.Colors.coderCyan)
+                    .frame(width: width, height: height * 0.72)
+                    .overlay(RoundedRectangle(cornerRadius: width * 0.25, style: .continuous).stroke(LunoDS.Colors.ink, lineWidth: lineWidth))
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: height * 0.7))
+                    path.addLine(to: CGPoint(x: width, y: height * 0.7))
+                    path.addLine(to: CGPoint(x: width / 2, y: height))
+                    path.closeSubpath()
+                }
+                .fill(LunoDS.Colors.cream)
+                .overlay(Path { path in
+                    path.move(to: CGPoint(x: 0, y: height * 0.7))
+                    path.addLine(to: CGPoint(x: width / 2, y: height))
+                    path.addLine(to: CGPoint(x: width, y: height * 0.7))
+                }.stroke(LunoDS.Colors.ink, style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round)))
+                Circle().fill(LunoDS.Colors.ink).frame(width: width * 0.32).position(x: width / 2, y: height * 0.92)
+            }
+        }
+    }
+}
