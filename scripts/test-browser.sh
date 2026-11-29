@@ -9,7 +9,7 @@ node browser-extension/test/background.test.mjs
 build_dir="$(mktemp -d)"
 trap 'rm -r "$build_dir"' EXIT
 sources=()
-for source in Luno/*.swift; do
+for source in Luno/*.swift Luno/LunoDS/*.swift; do
     [[ "$source" == "Luno/LunoApp.swift" ]] || sources+=("$source")
 done
 swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \

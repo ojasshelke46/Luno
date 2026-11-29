@@ -241,6 +241,26 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - Luno now speaks with **Bulbul v4 Flash** using a female English + Hindi "companion" voice (`ishita_enhi_companion` by default; Simran, Shalini and Sanchita are in the panel's Sarvam voice menu). Replies in other Indian languages use Bulbul v3 `ishita`. The Worker allows `bulbul:v4-flash` and defaults to it. A direct streaming probe with Luno's settings got first audio in 431 ms.
 - Luno's own arrows and boxes now disappear when you switch to another app or 45 s after the last one. Walkthrough steps keep theirs until the next step, and hand ink is never removed automatically.
 
+### Prompt 12B, step 1: LunoDS tokens, components and gallery
+
+- **Direction:** neo brutal, always light cream (your choice), playful for students and creators. References saved in `docs/design/references/`; decisions in [DESIGN.md](../DESIGN.md), product facts in [PRODUCT.md](../PRODUCT.md).
+- **Tokens** (`Luno/LunoDS/LunoDS.swift`): the brief's colours, a dark variant, Space Grotesk Bold + Inter (OFL, bundled and credited), spacing 4–32, radii 12/18/24, borders 2.5/3, hard shadows 4/5 and 6/7, and motion values.
+- **Components:**
+  - LunoButton: primary, secondary, danger, tinted and icon kinds, a busy state, and the press feel (slides into its shadow, springs back) used on everything clickable
+  - LunoCard (with a folder tab) and LunoCardButton
+  - LunoChip, LunoInput, toggle and checkbox styles, LunoTabs (sliding selection), LunoMenu, tooltips (instant after the first), toasts with auto-dismiss that pauses on hover
+  - LunoProgressBar and counting numbers, LunoIconTile, LunoAvatarStack
+  - LunoPanel, a floating panel that pops in
+  - With Reduce Motion, everything fades instead of moving.
+- **Gallery:** Option + Shift + click the menu bar icon. Every component uses Luno's real content (routines, jobs, voices), in Light, Dark or Side by side.
+- **Checks:**
+  - `scripts/check-design-tokens.sh` fails on hardcoded colours or fonts outside LunoDS. 14 files still have the old look and are listed in `scripts/design-lint-legacy.txt`, which must reach zero in step 4.
+  - `scripts/test-design.sh` compares gallery, toast and panel snapshots in light and dark.
+  - 23 token checks pass (contrast on both grounds and every fill; the brief's values).
+  - The Xcode build-for-testing succeeds; the browser and drawing tests still pass.
+- **Next steps (12B):** 2 mascot and its states · 3 subagent animations · 4 restyle every surface · 5 motion polish, Reduce Motion and the performance check.
+- **Restyle checklist (step 4):** menu bar icon · menu bar panel · notch UI · cursor bubble · response and pinned cards · drawing overlay · walkthrough step card · Agent HUD · dictation pill · toasts · onboarding · Settings · lesson pack picker · What Luno sent, connections, routines and tutorial export · error and empty states.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

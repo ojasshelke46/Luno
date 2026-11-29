@@ -38,6 +38,7 @@ final class MenuBarPanelManager: NSObject {
     private let companionManager: CompanionManager
     /// Option-click on the menu bar icon opens the latency debug panel.
     private let latencyDebugPanelController: LatencyDebugPanelController
+    private let galleryWindowController = LunoGalleryWindowController()
     private let panelWidth: CGFloat = 320
     private let panelHeight: CGFloat = 380
 
@@ -143,7 +144,13 @@ final class MenuBarPanelManager: NSObject {
     }
 
     @objc private func statusItemClicked() {
-        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+        // Option + Shift + click opens the Luno Gallery (design review).
+        if modifiers.contains(.option) && modifiers.contains(.shift) {
+            galleryWindowController.show()
+            return
+        }
+        if modifiers.contains(.option) {
             latencyDebugPanelController.toggle()
             return
         }

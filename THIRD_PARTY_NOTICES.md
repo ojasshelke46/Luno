@@ -35,3 +35,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Space Grotesk
+
+Luno's heading typeface, bundled as `Luno/Fonts/SpaceGrotesk-Variable.ttf`.
+Copyright 2020 The Space Grotesk Project Authors
+(https://github.com/floriankarsten/space-grotesk). Licensed under the SIL Open
+Font License, Version 1.1. The full licence ships next to the font as
+`Luno/Fonts/OFL-SpaceGrotesk.txt`.
+
+## Inter
+
+Luno's text typeface, bundled as `Luno/Fonts/Inter-Variable.ttf`.
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
+Licensed under the SIL Open Font License, Version 1.1. The full licence ships
+next to the font as `Luno/Fonts/OFL-Inter.txt`.

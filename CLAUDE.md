@@ -158,6 +158,15 @@ These rules apply to every change, by every agent, in every session.
 - **Settings window** (`SettingsWindow.swift`): Connections and Routines
   tabs, opened from the panel's Settings… button or a
   `luno://connections/…` link.
+- **Design system** (`Luno/LunoDS/`, Prompt 12B): neo brutal tokens
+  (colours, Space Grotesk + Inter from `Luno/Fonts/`, spacing, radii, borders,
+  hard shadows, motion) and components (LunoButton with the shared press feel,
+  LunoCard, LunoChip, LunoInput, toggle and checkbox styles, LunoTabs,
+  LunoMenu, tooltips, toasts, LunoProgressBar, LunoIconTile, LunoAvatarStack,
+  LunoPanel). New and restyled views use only LunoDS; the old `DS` in
+  `DesignSystem.swift` goes once every surface is restyled. Decisions are in
+  [DESIGN.md](DESIGN.md); the **Luno Gallery** (Option + Shift + click the
+  menu bar icon) shows every component in light and dark.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -274,6 +283,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/AgentPDFRenderer.swift` | ~120 | Self-contained HTML → A4 PDF via WebKit (one page or sliced pages). |
 | `Luno/AgentSounds.swift` | ~80 | Original synthesized launch, done and needs-you sounds. |
 | `scripts/agent-e2e/` + `scripts/test-agents.sh` | | Scripted app-server (3 concurrent jobs, approve/decline/stop, escape attempt) or `--live` laptop PDF. |
+| `Luno/LunoDS/LunoDS.swift` | ~300 | Tokens: colours, light/dark palette roles, fonts and type scale, spacing, radii, borders, shadows, motion, contrast maths. |
+| `Luno/LunoDS/LunoSurface.swift` | ~185 | Outlined surface with hard shadow, the press feel, pointer cursor, pop-in transition, list stagger. |
+| `Luno/LunoDS/LunoControls.swift` | ~560 | Buttons, cards, chips, input, toggle and checkbox, tabs, menu, tooltip, progress, counting numbers, icon tile, avatar stack, sparkle. |
+| `Luno/LunoDS/LunoToastAndPanel.swift` | ~180 | Toasts with their center and stack, and `LunoPanel` (floating NSPanel with the panel chrome). |
+| `Luno/LunoDS/LunoGallery.swift` | ~330 | The Luno Gallery window. |
+| `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
 | `Luno/BrowserBridge.swift` | ~185 | App-side socket server and `send(command, params)` with ids and timeouts. |
 | `Luno/BrowserExtensionSetup.swift` | ~85 | Writes the bundled extension and the Chrome/Chromium host manifests. |
@@ -385,6 +400,7 @@ open Luno.xcodeproj
   `scripts/test-walkthrough.sh` (scripted brain) or `--live` (ChatGPT judges each rendered screen).
 - Background agents: `scripts/test-agents.sh` (scripted app-server) or `--live` (your ChatGPT plan makes the laptop PDF).
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
+- Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;

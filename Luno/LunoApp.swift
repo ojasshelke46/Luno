@@ -46,6 +46,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         print("🌙 Luno: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
+        LunoDS.FontFace.registerBundledFonts()
         quitOlderRunningCopies()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
