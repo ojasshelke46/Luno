@@ -61,6 +61,14 @@ struct CompanionPanelView: View {
             Spacer()
                 .frame(height: 16)
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Hold ⌃⇧Space to dictate into the focused app.").font(.caption)
+                Toggle("Clean up dictation grammar", isOn: $companionManager.cleanupDictation)
+                    .toggleStyle(.switch).pointerCursor()
+                if !companionManager.dictationMessage.isEmpty { Text(companionManager.dictationMessage).font(.caption) }
+                Button("What Luno sent") { companionManager.sentRequests.show() }.pointerCursor()
+            }.font(.callout).padding(.horizontal, 16).padding(.bottom, 8)
+
             BrainSettingsView(manager: companionManager, codex: companionManager.codexProvider)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -174,7 +182,7 @@ struct CompanionPanelView: View {
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("I only listen and take a screenshot while you hold the hotkey. Nothing runs in the background.")
+                Text("Hold the question shortcut to share a protected view of your screens. The dictation shortcut uses your voice only.")
                     .font(.system(size: 11))
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -321,7 +329,7 @@ struct CompanionPanelView: View {
                         .foregroundColor(DS.Colors.textSecondary)
 
                     Text(isGranted
-                         ? "Only takes a screenshot when you use the hotkey"
+                         ? "Captures screens when you press the question shortcut"
                          : "Quit and reopen after granting")
                         .font(.system(size: 10))
                         .foregroundColor(DS.Colors.textTertiary)

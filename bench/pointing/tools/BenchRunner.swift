@@ -149,23 +149,16 @@ struct BenchRunner {
         return results
     }
 
-    /// The same request the app builds: one labelled JPEG, longest side at
-    /// most 1280 px (or the display's point width), quality 0.8.
+    /// The same request the app builds: the native screenshot through the
+    /// on-device privacy shield, which also scales it to at most 1280 px.
     static func askBrain(router: LunoBrainRouter, benchCase: PointingBenchCase, screenshot: CGImage) async throws -> (CGPoint, String)? {
         let pointWidth = benchCase.displayWidthInPoints, pointHeight = benchCase.displayHeightInPoints
-        let maximumDimension = min(1280, max(pointWidth, pointHeight))
-        let jpegWidth = Int(pointWidth >= pointHeight ? maximumDimension : maximumDimension * pointWidth / pointHeight)
-        let jpegHeight = Int(pointWidth >= pointHeight ? maximumDimension * pointHeight / pointWidth : maximumDimension)
-        guard let context = CGContext(data: nil, width: jpegWidth, height: jpegHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(screenshot, in: CGRect(x: 0, y: 0, width: jpegWidth, height: jpegHeight))
-        guard let scaled = context.makeImage(),
-              let jpeg = NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { return nil }
+        let displayFrame = CGRect(x: 0, y: 0, width: pointWidth, height: pointHeight)
+        let protected = try PrivacyShield.protect(screenshot, display: displayFrame, secureFields: [])
+        let jpegWidth = protected.width, jpegHeight = protected.height
         let capture = CompanionScreenCapture(
-            imageData: jpeg, label: "screen1 · \(jpegWidth)×\(jpegHeight) pixels · cursor here", isCursorScreen: true,
-            displayWidthInPoints: Int(pointWidth), displayHeightInPoints: Int(pointHeight),
-            displayFrame: CGRect(x: 0, y: 0, width: pointWidth, height: pointHeight),
+            protectedImage: protected, label: "screen1 · \(jpegWidth)×\(jpegHeight) pixels · cursor here", isCursorScreen: true,
+            displayWidthInPoints: Int(pointWidth), displayHeightInPoints: Int(pointHeight), displayFrame: displayFrame,
             screenshotWidthInPixels: jpegWidth, screenshotHeightInPixels: jpegHeight
         )
         var point: ScreenPoint?

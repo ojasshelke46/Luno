@@ -51,6 +51,8 @@ These rules apply to every change, by every agent, in every session.
     buddy cursor, waveform, spinner, speech bubbles and pointing animation.
 - **Hotkey**: hold **Control + Option** to talk. Uses a listen-only `CGEvent`
   tap (needs Accessibility permission).
+- **Dictation** uses a separate registered Carbon hotkey, Control + Shift + Space. It shares the existing dictation manager and transcriber, skips screenshots, and optionally applies fast-lane grammar cleanup with local restoration of private spans. Cmd+V targets the original focused app. Pasteboard representations are restored unless another copy took ownership.
+- **Privacy shield** inspects each captured display at native resolution, reads secure AX roles and bounds, and uses local Vision OCR for credential patterns. Only `ShieldedJPEG` can enter a brain request. Only secure fields that AX reports are blurred wholesale. Masking whole windows whose AX tree was slow or lazy made VS Code, Cursor, ChatGPT, System Settings and much of Chrome unreadable. A secure field in such a window still shows bullets, which OCR blurs. OCR blurs only the matched words. Bare numbers under 6 digits, URLs, paths and emails stay readable; shorter codes are caught next to an OTP/code/password label. If the shield cannot finish, the brain receives text only. Providers record protected input at dispatch, including Worker retries. **What Luno sent** shows up to 20 requests under Application Support/Luno/Sent requests and supports individual and bulk deletion.
 - **Pipeline for one turn** (`CompanionManager`):
   hotkey down → record, capture all displays as labeled JPEGs (up to 1280 px),
   and pre-open the first available provider concurrently. Hotkey up → final
@@ -187,7 +189,7 @@ applies the migrations to a throwaway local Postgres and runs
 | File | Lines | Purpose |
 |------|-------|---------|
 | `Luno/LunoApp.swift` | ~80 | Entry point. `CompanionAppDelegate` creates the menu bar panel, starts `CompanionManager`, handles `luno://` URLs, registers the login item (Release only). |
-| `Luno/CompanionManager.swift` | ~800 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
+| `Luno/CompanionManager.swift` | ~880 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
 | `Luno/LunoBrain.swift` | ~110 | Voice instructions, lane and provider order, streaming router and failover. |
 | `Luno/CodexAppServer.swift` | ~170 | Helper discovery and lifecycle, ordered stdio JSON-RPC, request deadlines and disconnect handling. |
 | `Luno/CodexProvider.swift` | ~240 | ChatGPT sign-in, ephemeral thread prewarming, model selection, multimodal turns and interruption. |
@@ -230,6 +232,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/CompanionPanelView.swift` | ~750 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
 | `Luno/OverlayWindow.swift` | ~900 | Cursor overlay: cursor following, welcome text, waveform, spinner, live transcript bubble + fallback pill, bezier flight to pointed elements, multi-monitor. |
 | `Luno/CompanionResponseOverlay.swift` | ~220 | Response bubble and waveform views. |
+| `Luno/DictationInsertion.swift` | ~150 | Dictation hotkey, AX focus checks, reversible clipboard paste and private cleanup placeholders. |
+| `Luno/PrivacyShield.swift` | ~120 | Sensitive-text patterns, OCR, geometry conversion, regional blur and protected JPEG encoding. |
+| `Luno/SecureFieldLocator.swift` | ~95 | Bounded, on-device traversal of visible apps for secure fields (6000 nodes / 750 ms per app). |
+| `Luno/SentRequestLog.swift` | ~125 | Local request storage, inspection panel and deletion. |
+| `LunoTests/PrivacyShieldTests.swift` and `DictationInsertionTests.swift` | | Pattern, coordinate, clipboard and cleanup regression tests. |
+| `scripts/brain-e2e/PrivacyLoginFixture.swift` | | Local HTML login with a real secure field, provider payload receipt and focused WebKit paste. |
 | `Luno/CompanionScreenCaptureUtility.swift` | ~130 | Multi-display JPEG screenshots via ScreenCaptureKit. |
 | `Luno/BuddyDictationManager.swift` | ~895 | Microphone capture (nonisolated tap), push-to-talk sessions, partial forwarding, transcript finalization, audio levels. |
 | `Luno/BuddyTranscriptionProvider.swift` | ~65 | STT provider/session protocols and the audio-thread `BuddyAudioBufferReceiver`. |
@@ -286,6 +294,7 @@ open Luno.xcodeproj
 - Listening path end to end (Swift harness built from the app's real STT and
   networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
+- Privacy and dictation fixture: `scripts/test-brain-pipeline.sh --privacy` uses a local WebKit login page, actual AX and OCR, a mock provider and real keyboard delivery. Requires Accessibility access.
 - Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
 - Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
   `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);

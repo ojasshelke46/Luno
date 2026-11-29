@@ -27,10 +27,11 @@ struct VoicePointingHarness {
             return true
         }
         guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
-              let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else { throw BrainFailure("Fixture encoding failed") }
-        let capture = CompanionScreenCapture(imageData: jpeg, label: "screen1 · \(bitmap.pixelsWide)×\(bitmap.pixelsHigh) pixels",
+              let source = bitmap.cgImage else { throw BrainFailure("Fixture encoding failed") }
+        let protected = try PrivacyShield.protect(source, display: CGRect(x: 0, y: 0, width: source.width, height: source.height), secureFields: [])
+        let capture = CompanionScreenCapture(protectedImage: protected, label: "screen1 · \(protected.width)×\(protected.height) pixels",
             isCursorScreen: true, displayWidthInPoints: 1280, displayHeightInPoints: 720, displayFrame: frame,
-            screenshotWidthInPixels: bitmap.pixelsWide, screenshotHeightInPixels: bitmap.pixelsHigh)
+            screenshotWidthInPixels: protected.width, screenshotHeightInPixels: protected.height)
         return (image, capture)
     }
 
@@ -48,7 +49,9 @@ struct VoicePointingHarness {
         let mock = CommandLine.arguments.contains("--mock")
         var receivedLoginURL: URL?
         let codex = mock ? CodexProvider { receivedLoginURL = $0; return true } : CodexProvider()
-        let manager = CompanionManager(codexProvider: codex)
+        let logDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: logDirectory) }
+        let manager = CompanionManager(codexProvider: codex, sentRequests: SentRequestLog(directory: logDirectory))
         if mock {
             await codex.connectChatGPT()
             let deadline = ContinuousClock.now + .seconds(3)
@@ -57,6 +60,11 @@ struct VoicePointingHarness {
                 throw BrainFailure("Managed sign-in did not complete")
             }
             print("PASS  managed ChatGPT sign-in URL and completion notification")
+        }
+        if CommandLine.arguments.contains("--privacy") {
+            defer { manager.stop() }
+            try await PrivacyLoginFixture.run(manager)
+            return
         }
         if CommandLine.arguments.contains("--drawing") {
             defer { manager.stop() }

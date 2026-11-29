@@ -4,6 +4,7 @@ import Combine
 @MainActor
 final class CodexProvider: ObservableObject, LLMProvider {
     let displayName = BrainProviderID.codex.rawValue
+    var onSend: (String, LunoBrainRequest) -> Void = { _, _ in }
     @Published private(set) var accountStatus = "Connect ChatGPT"
     @Published private(set) var connecting = false
     private let server = CodexAppServer()
@@ -79,7 +80,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
         return signedIn
     }
 
-    private func prepareThread() async throws -> String {
+    private func prepareThread(instructions: String = LunoBrainRequest.voiceInstructions) async throws -> String {
         try await server.connect()
         guard try await hasChatGPTAccount() else { throw BrainFailure("Connect ChatGPT in Settings") }
         if voiceModel == nil {
@@ -110,7 +111,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
             threadConfig = ["mcp_servers": servers, "project_doc_max_bytes": 0]
         }
         let result = try await server.request("thread/start", ["model": voiceModel!, "modelProvider": "openai",
-            "baseInstructions": LunoBrainRequest.voiceInstructions, "cwd": server.directory.path,
+            "baseInstructions": instructions, "cwd": server.directory.path,
             "ephemeral": true, "sandbox": "read-only", "approvalPolicy": "never", "environments": [],
             "selectedCapabilityRoots": [], "config": threadConfig ?? [:]])
         guard let thread = (result["thread"] as? [String: Any])?["id"] as? String else { throw BrainFailure("Codex returned no thread") }
@@ -138,9 +139,14 @@ final class CodexProvider: ObservableObject, LLMProvider {
         AsyncThrowingStream { output in
             let task = Task {
                 do {
-                    let preparation = preparation()
-                    prepared = nil
-                    let thread = try await preparation.value
+                    let thread: String
+                    if request.isDictationCleanup {
+                        thread = try await prepareThread(instructions: request.instructions)
+                    } else {
+                        let preparation = preparation()
+                        prepared = nil
+                        thread = try await preparation.value
+                    }
                     defer {
                         commentaryItems.removeValue(forKey: thread)
                         streams.removeValue(forKey: thread)
@@ -160,6 +166,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
                     // Wait for the start acknowledgment even on barge-in so
                     // cleanup has a turn ID to interrupt on the server.
                     let start = Task {
+                        onSend(displayName, request)
                         let result = try await server.request("turn/start", ["threadId": thread, "effort": "low", "input": input(for: request)])
                         return (result["turn"] as? [String: Any])?["id"] as? String
                     }

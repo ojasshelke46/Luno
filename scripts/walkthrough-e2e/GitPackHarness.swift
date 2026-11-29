@@ -229,12 +229,14 @@ final class TerminalWorld {
             }
             return true
         }
-        let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
-        let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8])!
-        return CompanionScreenCapture(imageData: jpeg, label: "screen1 · \(bitmap.pixelsWide)×\(bitmap.pixelsHigh) pixels · cursor here",
+        // Through the same on-device privacy shield every real capture uses.
+        var rect = CGRect(origin: .zero, size: size)
+        let protected = try! PrivacyShield.protect(image.cgImage(forProposedRect: &rect, context: nil, hints: nil)!,
+                                                   display: CGRect(origin: .zero, size: size), secureFields: [])
+        return CompanionScreenCapture(protectedImage: protected, label: "screen1 · \(protected.width)×\(protected.height) pixels · cursor here",
                                       isCursorScreen: true, displayWidthInPoints: Int(size.width), displayHeightInPoints: Int(size.height),
                                       displayFrame: CGRect(origin: .zero, size: size),
-                                      screenshotWidthInPixels: bitmap.pixelsWide, screenshotHeightInPixels: bitmap.pixelsHigh)
+                                      screenshotWidthInPixels: protected.width, screenshotHeightInPixels: protected.height)
     }
 
     /// Where the prompt line is, in screenshot pixels.

@@ -11,6 +11,7 @@ done
 swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
     "${sources[@]}" scripts/brain-e2e/*.swift -o "$build_dir/brain-harness"
 if [[ " $* " != *" --live "* ]]; then
+    export LUNO_FIXTURE_RECEIPT="$build_dir/request-receipt.json"
     export LUNO_CODEX_EXECUTABLE="$PWD/scripts/brain-e2e/mock-codex.py"
     "$build_dir/brain-harness" --mock "$@"
 else

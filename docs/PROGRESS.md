@@ -152,6 +152,18 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Live run blocked:** `--live` (ChatGPT judging every rendered screen) couldn't run. Codex answers "ChatGPT returned an error or reached a limit" because the plan's usage limit is hit; the single-question live fixture fails the same way. That exposed a real gap, now fixed: a step whose brain call fails reads its written instruction aloud, checks give up after two failures and say so once, "next" finishes the lesson, and those steps still save into the guide (`scripts/test-walkthrough.sh --brain-down`: 9/9 steps, 10-page PDF).
 - **Not yet done:** your own run of the Git pack in the real Terminal, and the VS Code and Sheets packs on real apps.
 
+### Dictation and privacy shield
+
+- Control + Shift + Space shares the Sarvam/Apple listening path and pastes at the focused caret. Optional fast-lane grammar cleanup sends masked text alone. Failed cleanup falls back to the original words. Paste preserves rich and multi-item clipboard data and respects a newer copy.
+- All provider-bound images now require a shielded JPEG. Native-resolution Vision and secure-field AX geometry run on-device. The sent log records the exact protected images and request text and retains the latest 20 attempts locally, including retries. Individual and bulk deletion survive reopening.
+- `scripts/test-brain-pipeline.sh --privacy` opens a local login page, enters a fixture password, checks the secure field and OTP pixels against the readable heading, and compares the logged JPEG checksum and question with the provider’s receipt. It also pastes a cleaned transcript into a focused web editor. The fixture uses WebKit’s page snapshot. Full-display capture through ScreenCaptureKit still needs a run with Screen Recording granted to a signed build.
+- **Claude Code's follow-up after Codex's limit reset** (Codex's work was complete but uncommitted, now committed as `df7ea38`):
+  - **The shield was masking whole windows.** Measured on this Mac, its AX walk masked the entire window for VS Code, Cursor, ChatGPT, Claude, Antigravity and System Settings, several areas of Chrome and 76% of Finder. Luno would have been blind in the apps the lessons and pointing target. Now only AX secure fields are blurred wholesale, and every window above measures 0% masked. Secure fields in unreadable trees still show bullets, and OCR blurs those (dot runs added).
+  - **The patterns were blurring ordinary numbers and URLs.** Every 4–5 digit number (years, prices, spreadsheet cells) was blurred, and so were URLs like `?id=42&ref=a1b2` and `=SUM(B2:B4)`. Codes under 6 digits are now caught only after their label. OCR blurs the matched words instead of the whole line.
+  - **Pattern tests:** 22 sensitive and 16 ordinary cases.
+  - **Login fixture:** still passes, and I checked the logged JPEG by eye. The password field and the "Verification code: 482691" line are redacted and the heading is readable.
+  - **Shield cost:** about 370 ms warm on a dense 3024×1964 screen. It runs while the key is held.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

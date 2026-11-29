@@ -40,7 +40,7 @@ These screens are generated, and their raw points are scripted to miss the way r
 <!-- selftest:start -->
 ### Synthetic self-test (12 generated cases, scripted raw points)
 
-Snap radius 80 pt. Run 2026-11-29T07:03:29Z.
+Snap radius 80 pt. Run 2026-11-29T08:00:22Z.
 
 | Variant | Hits | Hit rate |
 | --- | --- | --- |
@@ -49,7 +49,7 @@ Snap radius 80 pt. Run 2026-11-29T07:03:29Z.
 | Snapped: OCR only | 10 | 10/12 (83%) |
 | **Snapped: Accessibility + OCR (shipped)** | **10** | **10/12 (83%)** |
 
-Snapping fixed 8 misses and broke 0 hits. Median OCR time per crop: 38 ms.
+Snapping fixed 8 misses and broke 0 hits. Median OCR time per crop: 43 ms.
 
 | Case | App | Brain label | Raw | Snapped | Snapped to | Δ pt |
 | --- | --- | --- | --- | --- | --- | --- |

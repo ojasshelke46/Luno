@@ -27,10 +27,11 @@ enum DrawingCardFixture {
             title(button, x: horizontal + 25, y: 363, size: 28)
         }
         NSGraphicsContext.restoreGraphicsState()
-        guard let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) else {
+        guard let source = bitmap.cgImage else {
             throw BrainFailure("Could not encode settings fixture")
         }
-        return CompanionScreenCapture(imageData: jpeg, label: "screen1 · 1280×720 pixels · cursor here", isCursorScreen: true,
+        let protected = try PrivacyShield.protect(source, display: CGRect(x: 0, y: 0, width: source.width, height: source.height), secureFields: [])
+        return CompanionScreenCapture(protectedImage: protected, label: "screen1 · 1280×720 pixels · cursor here", isCursorScreen: true,
             displayWidthInPoints: Int(screen.frame.width), displayHeightInPoints: Int(screen.frame.height), displayFrame: screen.frame,
             screenshotWidthInPixels: width, screenshotHeightInPixels: height)
     }
