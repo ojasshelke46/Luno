@@ -228,9 +228,16 @@ struct CompanionPanelView: View {
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
-                Text("Accessibility")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Accessibility")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                    Text("Hears the hotkey; finds the exact button to point at")
+                        .font(.system(size: 10))
+                        .foregroundColor(DS.Colors.textTertiary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Spacer()
@@ -247,9 +254,9 @@ struct CompanionPanelView: View {
             } else {
                 HStack(spacing: 6) {
                     Button(action: {
-                        // Triggers the system accessibility prompt (AXIsProcessTrustedWithOptions)
-                        // on first attempt, then opens System Settings on subsequent attempts.
-                        WindowPositionManager.requestAccessibilityPermission()
+                        // Explains why, then the system accessibility prompt on the first
+                        // attempt; System Settings on later attempts.
+                        WindowPositionManager.explainAndRequestAccessibilityPermission()
                     }) {
                         Text("Grant")
                             .font(.system(size: 11, weight: .semibold))

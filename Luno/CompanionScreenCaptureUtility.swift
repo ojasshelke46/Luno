@@ -23,6 +23,10 @@ struct CompanionScreenCapture {
 
 @MainActor
 enum CompanionScreenCaptureUtility {
+    /// The last key-down's per-display filters (own windows excluded), kept
+    /// so pointing snap can grab a native-resolution crop in one fast call
+    /// without asking ScreenCaptureKit for shareable content again.
+    private static var recentDisplayFilters: [(displayFrame: CGRect, filter: SCContentFilter)] = []
 
     /// Captures all connected displays as JPEG data, labeling each with
     /// whether the user's cursor is on that screen. This gives the AI
@@ -76,6 +80,9 @@ enum CompanionScreenCaptureUtility {
                                          isCursorScreen: frame.contains(mouseLocation), ownAppWindows: ownAppWindows)
             }
         }
+        recentDisplayFilters = sortedDisplays.map { display in
+            (nsScreenByDisplayID[display.displayID]?.frame ?? display.frame, SCContentFilter(display: display, excludingWindows: ownAppWindows))
+        }
         return try await withTaskCancellationHandler {
             defer { captures.forEach { $0.cancel() } }
             var screens: [CompanionScreenCapture] = []
@@ -124,5 +131,22 @@ enum CompanionScreenCaptureUtility {
             screenshotWidthInPixels: cgImage.width,
             screenshotHeightInPixels: cgImage.height
         )
+    }
+
+    /// Captures `regionInDisplayPoints` (display-local, top-left origin) at
+    /// the display's native pixel density, for OCR. nil when this display
+    /// wasn't part of the last key-down capture.
+    static func captureNativeRegion(_ regionInDisplayPoints: CGRect, onDisplayWithFrame displayFrame: CGRect) async throws -> CGImage? {
+        guard let filter = recentDisplayFilters.first(where: { $0.displayFrame == displayFrame })?.filter else { return nil }
+        let displayBounds = CGRect(origin: .zero, size: displayFrame.size)
+        let region = regionInDisplayPoints.intersection(displayBounds).integral
+        guard !region.isNull, region.width >= 8, region.height >= 8 else { return nil }
+        let pixelScale = CGFloat(filter.pointPixelScale)
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = region
+        configuration.width = Int(region.width * pixelScale)
+        configuration.height = Int(region.height * pixelScale)
+        configuration.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 }

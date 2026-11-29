@@ -162,6 +162,7 @@ final class CompanionManager: ObservableObject {
     private var voiceStateCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
+    private var pointSnapTask: Task<Void, Never>?
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
     /// Scheduled hide for transient cursor mode — cancelled if the user
     /// speaks again before the delay elapses.
@@ -256,6 +257,8 @@ final class CompanionManager: ObservableObject {
     }
 
     func clearDetectedElementLocation() {
+        pointSnapTask?.cancel()
+        pointSnapTask = nil
         detectedElementScreenLocation = nil
         detectedElementDisplayFrame = nil
         detectedElementBubbleText = nil
@@ -629,8 +632,10 @@ final class CompanionManager: ObservableObject {
                         detectedElementDisplayFrame = capture.displayFrame
                         detectedElementBubbleText = point.label
                         turnTimer.mark(.pointReceived, detail: "screen\(point.screenNumber)")
-                        detectedElementScreenLocation = Self.globalScreenLocation(
+                        let rawLocation = Self.globalScreenLocation(
                             forScreenshotPixelCoordinate: CGPoint(x: point.x, y: point.y), in: capture)
+                        detectedElementScreenLocation = rawLocation
+                        snapDetectedElement(rawLocation: rawLocation, label: point.label, capture: capture, turnTimer: turnTimer)
                     },
                     onRestart: {
                         clearDetectedElementLocation()
@@ -735,6 +740,20 @@ final class CompanionManager: ObservableObject {
     }
 
     func markPointingStarted() { currentTurnTimer?.mark(.pointingStarted) }
+
+    /// The cursor is already flying to the raw point; this moves the target
+    /// to the matching control when Accessibility or OCR finds one nearby.
+    private func snapDetectedElement(rawLocation: CGPoint, label: String, capture: CompanionScreenCapture, turnTimer: LunoTurnTimer) {
+        pointSnapTask?.cancel()
+        pointSnapTask = Task {
+            let outcome = await PointingTargetRefiner.refine(rawAppKitPoint: rawLocation, label: label, capture: capture)
+            guard !Task.isCancelled, currentTurnTimer === turnTimer, detectedElementScreenLocation == rawLocation else { return }
+            turnTimer.mark(.pointSnapped, detail: outcome.summary)
+            if outcome.result.didSnap {
+                detectedElementScreenLocation = outcome.snappedAppKitPoint
+            }
+        }
+    }
 
     // MARK: - Onboarding Prompt
 

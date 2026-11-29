@@ -1,0 +1,31 @@
+id	app	target	question
+01-finder-new-folder	Finder	"New Folder" in the File menu or toolbar (open the File menu first)	How do I make a new folder here?
+02-finder-downloads	Finder	"Downloads" in the sidebar	Where are my downloads?
+03-finder-view-options	Finder	the view-style buttons (icons/list) in the toolbar	How do I switch to list view?
+04-finder-search	Finder	the search field in the toolbar	Where do I search for a file?
+05-safari-address-bar	Safari	the address / search bar	Where do I type a website?
+06-safari-reload	Safari	the reload button	How do I refresh this page?
+07-safari-share	Safari	the Share button in the toolbar	How do I share this page?
+08-safari-new-tab	Safari	the + (new tab) button	How do I open a new tab?
+09-settings-wifi	System Settings	"Wi-Fi" in the sidebar	Where are the Wi-Fi settings?
+10-settings-appearance	System Settings	"Appearance" in the sidebar	Where do I turn on dark mode?
+11-settings-bluetooth	System Settings	"Bluetooth" in the sidebar	How do I connect my headphones?
+12-settings-search	System Settings	the search field at the top of the sidebar	Where can I search settings?
+13-notes-new-note	Notes	the new note (compose) button	How do I start a new note?
+14-notes-checklist	Notes	the checklist button in the toolbar	How do I add a checklist?
+15-mail-compose	Mail	the compose (new message) button	How do I write a new email?
+16-mail-reply	Mail	the Reply button	How do I reply to this email?
+17-calendar-today	Calendar	the Today button	How do I go back to today?
+18-calendar-add	Calendar	the + (new event) button	How do I add an event?
+19-music-play	Music	the play / pause button	How do I pause the music?
+20-menubar-wifi	any app	the Wi-Fi icon in the menu bar	Where is Wi-Fi in the menu bar?
+21-menubar-control-centre	any app	the Control Centre icon in the menu bar	Where is Control Centre?
+22-apple-menu	any app	the Apple menu	Where do I shut down the Mac?
+23-dock-trash	any app	the Trash in the Dock	Where is the Trash?
+24-textedit-bold	TextEdit	the Bold button in the format bar	How do I make text bold?
+25-preview-markup	Preview	the Markup (pen) button	How do I draw on this PDF?
+26-vscode-explorer	Visual Studio Code	the Explorer icon in the activity bar	Where do I see my files?
+27-vscode-search	Visual Studio Code	the Search icon in the activity bar	How do I search across the project?
+28-chrome-bookmark-star	Google Chrome	the bookmark star in the address bar	How do I bookmark this page?
+29-web-sign-in	Safari or Chrome	a "Sign in" link or button on a website	Where do I sign in?
+30-web-small-link	Safari or Chrome	a small text link in a website's footer (e.g. "Privacy")	Where is the privacy policy?
