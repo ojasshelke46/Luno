@@ -16,7 +16,8 @@ patterns=(
   'NSColor\((red|white|calibrated|srgbRed|deviceRed|deviceWhite|genericGamma)'
   "\b(Color|NSColor)\.($named)\b"
   "\.(foregroundColor|foregroundStyle|fill|background|stroke|tint|accentColor)\(\.($named)\b"
-  '\.font\(\.(system|custom|largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2)\b'
+  # A .font(.style) call, not LunoDS.font(.style).
+  '(^|[^A-Za-z])\.font\(\.(system|custom|largeTitle|title|title2|title3|headline|subheadline|body|callout|footnote|caption|caption2)\b'
   '\bFont\.(system|custom)\('
   'NSFont\.(systemFont|boldSystemFont|monospacedSystemFont|monospacedDigitSystemFont)\('
   'NSFont\(name:'

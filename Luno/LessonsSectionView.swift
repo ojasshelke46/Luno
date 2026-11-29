@@ -14,120 +14,90 @@ struct LessonsSectionView: View {
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject var library: LessonPackLibrary
     @ObservedObject var session: WalkthroughSession
+    @Environment(\.lunoPalette) private var palette
+
+    /// One colour per pack, in order.
+    static let packColors = [LunoDS.Colors.researchGreen, LunoDS.Colors.lunoYellow, LunoDS.Colors.coderCyan,
+                             LunoDS.Colors.writerPink, LunoDS.Colors.workflowOrange, LunoDS.Colors.browserPurple, LunoDS.Colors.lime]
+    static let packIcons = ["arrow.triangle.branch", "doc.richtext", "terminal", "paintbrush", "folder", "globe", "graduationcap"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
             HStack {
-                Text("LESSONS")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(DS.Colors.textTertiary)
+                Text("Lessons").lunoText(.title).foregroundStyle(palette.text)
                 Spacer()
-                Button("Open folder") {
+                LunoButton(title: "Open folder", systemImage: "folder", size: .small) {
                     library.reload()
                     NSWorkspace.shared.open(library.directory)
                 }
-                .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(DS.Colors.textTertiary)
-                .pointerCursor()
             }
-            .padding(.bottom, 4)
-
-            ForEach(library.packs) { lessonPack in
-                lessonRow(lessonPack)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: LunoDS.Spacing.md), GridItem(.flexible(), spacing: LunoDS.Spacing.md)],
+                      alignment: .leading, spacing: LunoDS.Spacing.md) {
+                ForEach(Array(library.packs.enumerated()), id: \.element.id) { index, lessonPack in
+                    lessonCard(lessonPack, index: index).lunoStaggerIn(index: index)
+                }
             }
-
             if let record = session.lastRecord, !session.isActive, !record.steps.isEmpty {
-                finishedGuideRow(record)
+                finishedGuideCard(record)
             }
-
             ForEach(library.loadProblems, id: \.self) { problem in
-                Text(problem)
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.warning)
-                    .lineLimit(2)
+                HStack(alignment: .top, spacing: LunoDS.Spacing.xs) {
+                    LunoChip(title: "Couldn't load", fill: LunoDS.Colors.errorRed)
+                    Text(problem).lunoText(.caption).foregroundStyle(palette.text).lineLimit(2)
+                }
             }
-
-            Text("Or hold Control + Option and say \"walk me through…\"")
-                .font(.system(size: 10))
-                .foregroundColor(DS.Colors.textTertiary)
-                .padding(.top, 4)
+            Text("Or hold Control + Option and say \u{201C}walk me through…\u{201D}")
+                .lunoText(.caption).foregroundStyle(palette.secondaryText)
         }
         .onAppear { library.reload() }
     }
 
-    /// The last walkthrough: save it as a guide, then open the files.
-    private func finishedGuideRow(_ record: WalkthroughRecord) -> some View {
-        let saved = companionManager.lastSavedWalkthroughGuide
-        return HStack(spacing: 8) {
-            Image(systemName: "doc.richtext")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(DS.Colors.textTertiary)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Guide: \(record.title)")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .lineLimit(1)
-                Text("\(record.steps.count) steps\(record.outcome == .stopped ? " · stopped early" : "")")
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
-            Spacer()
-            if let saved {
-                smallButton("PDF") { NSWorkspace.shared.open(saved.pdf) }
-                smallButton("HTML") { NSWorkspace.shared.open(saved.html) }
-            } else {
-                smallButton("Save guide") { companionManager.saveLastWalkthroughGuide() }
-            }
-        }
-        .padding(.vertical, 5)
-    }
-
-    private func smallButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(DS.Colors.textSecondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .overlay(Capsule().stroke(DS.Colors.borderSubtle, lineWidth: 0.8))
-        }
-        .buttonStyle(.plain)
-        .pointerCursor()
-    }
-
-    private func lessonRow(_ lessonPack: LessonPack) -> some View {
+    private func lessonCard(_ lessonPack: LessonPack, index: Int) -> some View {
         let isRunning = session.pack?.id == lessonPack.id && !lessonPack.id.isEmpty
-        return HStack(spacing: 8) {
-            Image(systemName: isRunning ? "figure.walk.motion" : "list.number")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(isRunning ? DS.Colors.accent : DS.Colors.textTertiary)
-                .frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(lessonPack.title)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .lineLimit(1)
+        let color = Self.packColors[index % Self.packColors.count]
+        return LunoCard(tab: color, padding: LunoDS.Spacing.sm) {
+            HStack(alignment: .top) {
+                LunoIconTile(systemImage: Self.packIcons[index % Self.packIcons.count], fill: color, size: 32)
+                Spacer()
                 Text(isRunning ? "Step \(session.currentStepNumber) of \(session.stepCount)" : "\(lessonPack.steps.count) steps")
-                    .font(.system(size: 10))
-                    .foregroundColor(DS.Colors.textTertiary)
+                    .lunoText(.caption).foregroundStyle(palette.secondaryText)
             }
-            Spacer()
-            Button(action: {
+            Text(lessonPack.title).lunoText(.headline).foregroundStyle(palette.text).lineLimit(2)
+                .frame(maxWidth: .infinity, minHeight: 38, alignment: .bottomLeading)
+                .padding(.top, LunoDS.Spacing.xs)
+            if isRunning {
+                LunoProgressBar(value: Double(session.currentStepNumber) / Double(max(1, session.stepCount)), fill: color, height: 10)
+                    .padding(.vertical, LunoDS.Spacing.xs)
+            }
+            LunoButton(title: isRunning ? "Stop" : "Start", kind: isRunning ? .secondary : .primary, size: .small) {
                 if isRunning { session.stop() } else { companionManager.startLesson(lessonPack) }
-            }) {
-                Text(isRunning ? "Stop" : "Start")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(isRunning ? DS.Colors.textSecondary : DS.Colors.textOnAccent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(isRunning ? Color.clear : DS.Colors.accent))
-                    .overlay(Capsule().stroke(isRunning ? DS.Colors.borderSubtle : Color.clear, lineWidth: 0.8))
             }
-            .buttonStyle(.plain)
-            .pointerCursor()
+            .padding(.top, LunoDS.Spacing.xs)
         }
-        .padding(.vertical, 5)
+    }
+
+    /// The last walkthrough: save it as a guide, then open the files.
+    private func finishedGuideCard(_ record: WalkthroughRecord) -> some View {
+        let saved = companionManager.lastSavedWalkthroughGuide
+        return LunoCard(tab: LunoDS.Colors.writerPink, padding: LunoDS.Spacing.sm) {
+            HStack(spacing: LunoDS.Spacing.sm) {
+                LunoIconTile(systemImage: "doc.richtext", fill: LunoDS.Colors.writerPink, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Guide: \(record.title)").lunoText(.headline).foregroundStyle(palette.text).lineLimit(1)
+                    Text("\(record.steps.count) steps\(record.outcome == .stopped ? " · stopped early" : "")")
+                        .lunoText(.caption).foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+            }
+            HStack(spacing: LunoDS.Spacing.xs) {
+                if let saved {
+                    LunoButton(title: "PDF", systemImage: "doc", size: .small) { NSWorkspace.shared.open(saved.pdf) }
+                    LunoButton(title: "HTML", systemImage: "safari", size: .small) { NSWorkspace.shared.open(saved.html) }
+                } else {
+                    LunoButton(title: "Save guide", systemImage: "square.and.arrow.down", kind: .primary, size: .small) { companionManager.saveLastWalkthroughGuide() }
+                }
+            }
+            .padding(.top, LunoDS.Spacing.sm)
+        }
     }
 }

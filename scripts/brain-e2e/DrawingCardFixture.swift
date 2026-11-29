@@ -59,7 +59,9 @@ enum DrawingCardFixture {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue == identifier }),
               let view = window.contentView, view.bounds.height > 48 else { throw BrainFailure("Missing visible card panel") }
         window.displayIfNeeded()
-        let location = CGPoint(x: view.bounds.width - (close ? 26 : 58), y: view.bounds.height - 28)
+        // LunoDS card: 11 pt folder tab, 16 pt padding, 30 pt icon buttons 8 pt
+        // apart, and room for the hard shadow on the right.
+        let location = CGPoint(x: view.bounds.width - (close ? 37 : 75), y: view.bounds.height - 42)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

@@ -39,6 +39,9 @@ struct NotchHubHarness {
         model.notchSize = CGSize(width: 185, height: 32)
         model.hubSize = CGSize(width: 760, height: 560)
         model.lessons = [("git-basics", "Git basics")]
+        var afternoon = DateComponents(); afternoon.year = 2026; afternoon.month = 11; afternoon.day = 29; afternoon.hour = 15
+        let fixed = Calendar.current.date(from: afternoon)!
+        model.clock = { fixed }
         configure(model)
         return model
     }

@@ -12,6 +12,7 @@
 //
 
 import AppKit
+import SwiftUI
 import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
@@ -38,7 +39,8 @@ enum TutorialExporter {
 
     // MARK: - Annotated screenshots
 
-    static let accentColor = CGColor(red: 0.42, green: 0.36, blue: 0.98, alpha: 1)
+    static var accentColor: CGColor { LunoDS.cgColor(LunoDS.Colors.lunoYellow) }
+    static var inkColor: CGColor { LunoDS.cgColor(LunoDS.Colors.ink) }
 
     /// The step's screenshot with its pointer arrow, drawings and number.
     static func annotatedImage(for step: WalkthroughRecord.Step) -> CGImage? {
@@ -65,7 +67,7 @@ enum TutorialExporter {
     }
 
     private static func drawAnnotation(_ annotation: WalkthroughRecord.Annotation, in context: CGContext, unit: CGFloat) {
-        let color = CGColor(red: 1, green: 0.27, blue: 0.35, alpha: 0.95)
+        let color = LunoDS.cgColor(LunoDS.Colors.errorRed)
         context.saveGState()
         context.setStrokeColor(color)
         context.setLineWidth(4 * unit)
@@ -82,7 +84,7 @@ enum TutorialExporter {
             context.addPath(CGPath(roundedRect: rect.insetBy(dx: -3 * unit, dy: -3 * unit), cornerWidth: 6 * unit, cornerHeight: 6 * unit, transform: nil))
             context.strokePath()
         case "highlight":
-            context.setFillColor(CGColor(red: 1, green: 0.85, blue: 0.1, alpha: 0.35))
+            context.setFillColor(LunoDS.cgColor(LunoDS.Colors.lunoYellow.opacity(0.35)))
             context.fill(rect)
         case "label":
             drawText(annotation.label ?? "", at: annotation.start, in: context, unit: unit)
@@ -100,11 +102,18 @@ enum TutorialExporter {
         let ringRadius = 22 * unit
         let tip = CGPoint(x: target.x + horizontalDirection * ringRadius * 0.75, y: target.y + verticalDirection * ringRadius * 0.75)
         context.saveGState()
-        // A white halo keeps the arrow visible on dark and light screens.
-        context.setStrokeColor(CGColor(gray: 1, alpha: 0.9))
+        // A thick ink outline (with a hard shadow) keeps the yellow arrow visible on any screen.
+        context.saveGState()
+        context.translateBy(x: 3 * unit, y: 4 * unit)
+        context.setStrokeColor(inkColor)
+        context.setLineWidth(10 * unit)
+        context.strokeEllipse(in: CGRect(x: target.x - ringRadius, y: target.y - ringRadius, width: ringRadius * 2, height: ringRadius * 2))
+        drawArrow(from: tail, to: tip, in: context, color: inkColor, unit: unit, lineWidth: 11 * unit)
+        context.restoreGState()
+        context.setStrokeColor(inkColor)
         context.setLineWidth(9 * unit)
         context.strokeEllipse(in: CGRect(x: target.x - ringRadius, y: target.y - ringRadius, width: ringRadius * 2, height: ringRadius * 2))
-        drawArrow(from: tail, to: tip, in: context, color: CGColor(gray: 1, alpha: 0.9), unit: unit, lineWidth: 10 * unit)
+        drawArrow(from: tail, to: tip, in: context, color: inkColor, unit: unit, lineWidth: 11 * unit)
         context.setStrokeColor(accentColor)
         context.setLineWidth(4.5 * unit)
         context.strokeEllipse(in: CGRect(x: target.x - ringRadius, y: target.y - ringRadius, width: ringRadius * 2, height: ringRadius * 2))
@@ -138,24 +147,30 @@ enum TutorialExporter {
         let radius = 24 * unit
         let center = CGPoint(x: 20 * unit + radius, y: 20 * unit + radius)
         context.saveGState()
+        let disc = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        // Neo brutal badge: hard shadow, yellow fill, ink outline.
+        context.setFillColor(inkColor)
+        context.fillEllipse(in: disc.offsetBy(dx: 3 * unit, dy: 4 * unit))
         context.setFillColor(accentColor)
-        context.setShadow(offset: CGSize(width: 0, height: 2 * unit), blur: 6 * unit, color: CGColor(gray: 0, alpha: 0.35))
-        context.fillEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        context.fillEllipse(in: disc)
+        context.setStrokeColor(inkColor)
+        context.setLineWidth(3 * unit)
+        context.strokeEllipse(in: disc.insetBy(dx: 1.5 * unit, dy: 1.5 * unit))
         context.restoreGState()
         let text = "\(number)" as NSString
-        let font = NSFont.systemFont(ofSize: 24 * unit, weight: .bold)
+        let font = LunoDS.nsHeadingFont(size: 24 * unit)
         let size = text.size(withAttributes: [.font: font])
         withFlippedGraphicsContext(context) {
-            text.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: [.font: font, .foregroundColor: NSColor.white])
+            text.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: [.font: font, .foregroundColor: NSColor(LunoDS.Colors.ink)])
         }
     }
 
     private static func drawText(_ text: String, at point: CGPoint, in context: CGContext, unit: CGFloat) {
-        let font = NSFont.systemFont(ofSize: 18 * unit, weight: .semibold)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white]
+        let font = LunoDS.nsBodyFont(size: 18 * unit, weight: .bold)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor(LunoDS.Colors.ink)]
         let size = (text as NSString).size(withAttributes: attributes)
         let background = CGRect(x: point.x - 6 * unit, y: point.y - 4 * unit, width: size.width + 12 * unit, height: size.height + 8 * unit)
-        context.setFillColor(CGColor(red: 1, green: 0.27, blue: 0.35, alpha: 0.95))
+        context.setFillColor(accentColor)
         context.addPath(CGPath(roundedRect: background, cornerWidth: 6 * unit, cornerHeight: 6 * unit, transform: nil))
         context.fillPath()
         withFlippedGraphicsContext(context) {
@@ -197,10 +212,10 @@ enum TutorialExporter {
         }
 
         @discardableResult
-        func text(_ string: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = .black) -> CGFloat {
+        func text(_ string: String, in rect: CGRect, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = NSColor(LunoDS.Colors.ink)) -> CGFloat {
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byWordWrapping
-            let attributed = NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: paragraph])
+            let attributed = NSAttributedString(string: string, attributes: [.font: weight == .bold ? LunoDS.nsHeadingFont(size: size) : LunoDS.nsBodyFont(size: size, weight: weight), .foregroundColor: color, .paragraphStyle: paragraph])
             let bounds = attributed.boundingRect(with: CGSize(width: rect.width, height: rect.height), options: [.usesLineFragmentOrigin, .usesFontLeading])
             attributed.draw(with: CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: min(rect.height, ceil(bounds.height))), options: [.usesLineFragmentOrigin, .usesFontLeading])
             return ceil(bounds.height)
@@ -210,10 +225,10 @@ enum TutorialExporter {
         let accent = NSColor(cgColor: accentColor) ?? .systemIndigo
         page {
             var y = margin + 20
-            y += text("Step-by-step guide", in: CGRect(x: margin, y: y, width: contentWidth, height: 20), size: 12, weight: .semibold, color: accent) + 6
+            y += text("Step-by-step guide", in: CGRect(x: margin, y: y, width: contentWidth, height: 20), size: 12, weight: .bold, color: NSColor(LunoDS.Colors.ink)) + 6
             y += text(record.title, in: CGRect(x: margin, y: y, width: contentWidth, height: 80), size: 30, weight: .bold) + 10
             if !record.goal.isEmpty {
-                y += text(record.goal, in: CGRect(x: margin, y: y, width: contentWidth, height: 60), size: 14, color: .darkGray) + 18
+                y += text(record.goal, in: CGRect(x: margin, y: y, width: contentWidth, height: 60), size: 14, color: NSColor(LunoPalette.light.secondaryText)) + 18
             }
             for step in record.steps {
                 let height = text("\(step.number).  \(step.instruction)", in: CGRect(x: margin, y: y, width: contentWidth, height: 60), size: 12)
@@ -222,13 +237,13 @@ enum TutorialExporter {
             }
             let footer = "Made with Luno · \(DateFormatter.localizedString(from: record.finishedAt, dateStyle: .medium, timeStyle: .short))"
                 + (record.outcome == .stopped ? " · stopped before the end" : "")
-            text(footer, in: CGRect(x: margin, y: pageSize.height - margin - 14, width: contentWidth, height: 16), size: 9, color: .gray)
+            text(footer, in: CGRect(x: margin, y: pageSize.height - margin - 14, width: contentWidth, height: 16), size: 9, color: NSColor(LunoPalette.light.secondaryText))
         }
 
         for step in record.steps {
             page {
                 var y = margin
-                y += text("Step \(step.number) of \(record.steps.count)", in: CGRect(x: margin, y: y, width: contentWidth, height: 18), size: 11, weight: .semibold, color: accent) + 4
+                y += text("Step \(step.number) of \(record.steps.count)", in: CGRect(x: margin, y: y, width: contentWidth, height: 18), size: 11, weight: .bold, color: NSColor(LunoDS.Colors.ink)) + 4
                 y += text(step.instruction, in: CGRect(x: margin, y: y, width: contentWidth, height: 70), size: 15, weight: .semibold) + 10
                 let guidanceHeight: CGFloat = step.spokenGuidance.isEmpty || step.spokenGuidance == step.instruction ? 0 : 34
                 let imageArea = CGRect(x: margin, y: y, width: contentWidth, height: pageSize.height - y - margin - guidanceHeight)
@@ -242,13 +257,13 @@ enum TutorialExporter {
                     context.scaleBy(x: 1, y: -1)
                     context.draw(image, in: CGRect(origin: .zero, size: drawSize))
                     context.restoreGState()
-                    context.setStrokeColor(CGColor(gray: 0.8, alpha: 1))
+                    context.setStrokeColor(inkColor)
                     context.setLineWidth(0.5)
                     context.stroke(drawRect)
                     y = drawRect.maxY + 8
                 }
                 if guidanceHeight > 0 {
-                    text("Luno said: \"\(step.spokenGuidance)\"", in: CGRect(x: margin, y: y, width: contentWidth, height: guidanceHeight), size: 10, color: .darkGray)
+                    text("Luno said: \"\(step.spokenGuidance)\"", in: CGRect(x: margin, y: y, width: contentWidth, height: guidanceHeight), size: 10, color: NSColor(LunoPalette.light.secondaryText))
                 }
             }
         }
@@ -287,22 +302,21 @@ enum TutorialExporter {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>\(escape(record.title))</title>
         <style>
-          :root { color-scheme: light dark; --accent: #6b5cfa; --muted: #6e6e73; }
-          body { font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; max-width: 980px; margin: 40px auto; padding: 0 20px; }
-          header .kicker { color: var(--accent); font-weight: 600; font-size: 13px; letter-spacing: .02em; }
-          h1 { font-size: 34px; margin: 4px 0 8px; }
-          header p { color: var(--muted); margin: 0 0 32px; }
-          .step { display: grid; grid-template-columns: 40px 1fr; gap: 16px; margin: 0 0 48px; }
-          .number { width: 36px; height: 36px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: grid; place-items: center; }
-          h2 { font-size: 19px; margin: 4px 0 8px; }
-          .said { color: var(--muted); font-size: 14px; margin: 0 0 12px; }
-          img { width: 100%; height: auto; border-radius: 10px; border: 1px solid rgba(127,127,127,.3); }
+          :root { --cream: #FBF6EE; --ink: #121212; --yellow: #FFD22E; --muted: #57524A; }
+          body { font: 16px/1.55 Inter, -apple-system, BlinkMacSystemFont, sans-serif; background: var(--cream); color: var(--ink); max-width: 980px; margin: 40px auto; padding: 0 20px; }
+          h1, h2 { font-family: "Space Grotesk", Inter, -apple-system, sans-serif; letter-spacing: -0.02em; }
+          h1 { font-size: 40px; line-height: 1.05; margin: 0 0 10px; }
+          header p { color: var(--muted); margin: 0 0 36px; }
+          .step { display: grid; grid-template-columns: 48px 1fr; gap: 18px; margin: 0 0 52px; }
+          .number { width: 40px; height: 40px; border-radius: 50%; background: var(--yellow); color: var(--ink); border: 3px solid var(--ink); box-shadow: 3px 4px 0 var(--ink); font-weight: 700; display: grid; place-items: center; }
+          h2 { font-size: 21px; margin: 6px 0 8px; }
+          .said { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+          img { width: 100%; height: auto; border-radius: 18px; border: 3px solid var(--ink); box-shadow: 4px 5px 0 var(--ink); }
           footer { color: var(--muted); font-size: 12px; margin-top: 24px; }
         </style>
         </head>
         <body>
         <header>
-          <div class="kicker">Step-by-step guide</div>
           <h1>\(escape(record.title))</h1>
           <p>\(escape(record.goal))</p>
         </header>

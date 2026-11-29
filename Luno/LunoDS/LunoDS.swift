@@ -146,6 +146,28 @@ enum LunoDS {
 
     static func headingFont(size: CGFloat) -> Font { .custom(FontFace.headingBold, fixedSize: size) }
 
+    /// The same faces as NSFont, for drawing into PDFs and images.
+    static func nsHeadingFont(size: CGFloat) -> NSFont {
+        NSFont(name: FontFace.headingBold, size: size) ?? .boldSystemFont(ofSize: size)
+    }
+
+    static func nsBodyFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
+        let name: String
+        switch weight {
+        case .bold, .heavy, .black: name = FontFace.bodyBold
+        case .semibold: name = FontFace.bodySemibold
+        case .medium: name = FontFace.bodyMedium
+        default: name = FontFace.bodyRegular
+        }
+        return NSFont(name: name, size: size) ?? .systemFont(ofSize: size, weight: weight)
+    }
+
+    /// CGColors for drawing code.
+    static func cgColor(_ color: Color) -> CGColor { NSColor(color).cgColor }
+
+    /// Code only (blocks in answers, technical tables): the system monospaced face.
+    static func codeFont(size: CGFloat = 12.5) -> Font { .system(size: size, design: .monospaced) }
+
     // MARK: - Space, shape, depth
 
     enum Spacing {

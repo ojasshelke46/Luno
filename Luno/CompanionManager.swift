@@ -62,8 +62,17 @@ final class CompanionManager: ObservableObject {
     @Published var cleanupDictation = UserDefaults.standard.bool(forKey: "cleanupDictation") {
         didSet { UserDefaults.standard.set(cleanupDictation, forKey: "cleanupDictation") }
     }
-    @Published private(set) var dictationMessage = ""
-    private var activeShortcutIsDictation: Bool?
+    @Published private(set) var dictationMessage = "" {
+        didSet { if !dictationMessage.isEmpty && dictationMessage != oldValue { toasts.show(.error, "Dictation", detail: dictationMessage) } }
+    }
+    private var activeShortcutIsDictation: Bool? {
+        didSet { isDictating = activeShortcutIsDictation == true }
+    }
+    /// Short notices in the top-right corner.
+    let toasts = LunoToastPresenter()
+    /// True while the dictation shortcut is held (drives the dictation pill).
+    @Published private(set) var isDictating = false
+    private lazy var dictationPill = DictationPillController(companionManager: self)
     private var pasteQueue: Task<Void, Never>?
     private var insertionGeneration = UUID()
 
@@ -84,7 +93,9 @@ final class CompanionManager: ObservableObject {
     /// the hotkey is held, then the final text. Shown in the cursor bubble.
     @Published private(set) var liveTranscriptText = ""
     /// True while the Apple Speech fallback is listening instead of Sarvam.
-    @Published private(set) var isUsingSpeechFallback = false
+    @Published private(set) var isUsingSpeechFallback = false {
+        didSet { if isUsingSpeechFallback && !oldValue { toasts.show(.info, "Using Apple Speech", detail: "Sarvam isn't reachable right now, so your Mac is listening instead.") } }
+    }
     /// One-line description of the listening engine for the panel.
     @Published private(set) var listeningEngineDescription = ""
 
@@ -134,8 +145,11 @@ final class CompanionManager: ObservableObject {
         globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
+        _ = walkthroughStepCard
+        _ = dictationPill
         lessonLibrary.reload()
         self.agents.speak = { [weak self] line in self?.speakWhenFree(line) }
+        self.agents.onJobStarted = { [weak self] in self?.usageCounter.countJob() }
         self.agents.recordSentRequest = { [sentRequests] provider, instructions, text, captures in
             sentRequests.record(provider: provider, instructions: instructions, text: text, captures: captures)
         }
@@ -220,6 +234,7 @@ final class CompanionManager: ObservableObject {
     /// This turn's [POINT] in JPEG pixels (snapped once snapping finishes).
     private var currentTurnPointedTarget: (screenNumber: Int, pixel: CGPoint, label: String)?
     let walkthroughSession = WalkthroughSession()
+    private lazy var walkthroughStepCard = WalkthroughStepCardController(session: walkthroughSession)
     /// Background jobs on the slow lane, and their floating HUD.
     let agents: AgentCenter
     private var agentHUD: AgentHUDController?
@@ -232,6 +247,7 @@ final class CompanionManager: ObservableObject {
     private var routineScheduler: RoutineScheduler?
     private lazy var settingsWindow = SettingsWindowController(manager: self)
     let lessonLibrary = LessonPackLibrary()
+    let usageCounter = UsageCounter()
     /// Screens for walkthrough steps and checks; harnesses supply fixtures.
     var walkthroughScreenCapture: @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
     private var walkthroughStepTurnTimer: LunoTurnTimer?
@@ -738,6 +754,7 @@ final class CompanionManager: ObservableObject {
         fallbackSpokenText: String? = nil,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
+        usageCounter.countQuestion()
         currentResponseTask?.cancel()
         currentTurnPointedTarget = nil
         speechOutput.stopSpeaking()
@@ -1138,6 +1155,7 @@ extension CompanionManager {
                 let created = await routines.create(title: AgentCenter.title(for: parsed.task), instructions: parsed.task, cron: parsed.cron)
                 let when = created?.schedule?.summary.lowercased() ?? "on schedule"
                 speakWhenFree(created == nil ? "Sorry, I couldn't save that routine." : "Okay. I'll do that \(when). It's in Settings, under Routines.")
+                if let created { toasts.show(.info, "Routine added", detail: "\(created.title): \(when).") }
             }
             return true
         }

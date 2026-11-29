@@ -83,6 +83,7 @@ final class SentRequestLog: ObservableObject {
                                  styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             window.title = "What Luno sent"
             window.isReleasedWhenClosed = false
+            window.backgroundColor = NSColor(LunoPalette.light.background)
             window.contentView = NSHostingView(rootView: SentRequestsView(log: self))
             window.center()
             panel = window
@@ -95,40 +96,110 @@ final class SentRequestLog: ObservableObject {
 struct SentRequestsView: View {
     @ObservedObject var log: SentRequestLog
     @State private var selection: UUID?
+    @State private var showsHistory = false
+    @State private var showsInstructions = false
+    private let palette = LunoPalette.light
+
     var body: some View {
-        VStack(alignment: .leading) {
-            HSplitView {
-                VStack(alignment: .leading) {
-                    Text("Recent brain requests").font(.headline)
-                    Text("Last 20 on this Mac").font(.caption).foregroundStyle(.secondary)
-                    List(log.entries, selection: $selection) { entry in
-                        VStack(alignment: .leading) {
-                            Text(entry.provider)
-                            Text(entry.date.formatted(date: .abbreviated, time: .standard)).font(.caption)
-                        }.tag(entry.id)
-                    }
-                    Button("Delete all") { log.deleteAll() }
-                        .disabled(log.entries.isEmpty).pointerCursor()
-                }.frame(minWidth: 150, idealWidth: 180)
+        HStack(alignment: .top, spacing: LunoDS.Spacing.lg) {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                Text("What Luno sent").lunoText(.title).foregroundStyle(palette.text)
+                Text("The last 20 requests, kept on this Mac").lunoText(.caption).foregroundStyle(palette.secondaryText)
                 ScrollView {
-                    if let entry = log.entries.first(where: { $0.id == selection }) ?? log.entries.first {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(verbatim: entry.text).textSelection(.enabled)
-                            ForEach(entry.images.indices, id: \.self) { index in
-                                let capture = entry.images[index]
-                                Text("\(capture.label) · \(capture.blurredRegions) blurred regions").font(.caption)
-                                if let image = NSImage(data: capture.jpeg) { Image(nsImage: image).resizable().scaledToFit() }
+                    VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                        ForEach(Array(log.entries.enumerated()), id: \.element.id) { index, entry in
+                            LunoCardButton(fill: isSelected(entry) ? LunoDS.Colors.lunoYellow : nil, action: { selection = entry.id }) {
+                                Text(entry.provider).lunoText(.headline).foregroundStyle(palette.text)
+                                Text(entry.date.formatted(date: .abbreviated, time: .shortened)).lunoText(.caption).foregroundStyle(isSelected(entry) ? palette.text : palette.secondaryText)
                             }
-                            if !entry.history.isEmpty {
-                                DisclosureGroup("Conversation included") { Text(verbatim: entry.history.joined(separator: "\n")).textSelection(.enabled) }
-                            }
-                            DisclosureGroup("Instructions included") { Text(verbatim: entry.instructions).textSelection(.enabled) }
-                            Button("Delete request") { log.delete(ids: [entry.id]) }.pointerCursor()
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
-                    } else { Text("No requests saved.").foregroundStyle(.secondary) }
-                }.frame(minWidth: 260)
+                            .lunoStaggerIn(index: index)
+                        }
+                    }
+                    .padding(.trailing, LunoDS.Shadow.small.width + 2)
+                    .padding(.bottom, LunoDS.Shadow.small.height + 2)
+                }
+                .scrollIndicators(.never)
+                LunoButton(title: "Delete all", systemImage: "trash", kind: .danger, size: .small) { log.deleteAll() }
+                    .disabled(log.entries.isEmpty)
             }
-            if let message = log.errorMessage { Text(message).font(.caption) }
-        }.padding()
+            .frame(width: 210)
+            ScrollView {
+                if let entry = log.entries.first(where: { $0.id == selection }) ?? log.entries.first {
+                    detail(entry)
+                } else {
+                    VStack(spacing: LunoDS.Spacing.md) {
+                        LunoMascotView(state: .sleeping, size: 96)
+                        Text("Nothing sent yet").lunoText(.title).foregroundStyle(palette.text)
+                        Text("Each question you ask appears here with the exact screenshots and text that left your Mac.")
+                            .lunoText(.body).foregroundStyle(palette.secondaryText).multilineTextAlignment(.center).frame(maxWidth: 320)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 360)
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(LunoDS.Spacing.lg)
+        .background(palette.background)
+        .overlay(alignment: .bottom) {
+            if let message = log.errorMessage {
+                LunoChip(title: message, systemImage: "exclamationmark", fill: LunoDS.Colors.errorRed).padding()
+            }
+        }
+        .lunoPalette(.light)
+    }
+
+    private func isSelected(_ entry: SentRequest) -> Bool {
+        entry.id == (selection ?? log.entries.first?.id)
+    }
+
+    private func detail(_ entry: SentRequest) -> some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            LunoCard(tab: LunoDS.Colors.lunoYellow) {
+                Text("Your question").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                Text(verbatim: entry.text).lunoText(.body).foregroundStyle(palette.text).textSelection(.enabled)
+            }
+            ForEach(entry.images.indices, id: \.self) { index in
+                let capture = entry.images[index]
+                LunoCard(padding: LunoDS.Spacing.sm) {
+                    HStack {
+                        Text(capture.label).lunoText(.headline).foregroundStyle(palette.text)
+                        Spacer()
+                        LunoChip(title: "\(capture.blurredRegions) blurred", systemImage: "eye.slash", fill: capture.blurredRegions > 0 ? LunoDS.Colors.lime : nil)
+                    }
+                    if let image = NSImage(data: capture.jpeg) {
+                        Image(nsImage: image).resizable().scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: LunoDS.Radius.small, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: LunoDS.Radius.small, style: .continuous).strokeBorder(palette.line, lineWidth: 2))
+                            .padding(.top, LunoDS.Spacing.xs)
+                    }
+                }
+            }
+            if !entry.history.isEmpty {
+                disclosure("Conversation included", isOpen: $showsHistory, text: entry.history.joined(separator: "\n"))
+            }
+            disclosure("Instructions included", isOpen: $showsInstructions, text: entry.instructions)
+            LunoButton(title: "Delete this request", systemImage: "trash", kind: .danger, size: .small) { log.delete(ids: [entry.id]) }
+        }
+        .padding(.trailing, LunoDS.Shadow.small.width + 2)
+        .padding(.bottom, LunoDS.Shadow.small.height + 2)
+    }
+
+    private func disclosure(_ title: String, isOpen: Binding<Bool>, text: String) -> some View {
+        LunoCard(padding: LunoDS.Spacing.sm) {
+            Button { withAnimation(LunoDS.Motion.stateChange) { isOpen.wrappedValue.toggle() } } label: {
+                HStack {
+                    Text(title).lunoText(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(LunoDS.bodyFont(size: 11, weight: .bold)).rotationEffect(.degrees(isOpen.wrappedValue ? 180 : 0))
+                }
+                .foregroundStyle(palette.text)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .lunoPointerCursor()
+            if isOpen.wrappedValue {
+                Text(verbatim: text).lunoText(.callout).foregroundStyle(palette.text).textSelection(.enabled).padding(.top, LunoDS.Spacing.xs)
+            }
+        }
     }
 }

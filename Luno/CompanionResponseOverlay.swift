@@ -195,23 +195,26 @@ private struct CompanionResponseOverlayView: View {
 
     var body: some View {
         if viewModel.isShowingResponse {
-            Text(viewModel.streamingResponseText.isEmpty ? "..." : viewModel.streamingResponseText)
-                .font(.system(size: 13, weight: .regular))
-                .foregroundColor(DS.Colors.textPrimary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 300, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(DS.Colors.surface1.opacity(0.95))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(DS.Colors.borderSubtle.opacity(0.5), lineWidth: 0.8)
-                        )
-                        .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: 8)
-                )
+            Group {
+                if viewModel.streamingResponseText.isEmpty {
+                    LunoWorkingDots().foregroundStyle(LunoPalette.light.text)
+                } else {
+                    Text(viewModel.streamingResponseText)
+                        .lunoText(.body)
+                        .foregroundStyle(LunoPalette.light.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                        .animation(.easeOut(duration: 0.08), value: viewModel.streamingResponseText)
+                }
+            }
+            .frame(maxWidth: 300, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .lunoBubble()
+            .padding(.trailing, LunoDS.Shadow.small.width)
+            .padding(.bottom, LunoDS.Shadow.small.height)
+            .lunoPopInOnAppear(anchor: .topLeading)
+            .lunoPalette(.light)
         }
     }
 }

@@ -66,6 +66,8 @@ final class NotchHubModel: ObservableObject {
 
     var firstName: String = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
     var lessons: [(id: String, title: String)] = []
+    /// The time used for the greeting (tests fix it).
+    var clock: () -> Date = Date.init
 
     // What the views ask for; the controller fills these in.
     var onHoverPill: (Bool) -> Void = { _ in }

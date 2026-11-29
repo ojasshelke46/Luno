@@ -107,6 +107,7 @@ private struct CardContent: View {
     let togglePin: () -> Void
     let dismiss: () -> Void
     let runAsAgent: (() -> Void)?
+    @Environment(\.lunoPalette) private var palette
 
     private func inline(_ string: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -115,54 +116,62 @@ private struct CardContent: View {
 
     @ViewBuilder private func blockView(_ block: CardBlock) -> some View {
         switch block {
-        case .paragraph(let text): inline(text).lineSpacing(3)
-        case .heading(let level, let text): inline(text).font(level == 1 ? .title3.bold() : .headline)
+        case .paragraph(let text): inline(text).lunoText(.body).foregroundStyle(palette.text)
+        case .heading(let level, let text): inline(text).lunoText(level == 1 ? .title : .headline).foregroundStyle(palette.text)
         case .quote(let text):
-            HStack { Rectangle().fill(.mint).frame(width: 3); inline(text).italic() }
+            inline(text).lunoText(.body).italic().foregroundStyle(LunoDS.Colors.onAccent)
+                .padding(LunoDS.Spacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .lunoSurface(fill: LunoDS.Colors.lime, radius: LunoDS.Radius.button, border: 2, shadow: CGSize(width: 2, height: 3))
         case .code(let code):
-            ScrollView(.horizontal) { Text(verbatim: code).font(.system(.body, design: .monospaced)).padding(8) }
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+            ScrollView(.horizontal) { Text(verbatim: code).font(LunoDS.codeFont()).foregroundStyle(palette.text).padding(LunoDS.Spacing.sm) }
+                .lunoSurface(fill: palette.mutedFill, radius: LunoDS.Radius.button, border: 2, shadow: .zero)
         case .table(let headers, let rows):
             ScrollView(.horizontal) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 7) {
                     GridRow {
-                        ForEach(headers.indices, id: \.self) { column in inline(headers[column]).bold() }
-                    }
-                    Divider()
-                    ForEach(rows.indices, id: \.self) { row in
-                        GridRow {
-                            ForEach(headers.indices, id: \.self) { column in inline(rows[row][column]) }
+                        ForEach(headers.indices, id: \.self) { column in
+                            inline(headers[column]).font(LunoDS.bodyFont(size: 13, weight: .bold)).foregroundStyle(palette.text)
                         }
                     }
-                }.padding(8)
-            }.background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                    Rectangle().fill(palette.line).frame(height: 2).gridCellUnsizedAxes(.horizontal)
+                    ForEach(rows.indices, id: \.self) { row in
+                        GridRow {
+                            ForEach(headers.indices, id: \.self) { column in
+                                inline(rows[row][column]).lunoText(.callout).monospacedDigit().foregroundStyle(palette.text)
+                            }
+                        }
+                    }
+                }
+                .padding(LunoDS.Spacing.sm)
+            }
+            .lunoSurface(radius: LunoDS.Radius.button, border: 2, shadow: .zero)
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(verbatim: card.question).font(.headline).lineLimit(2)
-                Spacer(minLength: 4)
-                if let runAsAgent {
-                    Button(action: runAsAgent) { Image(systemName: "sparkles").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                        .help("Hand this to a background agent").accessibilityLabel("Run as agent").pointerCursor()
+        LunoCard(tab: pinned ? LunoDS.Colors.writerPink : LunoDS.Colors.lunoYellow) {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                HStack(alignment: .top, spacing: LunoDS.Spacing.xs) {
+                    Text(verbatim: card.question).lunoText(.headline).foregroundStyle(palette.text).lineLimit(2)
+                    Spacer(minLength: LunoDS.Spacing.xxs)
+                    if let runAsAgent {
+                        LunoIconButton(systemImage: "sparkles", help: "Hand this to a helper", size: .small, action: runAsAgent)
+                            .accessibilityLabel("Run as agent")
+                    }
+                    LunoIconButton(systemImage: pinned ? "pin.fill" : "pin", help: pinned ? "Unpin response" : "Pin response", size: .small, action: togglePin)
+                        .accessibilityLabel(pinned ? "Unpin response" : "Pin response")
+                    LunoIconButton(systemImage: "xmark", help: "Close response", size: .small, action: dismiss)
+                        .accessibilityLabel("Close response")
                 }
-                Button(action: togglePin) { Image(systemName: pinned ? "pin.fill" : "pin").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .help(pinned ? "Unpin response" : "Pin response")
-                    .accessibilityLabel(pinned ? "Unpin response" : "Pin response").pointerCursor()
-                Button(action: dismiss) { Image(systemName: "xmark").frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .help("Close response").accessibilityLabel("Close response").pointerCursor()
-            }.buttonStyle(.borderless)
-            Divider()
-            ForEach(card.blocks.indices, id: \.self) { index in
-                blockView(card.blocks[index]).textSelection(.enabled)
+                ForEach(card.blocks.indices, id: \.self) { index in
+                    blockView(card.blocks[index]).textSelection(.enabled)
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.28)))
+        .padding(.trailing, LunoDS.Shadow.small.width + 2)
+        .padding(.bottom, LunoDS.Shadow.small.height + 2)
+        .lunoPalette(.light)
     }
 }
 
@@ -249,7 +258,7 @@ final class ResponseCardController {
         }
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoResponseCard")
-        present(ScrollView { content }, in: panel, frame: rect)
+        present(ScrollView { content.lunoPopInOnAppear(anchor: .topLeading) }.scrollIndicators(.never), in: panel, frame: rect)
         currentPanel = panel
     }
 
@@ -258,9 +267,16 @@ final class ResponseCardController {
         guard !items.isEmpty else { stacks.removeValue(forKey: screen)?.close(); return }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 8)
         let width = min(360, area.width)
-        let stack = VStack(spacing: 6) {
-            ForEach(items, id: \.card.id) { item in self.content(for: item, pinned: true) }
-        }.frame(width: width)
+        // A pile of stickers: each card a little offset and tilted.
+        let stack = VStack(spacing: LunoDS.Spacing.sm) {
+            ForEach(Array(items.enumerated()), id: \.element.card.id) { index, item in
+                self.content(for: item, pinned: true)
+                    .rotationEffect(.degrees(index.isMultiple(of: 2) ? -0.8 : 0.9))
+                    .offset(x: index.isMultiple(of: 2) ? 0 : -6)
+            }
+        }
+        .padding(LunoDS.Spacing.xs)
+        .frame(width: width)
         let height = min(area.height, NSHostingView(rootView: stack).fittingSize.height.rounded(.up))
         let panel = stacks[screen] ?? makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoPinnedCards")

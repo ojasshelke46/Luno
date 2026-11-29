@@ -13,7 +13,7 @@ import SwiftUI
 
 /// What Luno is doing; each has its own motion.
 enum MascotState: String, CaseIterable, Identifiable, Sendable {
-    case idle, listening, thinking, speaking, flying, drawing, stepDone, needsYou, error, sleeping
+    case idle, listening, thinking, speaking, flying, drawing, stepDone, needsYou, error, sleeping, shy
     var id: String { rawValue }
 
     var title: String {
@@ -28,6 +28,7 @@ enum MascotState: String, CaseIterable, Identifiable, Sendable {
         case .needsYou: "Needs you"
         case .error: "Offline"
         case .sleeping: "Sleeping"
+        case .shy: "Covering eyes"
         }
     }
 }
@@ -113,7 +114,7 @@ struct MascotPose {
             case .thinking: pose.look = CGPoint(x: -0.6, y: -0.8)
             case .stepDone: pose.eyeStyle = .happy
             case .error: pose.eyeStyle = .flat; pose.grey = 0.85
-            case .sleeping: pose.eyeStyle = .closed
+            case .sleeping, .shy: pose.eyeStyle = .closed
             case .flying: pose.look = CGPoint(x: cos(direction), y: sin(direction))
             default: break
             }
@@ -176,6 +177,11 @@ struct MascotPose {
             pose.eyeStyle = .closed
             pose.scaleY = 1 + 0.03 * sin(time * 2 * .pi / 4.5)
             pose.offsetY = 0.01
+        case .shy:
+            // Covers its eyes (screen recording: "I won't peek").
+            pose.eyeStyle = .closed
+            pose.scaleY = 0.97 + 0.015 * breath
+            pose.rotation = 2 * sin(time * 1.7)
         }
         return pose
     }
@@ -400,6 +406,20 @@ private struct LunoMascotFrame: View {
                 .frame(width: size * 0.12, height: size * 0.42)
                 .rotationEffect(.degrees(35 + 10 * sin(time * 3.2)))
                 .offset(x: size * 0.4, y: size * 0.14)
+        case .shy:
+            // Two little hands over the eyes.
+            ZStack {
+                ForEach([LunoMascotBody.leftEye, LunoMascotBody.rightEye], id: \.x) { eye in
+                    let center = LunoMascotBody.position(eye, in: size)
+                    Ellipse().fill(color)
+                        .overlay(Ellipse().stroke(palette.line, lineWidth: lineWidth))
+                        .frame(width: size * 0.17, height: size * 0.14)
+                        .position(x: center.x, y: center.y + size * 0.01 + CGFloat(sin(time * 3)) * size * 0.005)
+                }
+            }
+            .frame(width: size, height: size)
+            .scaleEffect(x: pose.scaleX, y: pose.scaleY, anchor: .bottom)
+            .rotationEffect(.degrees(pose.rotation), anchor: UnitPoint(x: 0.5, y: 0.85))
         default:
             EmptyView()
         }
@@ -461,5 +481,36 @@ struct LunoPen: View {
                 Circle().fill(LunoDS.Colors.ink).frame(width: width * 0.32).position(x: width / 2, y: height * 0.92)
             }
         }
+    }
+}
+
+// MARK: - Menu bar icon
+
+/// The mascot as a monochrome template image for the menu bar: the body
+/// filled, the eyes cut out, so macOS tints it for light and dark menu bars.
+enum LunoMenuBarIcon {
+    /// `bounce` lifts the body (0…1); `eyeOpenness` 0…1 blinks.
+    static func image(bounce: CGFloat = 0, eyeOpenness: CGFloat = 1, squash: CGFloat = 0) -> NSImage {
+        let canvas: CGFloat = 18
+        let image = NSImage(size: NSSize(width: canvas, height: canvas), flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            let bodySize = canvas * 1.0
+            let rect = CGRect(x: 0, y: -bounce * 2.2 + squash * 1.2, width: bodySize, height: bodySize * (1 - squash * 0.12))
+            let body = LunoMascotBody().path(in: rect).cgPath
+            context.addPath(body)
+            // Eyes as holes (even-odd).
+            for eye in [LunoMascotBody.leftEye, LunoMascotBody.rightEye] {
+                let center = CGPoint(x: (eye.x - 0.15) / 0.70 * rect.width + rect.minX, y: (eye.y - 0.15) / 0.70 * rect.height + rect.minY)
+                let height = max(0.6, 2.6 * eyeOpenness)
+                context.addPath(CGPath(roundedRect: CGRect(x: center.x - 0.8, y: center.y - height / 2, width: 1.6, height: height),
+                                       cornerWidth: 0.8, cornerHeight: min(0.8, height / 2), transform: nil))
+            }
+            context.setFillColor(NSColor.black.cgColor)
+            context.fillPath(using: .evenOdd)
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Luno"
+        return image
     }
 }

@@ -163,8 +163,9 @@ These rules apply to every change, by every agent, in every session.
   hard shadows, motion) and components (LunoButton with the shared press feel,
   LunoCard, LunoChip, LunoInput, toggle and checkbox styles, LunoTabs,
   LunoMenu, tooltips, toasts, LunoProgressBar, LunoIconTile, LunoAvatarStack,
-  LunoPanel). New and restyled views use only LunoDS; the old `DS` in
-  `DesignSystem.swift` goes once every surface is restyled. Decisions are in
+  LunoPanel), the mascot and the helper mascots. Every view uses only
+  LunoDS; the old Clicky `DesignSystem.swift` is gone and the design lint's
+  legacy list is empty. Decisions are in
   [DESIGN.md](DESIGN.md); the **Luno Gallery** (Option + Shift + click the
   menu bar icon) shows every component in light and dark.
 - **Notch Hub** (`Luno/NotchHub/`, Prompt 12C): a borderless panel above
@@ -313,6 +314,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/LunoDS/LunoSurface.swift` | ~185 | Outlined surface with hard shadow, the press feel, pointer cursor, pop-in transition, list stagger. |
 | `Luno/LunoDS/LunoControls.swift` | ~560 | Buttons, cards, chips, input, toggle and checkbox, tabs, menu, tooltip, progress, counting numbers, icon tile, avatar stack, sparkle. |
 | `Luno/LunoDS/LunoToastAndPanel.swift` | ~180 | Toasts with their center and stack, and `LunoPanel` (floating NSPanel with the panel chrome). |
+| `Luno/LunoDS/LunoMascot.swift` | ~520 | The mascot (body traced from ref-4), ten blended states plus "shy", the menu bar template icon. |
+| `Luno/LunoDS/LunoSubagents.swift` | ~260 | Helper kinds, badges with working animations, launch/needs-you/done/failed phases, job classification. |
+| `Luno/OnboardingWindow.swift` | ~200 | First-run panel: welcome, permission cards with the mascot acting each out, start. |
+| `Luno/WalkthroughStepCard.swift` | ~100 | Floating step card during lessons: Step N of M, progress, instruction, Back/Next/Stop. |
+| `Luno/DictationPill.swift` | ~110 | Bordered pill with mic level bars by the field being dictated into. |
+| `Luno/UsageCounter.swift` | ~50 | Today's questions and jobs (local) for the panel. |
 | `Luno/LunoDS/LunoGallery.swift` | ~330 | The Luno Gallery window. |
 | `Luno/NotchHub/NotchGeometry.swift` | ~95 | Notch rect from the menu bar halves, display choice, hub sizing and window frames (pure, tested). |
 | `Luno/NotchHub/NotchHubModel.swift` | ~120 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
@@ -378,7 +385,6 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/BuddyAudioConversionSupport.swift` | ~125 | PCM16 conversion (audio thread) and WAV helpers. |
 | `Luno/GlobalPushToTalkShortcutMonitor.swift` | ~145 | Listen-only CGEvent tap for the hotkey. |
 | `Luno/WindowPositionManager.swift` | ~265 | Permission checks/prompts and window placement helpers. |
-| `Luno/DesignSystem.swift` | ~880 | `DS` design tokens (colors, radii, styles). |
 | `Luno/AppBundleConfiguration.swift` | ~30 | Reads values from the app's Info.plist. |
 | `Luno/BackendClient.swift` | ~335 | The only network client: Worker URL config, authorized requests with 401 refresh-retry, SSE streaming, WebSockets, usage, route pings, warm-up. |
 | `Luno/AuthManager.swift` | ~300 | Google sign-in (PKCE via browser + `luno://auth/callback`), Keychain session, single-flight token refresh, sign-out. |

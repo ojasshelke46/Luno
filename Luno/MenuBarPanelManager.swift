@@ -12,6 +12,7 @@
 //
 
 import AppKit
+import Combine
 import SwiftUI
 
 extension Notification.Name {
@@ -39,7 +40,7 @@ final class MenuBarPanelManager: NSObject {
     /// Option-click on the menu bar icon opens the latency debug panel.
     private let latencyDebugPanelController: LatencyDebugPanelController
     private let galleryWindowController = LunoGalleryWindowController()
-    private let panelWidth: CGFloat = 320
+    private let panelWidth: CGFloat = CompanionPanelView.panelWidth
     private let panelHeight: CGFloat = 380
 
     init(companionManager: CompanionManager) {
@@ -91,41 +92,46 @@ final class MenuBarPanelManager: NSObject {
         guard let button = statusItem?.button else { return }
 
         button.image = makeLunoMenuBarIcon()
-        button.image?.isTemplate = true
+        observeActivityForIcon()
         button.toolTip = "Luno"
         button.action = #selector(statusItemClicked)
         button.target = self
     }
 
-    /// Draws Luno's crescent moon as a template image so macOS tints it
-    /// correctly in light and dark menu bars. The crescent is a full disc
-    /// with an offset disc punched out of it.
-    private func makeLunoMenuBarIcon() -> NSImage {
-        let iconSize: CGFloat = 18
-        let image = NSImage(size: NSSize(width: iconSize, height: iconSize))
-        image.lockFocus()
+    /// The mascot as a template image; it bounces and blinks while Luno is
+    /// listening, thinking, answering or a helper is working.
+    private func makeLunoMenuBarIcon() -> NSImage { LunoMenuBarIcon.image() }
 
-        let moonDiameter = iconSize * 0.78
-        let moonRect = NSRect(
-            x: (iconSize - moonDiameter) / 2,
-            y: (iconSize - moonDiameter) / 2,
-            width: moonDiameter,
-            height: moonDiameter
-        )
-        let cutoutRect = moonRect.offsetBy(dx: moonDiameter * 0.34, dy: moonDiameter * 0.18)
+    private var iconTimer: Timer?
+    private var iconAnimationStart = Date()
+    private var iconCancellables: Set<AnyCancellable> = []
 
-        // Clip to "everything except the cutout disc", then fill the moon
-        // disc. What's left visible is the crescent.
-        let everythingExceptCutout = NSBezierPath(rect: NSRect(x: 0, y: 0, width: iconSize, height: iconSize))
-        everythingExceptCutout.append(NSBezierPath(ovalIn: cutoutRect))
-        everythingExceptCutout.windingRule = .evenOdd
-        everythingExceptCutout.addClip()
+    private func observeActivityForIcon() {
+        Publishers.CombineLatest(companionManager.$voiceState, companionManager.agents.$jobs.map { $0.contains(where: \.isRunning) })
+            .map { voiceState, helpersWorking in voiceState != .idle || helpersWorking }
+            .removeDuplicates()
+            .sink { [weak self] active in self?.setIconAnimating(active) }
+            .store(in: &iconCancellables)
+    }
 
-        NSColor.black.setFill()
-        NSBezierPath(ovalIn: moonRect).fill()
-
-        image.unlockFocus()
-        return image
+    private func setIconAnimating(_ active: Bool) {
+        iconTimer?.invalidate()
+        iconTimer = nil
+        guard active, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            statusItem?.button?.image = LunoMenuBarIcon.image()
+            return
+        }
+        iconAnimationStart = Date()
+        // 12 frames a second is enough for a menu bar icon and costs almost nothing.
+        iconTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 12, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let time = Date().timeIntervalSince(self.iconAnimationStart)
+                let bounce = CGFloat(abs(sin(time * 4.2)))
+                self.statusItem?.button?.image = LunoMenuBarIcon.image(bounce: bounce, eyeOpenness: MascotPose.blinkOpenness(at: time * 1.6),
+                                                                       squash: bounce < 0.15 ? 0.6 : 0)
+            }
+        }
     }
 
     /// Opens the panel automatically on app launch so the user sees

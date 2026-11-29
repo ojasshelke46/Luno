@@ -292,7 +292,7 @@ private struct NotchHomeTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LunoDS.Spacing.lg) {
                 HStack(alignment: .center, spacing: LunoDS.Spacing.md) {
-                    Text(model.firstName.isEmpty ? "\(NotchHubModel.greeting())." : "\(NotchHubModel.greeting()), \(model.firstName).")
+                    Text(model.firstName.isEmpty ? "\(NotchHubModel.greeting(at: model.clock()))." : "\(NotchHubModel.greeting(at: model.clock())), \(model.firstName).")
                         .lunoText(.display).foregroundStyle(palette.text)
                     LunoMascotView(state: model.showsFinishedFlash ? .stepDone : (model.jobsNeedingYou.isEmpty ? .idle : .needsYou), size: 64,
                                    squishTrigger: model.helperLaunchCount)

@@ -30,10 +30,11 @@ final class SettingsWindowController {
     func show(tab: SettingsTab) {
         selection.tab = tab
         if window == nil {
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 620, height: 560), styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
                                   backing: .buffered, defer: false)
             window.title = "Luno Settings"
             window.isReleasedWhenClosed = false
+            window.backgroundColor = NSColor(LunoPalette.light.background)
             window.contentView = NSHostingView(rootView: SettingsView(selection: selection, manager: manager, connections: manager.connections,
                                                                       browser: manager.browserBridge, browserSetup: manager.browserSetup, routines: manager.routines))
             window.center()
@@ -56,18 +57,51 @@ struct SettingsView: View {
     @ObservedObject var browser: BrowserBridge
     @ObservedObject var browserSetup: BrowserExtensionSetup
     @ObservedObject var routines: RoutineStore
+    private let palette = LunoPalette.light
 
     var body: some View {
-        TabView(selection: $selection.tab) {
-            ConnectionsSettingsView(connections: connections, browser: browser, browserSetup: browserSetup)
-                .tabItem { Label("Connections", systemImage: "link") }
-                .tag(SettingsTab.connections)
-            RoutinesSettingsView(manager: manager, routines: routines)
-                .tabItem { Label("Routines", systemImage: "alarm") }
-                .tag(SettingsTab.routines)
+        HStack(alignment: .top, spacing: LunoDS.Spacing.lg) {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                LunoMascotView(state: .idle, size: 56)
+                Text("Settings").lunoText(.title).foregroundStyle(palette.text).padding(.bottom, LunoDS.Spacing.xs)
+                ForEach(SettingsTab.allCases) { tab in
+                    SettingsSidebarButton(title: tab.rawValue, systemImage: tab == .connections ? "link" : "alarm",
+                                          isSelected: selection.tab == tab) {
+                        withAnimation(LunoDS.Motion.stateChange) { selection.tab = tab }
+                    }
+                }
+                Spacer()
+            }
+            .frame(width: 170)
+            Group {
+                switch selection.tab {
+                case .connections: ConnectionsSettingsView(connections: connections, browser: browser, browserSetup: browserSetup)
+                case .routines: RoutinesSettingsView(manager: manager, routines: routines)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(16)
-        .frame(minWidth: 560, minHeight: 480)
+        .padding(LunoDS.Spacing.lg)
+        .frame(minWidth: 680, minHeight: 520)
+        .background(palette.background)
+        .lunoPalette(.light)
+    }
+}
+
+/// A sidebar tab: yellow when selected, with the shared press feel.
+struct SettingsSidebarButton: View {
+    let title: String
+    let systemImage: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.luno(isSelected ? .primary : .secondary))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -77,64 +111,76 @@ private struct ConnectionsSettingsView: View {
     @ObservedObject var connections: AppConnections
     @ObservedObject var browser: BrowserBridge
     @ObservedObject var browserSetup: BrowserExtensionSetup
+    private let palette = LunoPalette.light
 
     private static let icons = ["gmail": "envelope", "googlecalendar": "calendar", "notion": "doc.text", "github": "chevron.left.forwardslash.chevron.right", "linear": "checklist"]
+    private static let colors = ["gmail": LunoDS.Colors.errorRed, "googlecalendar": LunoDS.Colors.coderCyan, "notion": LunoDS.Colors.white,
+                                 "github": LunoDS.Colors.browserPurple, "linear": LunoDS.Colors.lime]
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(connections.apps) { app in
-                    HStack(spacing: 10) {
-                        Image(systemName: Self.icons[app.app] ?? "app").frame(width: 20)
+        ScrollView {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+                Text("Apps for helpers").lunoText(.title).foregroundStyle(palette.text)
+                Text("Helpers can read and act in these apps. They ask you before sending, creating or deleting anything. Connections go through Composio; Luno's keys stay on Luno's server.")
+                    .lunoText(.callout).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                ForEach(Array(connections.apps.enumerated()), id: \.element.id) { index, app in
+                    LunoCard(padding: LunoDS.Spacing.sm) {
+                        HStack(spacing: LunoDS.Spacing.sm) {
+                            LunoIconTile(systemImage: Self.icons[app.app] ?? "app", fill: Self.colors[app.app] ?? LunoDS.Colors.lunoYellow, size: 38)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(app.name).lunoText(.headline).foregroundStyle(palette.text)
+                                LunoChip(title: statusText(app), fill: app.connected ? LunoDS.Colors.researchGreen : (app.status == "EXPIRED" ? LunoDS.Colors.errorRed : nil))
+                            }
+                            Spacer()
+                            if connections.busyApp == app.app {
+                                LunoWorkingDots().foregroundStyle(palette.text)
+                            } else if app.connected {
+                                LunoButton(title: "Disconnect", size: .small) { Task { await connections.disconnect(app.app) } }
+                            } else {
+                                LunoButton(title: "Connect", kind: .primary, size: .small) { Task { await connections.connect(app.app) } }
+                                    .disabled(!connections.isAvailable)
+                            }
+                        }
+                    }
+                    .lunoStaggerIn(index: index)
+                }
+                if connections.apps.isEmpty {
+                    LunoCard {
+                        Text("Sign in to connect apps.").lunoText(.body).foregroundStyle(palette.secondaryText)
+                    }
+                }
+                HStack {
+                    if !connections.message.isEmpty { Text(connections.message).lunoText(.caption).foregroundStyle(palette.secondaryText) }
+                    Spacer()
+                    LunoButton(title: "Refresh", systemImage: "arrow.clockwise", size: .small) { Task { await connections.refresh() } }
+                }
+
+                Text("Browser").lunoText(.title).foregroundStyle(palette.text).padding(.top, LunoDS.Spacing.sm)
+                LunoCard(tab: LunoDS.Colors.browserPurple, padding: LunoDS.Spacing.sm) {
+                    HStack(spacing: LunoDS.Spacing.sm) {
+                        SubagentMascotView(kind: .browser, phase: browser.isConnected ? .working : .launching, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name)
-                            Text(statusText(app)).font(.caption).foregroundStyle(app.connected ? .green : .secondary)
+                            Text("Chrome").lunoText(.headline).foregroundStyle(palette.text)
+                            Text(browser.isConnected ? "Connected (extension \(browser.extensionVersion ?? ""))"
+                                 : (browserSetup.isHostRegistered ? "Set up. Load the extension in Chrome, then keep Chrome open." : "Not set up"))
+                                .lunoText(.callout).foregroundStyle(palette.secondaryText)
                         }
                         Spacer()
-                        if connections.busyApp == app.app {
-                            ProgressView().controlSize(.small)
-                        } else if app.connected {
-                            Button("Disconnect") { Task { await connections.disconnect(app.app) } }.pointerCursor()
-                        } else {
-                            Button("Connect") { Task { await connections.connect(app.app) } }
-                                .disabled(!connections.isAvailable).pointerCursor()
+                        LunoButton(title: browserSetup.isHostRegistered ? "Set up again" : "Set up Chrome", kind: browserSetup.isHostRegistered ? .secondary : .primary, size: .small) {
+                            browserSetup.setUpChrome()
                         }
                     }
-                }
-                if !connections.message.isEmpty {
-                    Text(connections.message).font(.caption).foregroundStyle(.secondary)
-                }
-                Button("Refresh") { Task { await connections.refresh() } }.pointerCursor()
-            } header: {
-                Text("Apps for agents")
-            } footer: {
-                Text("Agents can read and act in these apps. They ask you before sending, creating or deleting anything. Connections go through Composio; Luno's keys stay on Luno's server.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            Section {
-                HStack(spacing: 10) {
-                    Image(systemName: "globe").frame(width: 20)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Chrome")
-                        Text(browser.isConnected ? "Connected (extension \(browser.extensionVersion ?? ""))"
-                             : (browserSetup.isHostRegistered ? "Set up. Load the extension in Chrome, then keep Chrome open." : "Not set up"))
-                            .font(.caption).foregroundStyle(browser.isConnected ? .green : .secondary)
+                    if !browserSetup.message.isEmpty {
+                        Text(browserSetup.message).lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true).padding(.top, LunoDS.Spacing.xs)
                     }
-                    Spacer()
-                    Button(browserSetup.isHostRegistered ? "Set up again…" : "Set up Chrome…") { browserSetup.setUpChrome() }.pointerCursor()
                 }
-                if !browserSetup.message.isEmpty {
-                    Text(browserSetup.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            } header: {
-                Text("Browser")
-            } footer: {
-                Text("Agents can open tabs, read pages, click and fill forms in Chrome. Passwords are always left to you, and buying, sending or deleting asks you first.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("Helpers can open tabs, read pages, click and fill forms in Chrome. Passwords are always left to you, and buying, sending or deleting asks you first.")
+                    .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.trailing, LunoDS.Shadow.small.width + 2)
+            .padding(.bottom, LunoDS.Shadow.small.height + 2)
         }
-        .formStyle(.grouped)
+        .scrollIndicators(.never)
         .onAppear {
             browserSetup.refreshStatus()
             Task { await connections.refresh() }
@@ -143,8 +189,8 @@ private struct ConnectionsSettingsView: View {
 
     private func statusText(_ app: AppConnections.App) -> String {
         if app.connected { return "Connected" }
-        if app.status == "INITIATED" { return "Waiting for you to finish connecting" }
-        if app.status == "EXPIRED" { return "Expired: connect again" }
+        if app.status == "INITIATED" { return "Finish connecting" }
+        if app.status == "EXPIRED" { return "Expired" }
         return "Not connected"
     }
 }
@@ -157,34 +203,44 @@ private struct RoutinesSettingsView: View {
     @State private var quickAdd = ""
     @State private var quickAddMessage = ""
     @State private var editing: Routine?
+    private let palette = LunoPalette.light
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                TextField("Every morning at 9 summarise my unread Gmail", text: $quickAdd)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(addQuick)
-                Button("Add", action: addQuick).disabled(quickAdd.trimmingCharacters(in: .whitespaces).isEmpty).pointerCursor()
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            Text("Routines").lunoText(.title).foregroundStyle(palette.text)
+            HStack(spacing: LunoDS.Spacing.sm) {
+                LunoInput(placeholder: "Every morning at 9 summarise my unread Gmail", text: $quickAdd, systemImage: "alarm", onSubmit: addQuick)
+                LunoButton(title: "Add", systemImage: "plus", kind: .primary, action: addQuick)
+                    .disabled(quickAdd.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            if !quickAddMessage.isEmpty { Text(quickAddMessage).font(.caption).foregroundStyle(.secondary) }
-
+            if !quickAddMessage.isEmpty { Text(quickAddMessage).lunoText(.caption).foregroundStyle(palette.secondaryText) }
             if routines.routines.isEmpty {
-                Text("No routines yet. Describe one above, or say \u{201C}Luno agent, every weekday at 6 pm, …\u{201D}.")
-                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(routines.routines) { routine in
-                        RoutineRow(routine: routine, routines: routines,
-                                   runNow: { manager.runRoutine(routine) },
-                                   edit: { editing = routine })
-                    }
+                VStack(spacing: LunoDS.Spacing.md) {
+                    SubagentMascotView(kind: .workflow, phase: .launching, size: 88)
+                    Text("No routines yet").lunoText(.title).foregroundStyle(palette.text)
+                    Text("Describe one above, or say \u{201C}Luno routine, every weekday at 6 pm, …\u{201D}.")
+                        .lunoText(.body).foregroundStyle(palette.secondaryText).multilineTextAlignment(.center)
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: LunoDS.Spacing.md) {
+                        ForEach(Array(routines.routines.enumerated()), id: \.element.id) { index, routine in
+                            RoutineRow(routine: routine, routines: routines,
+                                       runNow: { manager.runRoutine(routine) },
+                                       edit: { editing = routine })
+                                .lunoStaggerIn(index: index)
+                        }
+                    }
+                    .padding(.trailing, LunoDS.Shadow.small.width + 2)
+                    .padding(.bottom, LunoDS.Shadow.small.height + 2)
+                }
+                .scrollIndicators(.never)
             }
-            Text(routines.syncStatus).font(.caption).foregroundStyle(.secondary)
+            Text(routines.syncStatus).lunoText(.caption).foregroundStyle(palette.secondaryText)
         }
         .sheet(item: $editing) { routine in
-            RoutineEditor(routine: routine, routines: routines) { editing = nil }
+            RoutineEditor(routine: routine, routines: routines) { editing = nil }.lunoPalette(.light)
         }
         .onAppear { Task { await routines.refresh() } }
     }
@@ -211,23 +267,30 @@ private struct RoutineRow: View {
     @ObservedObject var routines: RoutineStore
     let runNow: () -> Void
     let edit: () -> Void
+    private let palette = LunoPalette.light
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Toggle("", isOn: Binding(get: { routine.enabled }, set: { enabled in Task { await routines.setEnabled(routine.id, enabled) } }))
-                .toggleStyle(.switch).labelsHidden().help(routine.enabled ? "Pause" : "Resume").pointerCursor()
-            VStack(alignment: .leading, spacing: 3) {
-                Text(routine.title).font(.headline).foregroundStyle(routine.enabled ? .primary : .secondary)
-                Text(routine.schedule?.summary ?? "Invalid schedule \(routine.scheduleCron)").font(.caption)
-                Text(timing).font(.caption2).foregroundStyle(.secondary)
+        LunoCard(tab: routine.enabled ? LunoDS.Colors.workflowOrange : LunoDS.Colors.mutedGray, padding: LunoDS.Spacing.sm) {
+            HStack(alignment: .center, spacing: LunoDS.Spacing.sm) {
+                SubagentMascotView(kind: .workflow, phase: routine.enabled ? .working : .launching, size: 40)
+                    .saturation(routine.enabled ? 1 : 0.2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(routine.title).lunoText(.headline).foregroundStyle(routine.enabled ? palette.text : palette.secondaryText)
+                    Text(routine.schedule?.summary ?? "Invalid schedule \(routine.scheduleCron)").lunoText(.callout).foregroundStyle(palette.text)
+                    Text(timing).lunoText(.caption).foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+                Toggle("Active", isOn: Binding(get: { routine.enabled }, set: { enabled in Task { await routines.setEnabled(routine.id, enabled) } }))
+                    .toggleStyle(.luno).labelsHidden().fixedSize().lunoTooltip(routine.enabled ? "Pause" : "Resume")
             }
-            Spacer()
-            Button("Run now", action: runNow).pointerCursor()
-            Button("Edit", action: edit).pointerCursor()
-            Button(role: .destructive) { Task { await routines.delete(routine.id) } } label: { Image(systemName: "trash") }
-                .buttonStyle(.borderless).help("Delete routine").pointerCursor()
+            HStack(spacing: LunoDS.Spacing.xs) {
+                LunoButton(title: "Run now", systemImage: "play.fill", kind: .primary, size: .small, action: runNow)
+                LunoButton(title: "Edit", systemImage: "pencil", size: .small, action: edit)
+                Spacer()
+                LunoIconButton(systemImage: "trash", help: "Delete routine", size: .small) { Task { await routines.delete(routine.id) } }
+            }
+            .padding(.top, LunoDS.Spacing.sm)
         }
-        .padding(.vertical, 4)
     }
 
     private var timing: String {
@@ -244,42 +307,46 @@ private struct RoutineEditor: View {
     @State var routine: Routine
     @ObservedObject var routines: RoutineStore
     let close: () -> Void
+    @State private var preset = ""
+    private let palette = LunoPalette.light
 
     private var schedule: CronSchedule? { CronSchedule(routine.scheduleCron) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Edit routine").font(.title3.bold())
-            TextField("Name", text: $routine.title).textFieldStyle(.roundedBorder)
-            Text("What the agent does each time").font(.caption).foregroundStyle(.secondary)
-            TextEditor(text: $routine.instructions).font(.body).frame(minHeight: 90)
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary.opacity(0.3)))
-            HStack {
-                Text("Schedule (cron)")
-                TextField("0 9 * * *", text: $routine.scheduleCron).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced)).frame(width: 160)
-                Menu("Presets") {
-                    Button("Every day at 9:00") { routine.scheduleCron = "0 9 * * *" }
-                    Button("Weekdays at 9:00") { routine.scheduleCron = "0 9 * * 1-5" }
-                    Button("Mondays at 9:00") { routine.scheduleCron = "0 9 * * 1" }
-                    Button("Every hour") { routine.scheduleCron = "0 * * * *" }
-                }.fixedSize()
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            Text("Edit routine").lunoText(.title).foregroundStyle(palette.text)
+            LunoInput(placeholder: "Name", text: $routine.title, systemImage: "textformat")
+            Text("What the helper does each time").lunoText(.caption).foregroundStyle(palette.secondaryText)
+            TextEditor(text: $routine.instructions)
+                .font(LunoDS.font(.body))
+                .scrollContentBackground(.hidden)
+                .padding(LunoDS.Spacing.xs)
+                .frame(minHeight: 100)
+                .lunoSurface(radius: LunoDS.Radius.button, border: LunoDS.Border.small, shadow: LunoDS.Shadow.small)
+            HStack(spacing: LunoDS.Spacing.sm) {
+                LunoInput(placeholder: "0 9 * * *", text: $routine.scheduleCron, systemImage: "clock").frame(width: 200)
+                LunoMenu(title: "Presets", systemImage: "list.bullet",
+                         options: [("0 9 * * *", "Every day at 9:00", nil), ("0 9 * * 1-5", "Weekdays at 9:00", nil),
+                                   ("0 9 * * 1", "Mondays at 9:00", nil), ("0 * * * *", "Every hour", nil)],
+                         selection: Binding(get: { routine.scheduleCron }, set: { routine.scheduleCron = $0 }))
             }
+            .zIndex(5)
             Text(schedule.map { "\($0.summary) · next \($0.nextFire(after: Date(), in: routine.timeZone)?.formatted(date: .abbreviated, time: .shortened) ?? "never")" }
                  ?? "Five fields: minute hour day-of-month month day-of-week")
-                .font(.caption).foregroundStyle(schedule == nil ? .red : .secondary)
+                .lunoText(.caption).foregroundStyle(schedule == nil ? LunoDS.Colors.errorRed : palette.secondaryText)
             HStack {
                 Spacer()
-                Button("Cancel", action: close).keyboardShortcut(.cancelAction).pointerCursor()
-                Button("Save") {
+                LunoButton(title: "Cancel", action: close).keyboardShortcut(.cancelAction)
+                LunoButton(title: "Save", kind: .primary) {
                     let edited = routine
                     Task { await routines.update(edited); close() }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(schedule == nil || routine.title.trimmingCharacters(in: .whitespaces).isEmpty)
-                .pointerCursor()
             }
         }
-        .padding(20)
-        .frame(width: 480)
+        .padding(LunoDS.Spacing.lg)
+        .frame(width: 520)
+        .background(palette.background)
     }
 }

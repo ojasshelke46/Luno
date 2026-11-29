@@ -108,6 +108,7 @@ final class AgentCenter: ObservableObject {
     var connectedAppNames: () -> [String] = { [] }
     /// Called once a job finishes, fails or stops.
     var onJobFinished: (Job) -> Void = { _ in }
+    var onJobStarted: (() -> Void)?
     /// Reasoning effort for agent turns; the slow lane can afford to think.
     var effort = "medium"
 
@@ -147,6 +148,7 @@ final class AgentCenter: ObservableObject {
         job.routineID = routineID
         job.helper = SubagentKind.classify(task: task, isRoutine: routineID != nil)
         jobs.append(job)
+        onJobStarted?()
         if playsSounds { AgentSound.launch.play() }
         Self.logger.info("🚀 agent job \(id, privacy: .public) · \(task, privacy: .public)")
         Task { await run(jobID: id, task: task, context: context, screenCaptures: screenCaptures) }

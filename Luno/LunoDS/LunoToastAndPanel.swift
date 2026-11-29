@@ -164,3 +164,52 @@ struct LunoPanelChrome<Content: View>: View {
             .lunoPopInOnAppear(anchor: .top)
     }
 }
+
+// MARK: - Toasts on screen
+
+/// A click-through window in the top-right corner that shows the center's
+/// toasts. Toasts themselves take clicks (dismiss, hover to keep).
+@MainActor
+final class LunoToastPresenter {
+    let center = LunoToastCenter()
+    private var panel: NSPanel?
+    private var cancellable: AnyCancellable?
+
+    init() {
+        cancellable = center.$toasts.sink { [weak self] toasts in self?.update(visible: !toasts.isEmpty) }
+    }
+
+    func show(_ kind: LunoToastMessage.Kind, _ title: String, detail: String? = nil) {
+        center.show(LunoToastMessage(kind: kind, title: title, detail: detail))
+    }
+
+    private func update(visible: Bool) {
+        if visible {
+            let panel = self.panel ?? makePanel()
+            self.panel = panel
+            if let screen = NSScreen.main {
+                let area = screen.visibleFrame
+                panel.setFrame(CGRect(x: area.maxX - 360, y: area.maxY - 420, width: 360, height: 420), display: true)
+            }
+            panel.orderFrontRegardless()
+        } else {
+            // Let the last toast's exit play first.
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, self.center.toasts.isEmpty else { return }
+                self.panel?.orderOut(nil)
+            }
+        }
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .statusBar
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentView = NSHostingView(rootView: LunoToastStack(center: center).lunoPalette(.light))
+        return panel
+    }
+}

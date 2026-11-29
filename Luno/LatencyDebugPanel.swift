@@ -58,74 +58,70 @@ final class LatencyDebugPanelController {
 private struct LatencyDebugView: View {
     @ObservedObject var latencyLog: LatencyLog
     @ObservedObject var listeningStatus: ListeningStatus
+    private let palette = LunoPalette.light
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Listening: \(listeningStatus.summary)")
-                        .font(.system(size: 12, weight: .semibold))
+                    Text("Latency").lunoText(.title).foregroundStyle(palette.text)
+                    Text("Listening: \(listeningStatus.summary)").lunoText(.callout).foregroundStyle(palette.text)
                     Text("Mode: \(SpeechInputMode.savedPreference.displayName) · last language: \(listeningStatus.lastDetectedLanguageCode ?? "—")")
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
+                        .lunoText(.caption).foregroundStyle(palette.secondaryText)
                 }
                 Spacer()
-                Button("Clear") { latencyLog.clear() }
-                    .pointerCursor()
+                LunoButton(title: "Clear", size: .small) { latencyLog.clear() }
             }
-
             if latencyLog.turns.isEmpty {
-                Text("Hold Control + Option and speak. Each turn's timings appear here.")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                VStack(spacing: LunoDS.Spacing.sm) {
+                    LunoMascotView(state: .sleeping, size: 72)
+                    Text("Hold Control + Option and speak. Each turn's timings appear here.")
+                        .lunoText(.body).foregroundStyle(palette.secondaryText).multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(latencyLog.turns) { turn in
-                            LatencyTurnRow(turn: turn)
-                            Divider()
-                        }
+                    LazyVStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                        ForEach(latencyLog.turns) { turn in LatencyTurnRow(turn: turn) }
                     }
+                    .padding(.trailing, LunoDS.Shadow.small.width + 2)
+                    .padding(.bottom, LunoDS.Shadow.small.height + 2)
                 }
+                .scrollIndicators(.never)
             }
         }
-        .padding(14)
-        .frame(minWidth: 380, minHeight: 260)
+        .padding(LunoDS.Spacing.md)
+        .frame(minWidth: 400, minHeight: 280)
+        .background(palette.background)
+        .lunoPalette(.light)
     }
 }
 
 private struct LatencyTurnRow: View {
     let turn: LatencyLog.TurnRecord
+    private let palette = LunoPalette.light
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Turn \(turn.turnNumber)")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(turn.startedAt.formatted(date: .omitted, time: .standard))
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
+        LunoCard(padding: LunoDS.Spacing.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: LunoDS.Spacing.xs) {
+                Text("Turn \(turn.turnNumber)").lunoText(.headline).foregroundStyle(palette.text)
+                Text(turn.startedAt.formatted(date: .omitted, time: .standard)).lunoText(.caption).foregroundStyle(palette.secondaryText)
                 Spacer()
                 if let engine = turn.stageDetails[.transcriptFinal] ?? turn.stageDetails[.firstPartial] {
-                    Text(engine)
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
+                    LunoChip(title: engine)
                 }
             }
-
-            HStack(spacing: 10) {
+            HStack(spacing: LunoDS.Spacing.sm) {
                 metric("key↓→1st partial", turn.keyDownToFirstPartialMilliseconds, target: nil)
                 metric("held", turn.offset(.hotkeyReleased), target: nil)
                 metric("key↑→final", turn.keyUpToFinalTranscriptMilliseconds, target: LatencyLog.releaseToFinalTargetMilliseconds)
-                metric("key↑→first token", turn.keyUpToFirstTokenMilliseconds, target: nil)
-                metric("key↑→first audio", turn.keyUpToFirstAudioMilliseconds, target: 1000)
+                metric("key↑→token", turn.keyUpToFirstTokenMilliseconds, target: nil)
+                metric("key↑→audio", turn.keyUpToFirstAudioMilliseconds, target: 1000)
             }
-
+            .padding(.vertical, LunoDS.Spacing.xs)
             Text(stageTimeline)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(.secondary)
+                .font(LunoDS.codeFont(size: 10))
+                .foregroundStyle(palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -140,13 +136,14 @@ private struct LatencyTurnRow: View {
 
     private func metric(_ label: String, _ milliseconds: Int?, target: Int?) -> some View {
         let isOverTarget = target.map { target in (milliseconds ?? 0) > target } ?? false
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.system(size: 9))
-                .foregroundColor(.secondary)
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(label).lunoText(.caption).foregroundStyle(palette.secondaryText)
             Text(milliseconds.map { "\($0) ms" } ?? "—")
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                .foregroundColor(milliseconds == nil ? .secondary : (target == nil ? .primary : (isOverTarget ? .red : .green)))
+                .font(LunoDS.bodyFont(size: 13, weight: .bold)).monospacedDigit()
+                .foregroundStyle(LunoDS.Colors.onAccent)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(milliseconds == nil || target == nil ? palette.mutedFill : (isOverTarget ? LunoDS.Colors.errorRed : LunoDS.Colors.researchGreen)))
         }
     }
 }

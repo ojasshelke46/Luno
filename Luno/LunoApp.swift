@@ -40,6 +40,7 @@ struct LunoApp: App {
 final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarPanelManager: MenuBarPanelManager?
     private var notchHub: NotchHubController?
+    private var onboarding: OnboardingWindowController?
     private let companionManager = CompanionManager()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -56,7 +57,10 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         notchHub?.start()
         // Auto-open the panel if the user still needs to do something:
         // either they haven't onboarded yet, or permissions were revoked.
-        if !companionManager.hasCompletedOnboarding || !companionManager.allPermissionsGranted {
+        if !companionManager.hasCompletedOnboarding {
+            onboarding = OnboardingWindowController(companionManager: companionManager)
+            onboarding?.show()
+        } else if !companionManager.allPermissionsGranted {
             menuBarPanelManager?.showPanelOnLaunch()
         }
         registerAsLoginItemIfNeeded()

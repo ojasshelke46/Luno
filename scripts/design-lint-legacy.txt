@@ -1,15 +1,1 @@
-# Files that still use the old look; remove each one as it's restyled (Prompt 12B step 4).
-Luno/AccountSectionView.swift
-Luno/AgentHUD.swift
-Luno/CompanionPanelView.swift
-Luno/CompanionResponseOverlay.swift
-Luno/DesignSystem.swift
-Luno/LatencyDebugPanel.swift
-Luno/LessonsSectionView.swift
-Luno/MenuBarPanelManager.swift
-Luno/OverlayWindow.swift
-Luno/ResponseCards.swift
-Luno/ScreenDrawing.swift
-Luno/SentRequestLog.swift
-Luno/SettingsWindow.swift
-Luno/TutorialExporter.swift
+# Files that still use the old look (none left: every surface uses LunoDS).

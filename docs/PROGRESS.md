@@ -349,6 +349,31 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Where they show:** the Agent HUD's job cards and the notch: the collapsed pill's dots take the helpers' colours, and running and needs-you cards show the helper mascot. The main Luno on the notch's Home does a split squish when a helper launches, hops when one finishes, and shakes while one needs you.
 - **Tests:** notch behaviour and the agent end-to-end test pass; the gallery has a Helpers row with a phase switcher.
 
+### Prompt 12B, step 4: every surface restyled
+
+Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, and the design lint's legacy list is at 0.
+
+- [x] **Menu bar icon:** a template mascot that bounces and blinks while Luno listens, thinks, answers or a helper works (12 fps, still with Reduce Motion).
+- [x] **Menu bar panel:** cream panel with an outline and hard shadow; a mascot showing Luno's state; "Ask anything. See it done."; shortcut chips; today's questions and jobs (counting numbers) with the running helpers; quick toggles; brain, voice and listening status with Speech and Voice menus; permission cards; lessons; brain order; account; footer.
+- [x] **Notch:** done in 12C step 1; now shows the mascot and helper mascots.
+- [x] **Cursor:** the 28 pt mascot replaces the blue triangle, waveform and spinner. It listens, thinks, speaks, flies as a comet while pointing, and draws. The bubbles are white or yellow with outlines, a tail and hard shadows; the transcript bubble has an Apple Speech chip.
+- [x] **Response and pinned cards:** LunoCards with a yellow tab (pink when pinned), icon buttons and outlined tables. Code uses the code font; quotes sit on a lime block. Pinned cards pile up like slightly tilted stickers.
+- [x] **Drawing overlay:** arrows, circles and boxes as thick ink strokes with a yellow core and a hard shadow; yellow label chips; hand ink in ink and yellow; a LunoDS ink toolbar.
+- [x] **Walkthrough step card (new):** Step N of M chip, progress bar, the instruction in large type, Back / Next / Stop.
+- [x] **Agent HUD:** a card per helper with its animated mascot and colour tab, a progress bar, the plan as a checklist, a red outline for needs-you, and needs-you cards moved to the top.
+- [x] **Dictation pill (new):** by the focused text field, with chunky level bars.
+- [x] **Toasts (new on screen):** top right, popping in. Used for dictation problems, the Apple Speech fallback and routines added by voice.
+- [x] **Onboarding (new):** a large panel with the 160 pt mascot; permission cards with live chips. The mascot listens for the mic, points for Accessibility and covers its eyes for Screen Recording (a new "shy" state).
+- [x] **Settings:** sidebar tabs, app cards with coloured tiles, a Chrome card with the Browser helper, routine cards with the Workflow helper, and an editor sheet.
+- [x] **Lesson pack picker:** a grid of folder cards, one colour per pack, with progress while running.
+- [x] **What Luno sent, connections, routines and tutorial export:** cards. The exported PDF and HTML use the cream look with ink and yellow arrows and badges, and the PDF uses Space Grotesk and Inter.
+- [x] **Empty and error states:** the mascot plus one line and one action (What Luno sent, routines, latency log, chats), and error chips.
+- **Tests:**
+  - design lint (0 legacy files) and the design and notch snapshots (the greeting's clock is now fixed in tests)
+  - the Xcode build-for-testing
+  - the drawing and cards test (the card button offsets were updated for the new layout)
+  - the voice pointing test, the Git walkthrough test and the agents test
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

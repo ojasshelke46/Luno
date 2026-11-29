@@ -52,7 +52,8 @@ private struct AnimatedScreenMark: View {
     let mark: ScreenMark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: CGFloat = 0
-    private let nib = Color(red: 0.38, green: 1, blue: 0.83)
+    private let nib = LunoDS.Colors.lunoYellow
+    private let outline = LunoDS.Colors.ink
 
     private var shape: Path {
         let start = mark.start
@@ -82,21 +83,24 @@ private struct AnimatedScreenMark: View {
             if let label = mark.label {
                 GeometryReader { geometry in
                     Text(verbatim: label)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white).lineLimit(1)
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Color(red: 0.06, green: 0.19, blue: 0.19)))
-                        .overlay(Capsule().stroke(nib, lineWidth: 1.5))
+                        .font(LunoDS.bodyFont(size: 13, weight: .bold))
+                        .foregroundStyle(LunoDS.Colors.onAccent).lineLimit(1)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule(style: .circular).fill(outline).offset(x: 3, y: 4))
+                        .background(Capsule(style: .circular).fill(nib))
+                        .overlay(Capsule(style: .circular).strokeBorder(outline, lineWidth: LunoDS.Border.small))
                         .frame(maxWidth: max(64, geometry.size.width - mark.start.x), alignment: .leading)
                         .offset(x: min(mark.start.x, max(0, geometry.size.width - 64)),
                                 y: min(mark.start.y, max(0, geometry.size.height - 26)))
                         .opacity(progress)
                 }
             } else {
-                if mark.kind == .highlight { shape.fill(nib.opacity(0.26 * progress)) }
+                if mark.kind == .highlight { shape.fill(nib.opacity(0.32 * progress)) }
                 let stroke = shape.trim(from: 0, to: progress)
-                stroke.stroke(.black.opacity(0.72), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-                stroke.stroke(nib, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+                // Neo brutal marks: a hard shadow, a thick ink outline, a yellow core.
+                stroke.stroke(outline, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round)).offset(x: 3, y: 4)
+                stroke.stroke(outline, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
+                stroke.stroke(nib, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
             }
         }
         .onAppear {
@@ -147,19 +151,20 @@ private struct DrawingSurfaceView: View {
             Canvas { context, _ in
                 for stroke in surface.strokes {
                     let path = inkPath(stroke)
-                    context.stroke(path, with: .color(.black.opacity(0.75)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    context.stroke(path, with: .color(.mint), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    context.stroke(path, with: .color(LunoDS.Colors.ink), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                    context.stroke(path, with: .color(LunoDS.Colors.lunoYellow), style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                 }
             }
             if surface.inking {
                 InkInput(surface: surface)
-                HStack(spacing: 14) {
-                    Label("Ink", systemImage: "pencil.tip")
-                    Button("Save ink note…", action: save).pointerCursor()
-                    Button("Done", action: done).pointerCursor()
+                HStack(spacing: LunoDS.Spacing.sm) {
+                    LunoChip(title: "Ink", systemImage: "pencil.tip", fill: LunoDS.Colors.lunoYellow)
+                    LunoButton(title: "Save ink note…", systemImage: "square.and.arrow.down", size: .small, action: save)
+                    LunoButton(title: "Done", kind: .primary, size: .small, action: done)
                 }
-                .font(.callout).padding(8)
-                .background(.regularMaterial, in: Capsule())
+                .padding(LunoDS.Spacing.xs)
+                .lunoSurface(fill: LunoDS.Colors.cream, radius: LunoDS.Radius.card, border: LunoDS.Border.large, shadow: LunoDS.Shadow.small)
+                .lunoPalette(.light)
                 .padding(.top, toolbarInset + 10)
             }
         }
@@ -311,7 +316,7 @@ final class ScreenDrawingController {
             context.beginPDFPage([kCGPDFContextMediaBox as String: mediaBox] as CFDictionary)
             context.translateBy(x: 0, y: page.size.height)
             context.scaleBy(x: 1, y: -1)
-            context.setStrokeColor(red: 0.04, green: 0.36, blue: 0.32, alpha: 1)
+            context.setStrokeColor(NSColor(LunoDS.Colors.ink).cgColor)
             context.setLineWidth(3)
             context.setLineCap(.round)
             for stroke in page.strokes {

@@ -176,3 +176,58 @@ extension View {
     }
     func lunoStaggerIn(index: Int) -> some View { modifier(LunoStaggerIn(index: index)) }
 }
+
+// MARK: - Speech bubble
+
+/// A rounded bubble with a small tail on its top-left corner, pointing up and
+/// left at the mascot by the cursor.
+struct LunoBubbleShape: InsettableShape {
+    var radius: CGFloat = 14
+    var tailSize: CGFloat = 10
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let rect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        let body = CGRect(x: rect.minX + tailSize * 0.6, y: rect.minY + tailSize * 0.6,
+                          width: rect.width - tailSize * 0.6, height: rect.height - tailSize * 0.6)
+        var path = Path(roundedRect: body, cornerRadius: radius, style: .continuous)
+        var tail = Path()
+        tail.move(to: CGPoint(x: body.minX + radius * 0.4, y: body.minY + radius * 1.6))
+        tail.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        tail.addLine(to: CGPoint(x: body.minX + radius * 1.6, y: body.minY + radius * 0.4))
+        tail.closeSubpath()
+        path = path.union(tail)
+        return path
+    }
+
+    func inset(by amount: CGFloat) -> LunoBubbleShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+}
+
+extension View {
+    /// White bubble, ink outline, hard shadow, tail at top left.
+    func lunoBubble(fill: Color? = nil) -> some View {
+        modifier(LunoBubbleModifier(fill: fill))
+    }
+}
+
+private struct LunoBubbleModifier: ViewModifier {
+    @Environment(\.lunoPalette) private var palette
+    let fill: Color?
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, 6)
+            .padding(.top, 6)
+            .background {
+                ZStack {
+                    LunoBubbleShape().fill(palette.shadow).offset(LunoDS.Shadow.small)
+                    LunoBubbleShape().fill(fill ?? palette.surface)
+                    LunoBubbleShape().strokeBorder(palette.line, lineWidth: LunoDS.Border.small)
+                }
+            }
+    }
+}
