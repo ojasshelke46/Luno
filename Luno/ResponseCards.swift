@@ -97,6 +97,8 @@ struct ResponseCard: Identifiable {
     let id = UUID()
     let question: String
     let blocks: [CardBlock]
+    /// The answer as written, handed to a background agent on request.
+    var markdown = ""
 }
 
 private struct CardContent: View {
@@ -104,6 +106,7 @@ private struct CardContent: View {
     let pinned: Bool
     let togglePin: () -> Void
     let dismiss: () -> Void
+    let runAsAgent: (() -> Void)?
 
     private func inline(_ string: String) -> Text {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -141,6 +144,10 @@ private struct CardContent: View {
             HStack(spacing: 8) {
                 Text(verbatim: card.question).font(.headline).lineLimit(2)
                 Spacer(minLength: 4)
+                if let runAsAgent {
+                    Button(action: runAsAgent) { Image(systemName: "sparkles").frame(width: 24, height: 24).contentShape(Rectangle()) }
+                        .help("Hand this to a background agent").accessibilityLabel("Run as agent").pointerCursor()
+                }
                 Button(action: togglePin) { Image(systemName: pinned ? "pin.fill" : "pin").frame(width: 24, height: 24).contentShape(Rectangle()) }
                     .help(pinned ? "Unpin response" : "Pin response")
                     .accessibilityLabel(pinned ? "Unpin response" : "Pin response").pointerCursor()
@@ -171,6 +178,8 @@ final class ResponseCardController {
     private var pinned: [Item] = []
     private var stacks: [NSScreen: NSPanel] = [:]
     var currentCard: ResponseCard? { current?.card }
+    /// Set by the manager: the card's sparkles button starts a background job.
+    var onRunAsAgent: ((ResponseCard) -> Void)?
     var pinnedCards: [ResponseCard] { pinned.map(\.card) }
 
     func beginQuestion() {
@@ -180,7 +189,7 @@ final class ResponseCardController {
     func show(question: String, markdown: String) {
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
-        show(Item(card: ResponseCard(question: question, blocks: CardBlock.parse(markdown)), screen: screen), near: mouse)
+        show(Item(card: ResponseCard(question: question, blocks: CardBlock.parse(markdown), markdown: markdown), screen: screen), near: mouse)
     }
 
     private func closeCurrent() {
@@ -219,7 +228,8 @@ final class ResponseCardController {
     private func content(for item: Item, pinned: Bool) -> some View {
         CardContent(card: item.card, pinned: pinned,
                     togglePin: { [weak self] in self?.togglePin(item.card.id) },
-                    dismiss: { [weak self] in self?.dismiss(item.card.id) })
+                    dismiss: { [weak self] in self?.dismiss(item.card.id) },
+                    runAsAgent: onRunAsAgent.map { handler in { handler(item.card) } })
     }
 
     private func show(_ item: Item, near mouse: CGPoint) {

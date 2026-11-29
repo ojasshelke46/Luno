@@ -35,9 +35,18 @@ final class SentRequestLog: ObservableObject {
     }
 
     func record(provider: String, request: LunoBrainRequest) {
-        let entry = SentRequest(id: UUID(), date: Date(), provider: provider, instructions: request.instructions, text: request.question,
+        record(SentRequest(id: UUID(), date: Date(), provider: provider, instructions: request.instructions, text: request.question,
             history: request.conversationHistory.flatMap { ["User · " + $0.userTranscript, "Luno · " + $0.assistantResponse] },
-            images: request.screenCaptures.map { .init(label: $0.label, jpeg: $0.imageData, blurredRegions: $0.protectedImage.regionCount) })
+            images: request.screenCaptures.map { .init(label: $0.label, jpeg: $0.imageData, blurredRegions: $0.protectedImage.regionCount) }))
+    }
+
+    /// Requests that aren't voice-lane brain requests (background agents).
+    func record(provider: String, instructions: String, text: String, captures: [CompanionScreenCapture]) {
+        record(SentRequest(id: UUID(), date: Date(), provider: provider, instructions: instructions, text: text, history: [],
+            images: captures.map { .init(label: $0.label, jpeg: $0.imageData, blurredRegions: $0.protectedImage.regionCount) }))
+    }
+
+    private func record(_ entry: SentRequest) {
         entries.insert(entry, at: 0)
         do {
             try files.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

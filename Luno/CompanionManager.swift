@@ -105,8 +105,9 @@ final class CompanionManager: ObservableObject {
 
     /// `brainProviders` replaces the saved provider order (tests and harnesses).
     init(codexProvider: CodexProvider = CodexProvider(), sentRequests: SentRequestLog = SentRequestLog(),
-         brainProviders: [any LLMProvider]? = nil) {
+         brainProviders: [any LLMProvider]? = nil, agents: AgentCenter? = nil) {
         self.sentRequests = sentRequests
+        self.agents = agents ?? AgentCenter()
         self.codexProvider = codexProvider
         self.brainProvidersOverride = brainProviders
         codexProvider.onSend = sentRequests.record
@@ -133,6 +134,16 @@ final class CompanionManager: ObservableObject {
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
         lessonLibrary.reload()
+        self.agents.speak = { [weak self] line in self?.speakWhenFree(line) }
+        self.agents.recordSentRequest = { [sentRequests] provider, instructions, text, captures in
+            sentRequests.record(provider: provider, instructions: instructions, text: text, captures: captures)
+        }
+        responseCards.onRunAsAgent = { [weak self] card in
+            guard let self else { return }
+            self.agents.start(task: card.question, context: card.markdown)
+            self.speakWhenFree("On it. I'll work on that in the background.")
+        }
+        agentHUD = AgentHUDController(center: self.agents)
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -191,6 +202,10 @@ final class CompanionManager: ObservableObject {
     /// This turn's [POINT] in JPEG pixels (snapped once snapping finishes).
     private var currentTurnPointedTarget: (screenNumber: Int, pixel: CGPoint, label: String)?
     let walkthroughSession = WalkthroughSession()
+    /// Background jobs on the slow lane, and their floating HUD.
+    let agents: AgentCenter
+    private var agentHUD: AgentHUDController?
+    private var agentSpeechQueue: Task<Void, Never>?
     let lessonLibrary = LessonPackLibrary()
     /// Screens for walkthrough steps and checks; harnesses supply fixtures.
     var walkthroughScreenCapture: @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
@@ -301,6 +316,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
+        agents.close()
         dictationHotkey.stop()
         insertionGeneration = UUID()
         pasteQueue?.cancel()
@@ -577,7 +593,8 @@ final class CompanionManager: ObservableObject {
                         ].compactMap { $0 }.joined(separator: " · ")
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         if let screens {
-                            // Questions only: dictation never becomes a lesson command.
+                            // Questions only: dictation never becomes a lesson command or a job.
+                            if self.routeAgentTranscript(finalTranscript, screens: screens) { return }
                             if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                         } else if let destination {
@@ -1059,5 +1076,42 @@ extension CompanionManager: WalkthroughHost {
     var walkthroughUserIsBusy: Bool {
         buddyDictationManager.isDictationInProgress || pendingKeyboardShortcutStartTask != nil
             || speechOutput.isSpeaking || currentResponseTask != nil
+    }
+}
+
+// MARK: - Background agents
+
+extension CompanionManager {
+    /// "Luno agent, …" starts a background job instead of a voice answer.
+    func routeAgentTranscript(_ transcript: String, screens: Task<[CompanionScreenCapture], Error>) -> Bool {
+        guard let task = AgentTrigger.task(in: transcript) else { return false }
+        voiceState = .idle
+        currentTurnTimer?.mark(.agentLaunched, detail: task)
+        // The screen goes along only when the job is about it ("summarize
+        // this page"); "compare laptops" needs no screenshot.
+        let wantsScreen = AgentTrigger.refersToScreen(task)
+        if !wantsScreen { captureTask = nil }
+        Task {
+            let captures = wantsScreen ? ((try? await screens.value) ?? []).filter(\.isCursorScreen) : []
+            captureTask = nil
+            agents.start(task: task, screenCaptures: captures)
+            speakWhenFree("On it. I'll work on that in the background.")
+        }
+        return true
+    }
+
+    /// Agent lines wait until Luno isn't listening or answering, one at a time.
+    func speakWhenFree(_ line: String) {
+        let previous = agentSpeechQueue
+        agentSpeechQueue = Task {
+            await previous?.value
+            while buddyDictationManager.isDictationInProgress || pendingKeyboardShortcutStartTask != nil
+                    || speechOutput.isSpeaking || currentResponseTask != nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            walkthroughSay(line)
+            try? await Task.sleep(for: .milliseconds(300))
+            while speechOutput.isSpeaking { try? await Task.sleep(for: .milliseconds(200)) }
+        }
     }
 }

@@ -40,6 +40,7 @@ final class LunoTurnTimer {
         case walkthroughCommand = "walkthrough_command"
         case walkthroughStep = "walkthrough_step"
         case walkthroughCheck = "walkthrough_check"
+        case agentLaunched = "agent_launched"
         case turnCancelled = "turn_cancelled"
         case turnFailed = "turn_failed"
     }
