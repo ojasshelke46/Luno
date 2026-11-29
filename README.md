@@ -25,6 +25,12 @@ Ask “Show me how to get to dark mode settings” to see the route between visi
 
 Long answers and comparisons open beside the cursor. Use the **pin** to keep a card in the display’s stack while you ask another question. Cards support Markdown and scrollable tables. Pinned cards stay until you close them or quit Luno.
 
+## Controlling the Mac
+
+Luno can click, type, scroll, drag, open apps and links, and wait for windows. It works in any app through Accessibility, and falls back to real mouse and keyboard events. It types any script, Hindi and Marathi included, and never types into password fields.
+
+Because it posts keyboard and mouse events to other apps, Luno **can't run in the App Sandbox**: `com.apple.security.app-sandbox` stays off. It needs Accessibility access, and Screen Recording for screenshots and on-screen text.
+
 ## Project layout
 
 ```

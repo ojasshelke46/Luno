@@ -1,0 +1,494 @@
+//
+//  ComputerController.swift
+//  Luno
+//
+//  Does things to the Mac: reads the front window, presses controls, types,
+//  scrolls, drags and waits. Accessibility first (AXPress, AXSetValue,
+//  AXScrollToVisible are faster and don't depend on pixels); synthetic
+//  mouse and keyboard events when an element can't do it itself.
+//
+//  It's an actor: Accessibility calls are synchronous IPC into other apps
+//  and must never block the main thread. Every event Luno posts carries
+//  `ComputerController.eventTag` in its user data, so the kill switch can
+//  tell Luno's input from the user's.
+//
+
+import ApplicationServices
+import AppKit
+import CoreGraphics
+import Foundation
+import ScreenCaptureKit
+import Vision
+
+actor ComputerController {
+    /// "LUNO" in the user-data field of every event Luno posts.
+    static let eventTag: Int64 = 0x4C55_4E4F
+
+    /// Elements from the latest read, by id.
+    private var elementsByID: [String: AXUIElement] = [:]
+    private var lastSummary: ScreenSummary?
+
+    enum Failure: Error, LocalizedError, Equatable {
+        case notTrusted
+        case noFrontApp
+        case unknownElement(String)
+        case secureField
+        case timedOut(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .notTrusted: "Luno needs Accessibility access to control the Mac."
+            case .noFrontApp: "No app is in front."
+            case .unknownElement(let id): "\(id) isn't on screen any more; read the screen again."
+            case .secureField: "That's a password field. Luno never types passwords: you type it."
+            case .timedOut(let what): "Timed out waiting for \(what)."
+            }
+        }
+    }
+
+    // MARK: - Reading the screen
+
+    /// The front window's controls and text, with ids for later actions.
+    /// `includeText` adds OCR of the window (slower; needs Screen Recording).
+    func readScreen(includeText: Bool = true, maximumElements: Int = 350) async throws -> ScreenSummary {
+        guard AXIsProcessTrusted() else { throw Failure.notTrusted }
+        guard let app = Self.frontApplication() else { throw Failure.noFrontApp }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.25)
+        let window = Self.element(application, "AXFocusedWindow") ?? Self.elements(application, "AXWindows").first
+        let windowTitle = window.flatMap { Self.string($0, "AXTitle") }
+        let windowFrame = window.flatMap(Self.frame)
+        let focused = Self.element(application, "AXFocusedUIElement")
+
+        var collected: [(AXUIElement, ScreenElement)] = []
+        var truncated = false
+        if let window {
+            (collected, truncated) = Self.walk(window, focused: focused, limit: maximumElements)
+        }
+        elementsByID = Dictionary(uniqueKeysWithValues: collected.map { ($0.1.id, $0.0) })
+        var summary = ScreenSummary(appName: app.localizedName ?? "Unknown app", bundleID: app.bundleIdentifier,
+                                    windowTitle: windowTitle, windowFrame: windowFrame, elements: collected.map(\.1), truncated: truncated)
+        if includeText, let windowFrame {
+            summary.recognizedText = (try? await Self.recognizeText(inWindowOf: app.processIdentifier, frame: windowFrame)) ?? []
+        }
+        lastSummary = summary
+        return summary
+    }
+
+    private static let interestingRoles: Set<String> = [
+        "AXButton", "AXPopUpButton", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXTextField", "AXSearchField", "AXSecureTextField",
+        "AXTextArea", "AXComboBox", "AXSlider", "AXLink", "AXMenuItem", "AXMenuBarItem", "AXDisclosureTriangle", "AXTab", "AXRow",
+        "AXCell", "AXStaticText", "AXImage", "AXIncrementor", "AXColorWell", "AXSwitch", "AXToggle", "AXHeading",
+    ]
+
+    private static func walk(_ root: AXUIElement, focused: AXUIElement?, limit: Int) -> ([(AXUIElement, ScreenElement)], Bool) {
+        let deadline = ContinuousClock.now + .milliseconds(900)
+        var results: [(AXUIElement, ScreenElement)] = []
+        var stack: [(AXUIElement, Int)] = [(root, 0)]
+        var visited = 0
+        var truncated = false
+        while let (element, depth) = stack.popLast() {
+            guard visited < 4000, ContinuousClock.now < deadline else { truncated = true; break }
+            visited += 1
+            let attributes = readAttributes(element)
+            if let frame = attributes.frame, frame.width < 1 || frame.height < 1 {
+                // Hidden or collapsed: its children aren't visible either.
+                if attributes.role != "AXGroup" && attributes.role != "AXScrollArea" { continue }
+            }
+            if let role = attributes.role, interestingRoles.contains(role), let frame = attributes.frame, frame.width >= 1, frame.height >= 1 {
+                let isSecure = role == "AXSecureTextField" || attributes.subrole == "AXSecureTextField"
+                let label = attributes.label
+                // Static text without words adds noise.
+                if !(role == "AXStaticText" && label.isEmpty) && !(role == "AXImage" && label.isEmpty) {
+                    if results.count >= limit { truncated = true; break }
+                    let value = isSecure ? nil : attributes.value.map { SensitiveText.redacted(String($0.prefix(120))) }
+                    let item = ScreenElement(id: "e\(results.count + 1)", role: role, label: SensitiveText.redacted(label), value: value,
+                                             frame: frame, isEnabled: attributes.enabled,
+                                             isFocused: focused.map { CFEqual($0, element) } ?? false,
+                                             isSecure: isSecure, actions: attributes.actions)
+                    results.append((element, item))
+                }
+            }
+            guard depth < 45 else { continue }
+            for child in attributes.children.reversed() { stack.append((child, depth + 1)) }
+        }
+        return (results, truncated)
+    }
+
+    private struct Attributes {
+        var role: String?
+        var subrole: String?
+        var label = ""
+        var value: String?
+        var frame: CGRect?
+        var enabled = true
+        var children: [AXUIElement] = []
+        var actions: [String] = []
+    }
+
+    private static let attributeNames = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXPlaceholderValue", "AXValue",
+                                         "AXPosition", "AXSize", "AXEnabled", "AXChildren", "AXHelp"]
+
+    private static func readAttributes(_ element: AXUIElement) -> Attributes {
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, attributeNames as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw) == .success,
+              let values = raw as? [AnyObject], values.count == attributeNames.count else { return Attributes() }
+        var attributes = Attributes()
+        attributes.role = values[0] as? String
+        attributes.subrole = values[1] as? String
+        let texts = [values[2], values[3], values[4], values[10]].compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if let string = values[5] as? String { attributes.value = string.trimmingCharacters(in: .whitespacesAndNewlines) }
+        else if let number = values[5] as? NSNumber { attributes.value = number.stringValue }
+        attributes.label = texts.first ?? ((attributes.role == "AXStaticText" ? attributes.value : nil) ?? "")
+        attributes.label = String(attributes.label.prefix(120))
+        if let position = axValue(values[6], CGPoint.self, .cgPoint), let size = axValue(values[7], CGSize.self, .cgSize) {
+            attributes.frame = CGRect(origin: position, size: size)
+        }
+        attributes.enabled = (values[8] as? Bool) ?? true
+        if let children = values[9] as? [AnyObject] {
+            attributes.children = children.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+        }
+        var actionNames: CFArray?
+        if AXUIElementCopyActionNames(element, &actionNames) == .success, let names = actionNames as? [String] {
+            attributes.actions = names.filter { ["AXPress", "AXShowMenu", "AXIncrement", "AXDecrement", "AXConfirm", "AXPick", "AXScrollToVisible"].contains($0) }
+        }
+        return attributes
+    }
+
+    // MARK: - Actions
+
+    func perform(_ action: ComputerAction) async -> ComputerActionResult {
+        let started = ContinuousClock.now
+        var result: ComputerActionResult
+        do {
+            result = try await run(action)
+        } catch {
+            result = .failed("couldn't \(action.name.replacingOccurrences(of: "_", with: " "))", error.localizedDescription)
+        }
+        result.elapsed = ContinuousClock.now - started
+        return result
+    }
+
+    private func run(_ action: ComputerAction) async throws -> ComputerActionResult {
+        guard AXIsProcessTrusted() else { throw Failure.notTrusted }
+        switch action {
+        case .click(let target):
+            if case .element(let id) = target {
+                let element = try element(id)
+                if Self.press(element) {
+                    return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)
+                }
+            }
+            let point = try await point(for: target)
+            Self.postClick(at: point, button: .left, count: 1)
+            return ComputerActionResult(succeeded: true, summary: "clicked \(targetName(target))", route: .events)
+        case .doubleClick(let target):
+            Self.postClick(at: try await point(for: target), button: .left, count: 2)
+            return ComputerActionResult(succeeded: true, summary: "double-clicked \(targetName(target))", route: .events)
+        case .rightClick(let target):
+            if case .element(let id) = target, AXUIElementPerformAction(try element(id), "AXShowMenu" as CFString) == .success {
+                return ComputerActionResult(succeeded: true, summary: "opened the menu on \(label(of: id))", route: .accessibility)
+            }
+            Self.postClick(at: try await point(for: target), button: .right, count: 1)
+            return ComputerActionResult(succeeded: true, summary: "right-clicked \(targetName(target))", route: .events)
+        case .typeText(let text, let into):
+            if let into {
+                let element = try element(into)
+                if Self.isSecure(element) { throw Failure.secureField }
+                AXUIElementSetAttributeValue(element, "AXFocused" as CFString, kCFBooleanTrue)
+                try await Task.sleep(for: .milliseconds(60))
+            }
+            if Self.focusedElementIsSecure() { throw Failure.secureField }
+            try await Self.type(text)
+            return ComputerActionResult(succeeded: true, summary: "typed \(text.count) character\(text.count == 1 ? "" : "s")", route: .events)
+        case .setValue(let id, let text):
+            let element = try element(id)
+            if Self.isSecure(element) { throw Failure.secureField }
+            var settable: DarwinBoolean = false
+            guard AXUIElementIsAttributeSettable(element, "AXValue" as CFString, &settable) == .success, settable.boolValue,
+                  AXUIElementSetAttributeValue(element, "AXValue" as CFString, text as CFString) == .success else {
+                return .failed("couldn't fill \(label(of: id))", "This field can't be filled directly; type into it instead.")
+            }
+            return ComputerActionResult(succeeded: true, summary: "filled \(label(of: id))", route: .accessibility)
+        case .key(let text):
+            let combo = try KeyCombo.parse(text)
+            Self.postKey(combo)
+            return ComputerActionResult(succeeded: true, summary: "pressed \(combo.text)", route: .events)
+        case .scroll(let dx, let dy, let point):
+            try await Self.scroll(dx: dx, dy: dy, at: point)
+            let direction = abs(dy) >= abs(dx) ? (dy > 0 ? "down" : "up") : (dx > 0 ? "right" : "left")
+            return ComputerActionResult(succeeded: true, summary: "scrolled \(direction)", route: .events)
+        case .scrollTo(let id):
+            guard AXUIElementPerformAction(try element(id), "AXScrollToVisible" as CFString) == .success else {
+                return .failed("couldn't scroll to \(label(of: id))", "Scroll instead.")
+            }
+            return ComputerActionResult(succeeded: true, summary: "scrolled to \(label(of: id))", route: .accessibility)
+        case .drag(let from, let to):
+            try await Self.drag(from: from, to: to)
+            return ComputerActionResult(succeeded: true, summary: "dragged", route: .events)
+        case .waitFor(let condition, let timeout):
+            try await waitFor(condition, timeout: timeout)
+            return ComputerActionResult(succeeded: true, summary: "waited for \(condition)", route: .none)
+        case .readScreen:
+            let summary = try await readScreen()
+            return ComputerActionResult(succeeded: true, summary: "read \(summary.appName)", detail: summary.text, route: .none)
+        case .openApp, .quitApp, .focusApp, .openURL:
+            return .failed("\(action.name) runs in ComputerSession")
+        }
+    }
+
+    private func element(_ id: String) throws -> AXUIElement {
+        guard let element = elementsByID[id] else { throw Failure.unknownElement(id) }
+        return element
+    }
+
+    private func label(of id: String) -> String {
+        let label = lastSummary?.elements.first { $0.id == id }?.label ?? ""
+        return label.isEmpty ? id : "\u{201C}\(label)\u{201D}"
+    }
+
+    private func targetName(_ target: ActionTarget) -> String {
+        switch target {
+        case .element(let id): label(of: id)
+        case .point(_, let label?): "\u{201C}\(label)\u{201D}"
+        case .point(let point, nil): "at \(Int(point.x)),\(Int(point.y))"
+        }
+    }
+
+    /// An element's centre, or a point snapped onto the control its label names.
+    private func point(for target: ActionTarget) async throws -> CGPoint {
+        switch target {
+        case .element(let id):
+            guard let frame = Self.frame(try element(id)) else { throw Failure.unknownElement(id) }
+            return CGPoint(x: frame.midX, y: frame.midY)
+        case .point(let point, let label?):
+            guard let app = Self.frontApplication() else { return point }
+            let candidates = AccessibilityElementLocator.candidates(in: PointSnapper.accessibilitySearchRect(around: point),
+                                                                    processID: app.processIdentifier, hitTestPoint: point)
+            return PointSnapper.snap(rawPoint: point, label: label, candidates: candidates).snappedPoint
+        case .point(let point, nil):
+            return point
+        }
+    }
+
+    // MARK: - Waiting
+
+    func waitFor(_ condition: WaitCondition, timeout: Double) async throws {
+        let deadline = ContinuousClock.now + .milliseconds(Int(max(0.1, min(timeout, 60)) * 1000))
+        while ContinuousClock.now < deadline {
+            if try await isMet(condition) { return }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw Failure.timedOut(condition.description)
+    }
+
+    private func isMet(_ condition: WaitCondition) async throws -> Bool {
+        switch condition {
+        case .appFrontmost(let name):
+            guard let app = Self.frontApplication() else { return false }
+            let query = name.lowercased()
+            return app.localizedName?.lowercased() == query || app.bundleIdentifier?.lowercased() == query
+        case .windowTitled(let title):
+            let summary = try await readScreen(includeText: false, maximumElements: 1)
+            return summary.windowTitle?.localizedCaseInsensitiveContains(title) ?? false
+        case .elementExists(let label):
+            return !(try await readScreen(includeText: false).elements(matching: label).isEmpty)
+        case .elementEnabled(let label):
+            return try await readScreen(includeText: false).elements(matching: label).contains(where: \.isEnabled)
+        }
+    }
+
+    // MARK: - Accessibility helpers
+
+    static func frontApplication() -> NSRunningApplication? {
+        // Never act on Luno itself: if Luno's own panel is in front, act on
+        // the app the user was in (the frontmost regular app that isn't Luno).
+        let front = NSWorkspace.shared.frontmostApplication
+        guard front?.bundleIdentifier == "in.luno.app" else { return front }
+        return NSWorkspace.shared.runningApplications.first {
+            $0.activationPolicy == .regular && $0.bundleIdentifier != "in.luno.app" && $0.ownsMenuBar
+        } ?? front
+    }
+
+    private static func press(_ element: AXUIElement) -> Bool {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success, let actions = names as? [String], actions.contains("AXPress") else { return false }
+        return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
+    }
+
+    private static func isSecure(_ element: AXUIElement) -> Bool {
+        string(element, "AXRole") == "AXSecureTextField" || string(element, "AXSubrole") == "AXSecureTextField"
+    }
+
+    private static func focusedElementIsSecure() -> Bool {
+        guard let app = frontApplication() else { return false }
+        let application = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 0.2)
+        return element(application, "AXFocusedUIElement").map(isSecure) ?? false
+    }
+
+    static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let array = value as? [AnyObject] else { return [] }
+        return array.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+    }
+
+    static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    static func frame(_ element: AXUIElement) -> CGRect? {
+        var position: CFTypeRef?, size: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXPosition" as CFString, &position) == .success,
+              AXUIElementCopyAttributeValue(element, "AXSize" as CFString, &size) == .success,
+              let point = position.flatMap({ axValue($0, CGPoint.self, .cgPoint) }),
+              let extent = size.flatMap({ axValue($0, CGSize.self, .cgSize) }) else { return nil }
+        return CGRect(origin: point, size: extent)
+    }
+
+    private static func axValue<Value>(_ object: AnyObject, _: Value.Type, _ type: AXValueType) -> Value? {
+        guard CFGetTypeID(object) == AXValueGetTypeID() else { return nil }
+        let value = object as! AXValue
+        guard AXValueGetType(value) == type else { return nil }
+        return withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
+            guard let base = buffer.baseAddress, AXValueGetValue(value, type, base) else { return nil }
+            return base.pointee
+        }
+    }
+
+    // MARK: - Synthetic input
+
+    enum MouseButton { case left, right }
+
+    private static func post(_ event: CGEvent?) {
+        guard let event else { return }
+        event.setIntegerValueField(.eventSourceUserData, value: eventTag)
+        event.post(tap: .cghidEventTap)
+    }
+
+    private static var source: CGEventSource? { CGEventSource(stateID: .hidSystemState) }
+
+    static func postClick(at point: CGPoint, button: MouseButton, count: Int) {
+        let (down, up, mouseButton): (CGEventType, CGEventType, CGMouseButton) =
+            button == .left ? (.leftMouseDown, .leftMouseUp, .left) : (.rightMouseDown, .rightMouseUp, .right)
+        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: mouseButton))
+        usleep(30_000)
+        for clickNumber in 1...max(1, count) {
+            let downEvent = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: mouseButton)
+            downEvent?.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
+            post(downEvent)
+            usleep(15_000)
+            let upEvent = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: mouseButton)
+            upEvent?.setIntegerValueField(.mouseEventClickState, value: Int64(clickNumber))
+            post(upEvent)
+            usleep(40_000)
+        }
+    }
+
+    static func postKey(_ combo: KeyCombo) {
+        let down = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: true)
+        down?.flags = combo.flags
+        post(down)
+        usleep(12_000)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: combo.keyCode, keyDown: false)
+        up?.flags = combo.flags
+        post(up)
+        usleep(12_000)
+    }
+
+    /// Types any Unicode text (Devanagari, emoji) independent of the keyboard
+    /// layout: each event carries its characters. Newlines and tabs are keys.
+    static func type(_ text: String) async throws {
+        var chunk = ""
+        func flush() {
+            guard !chunk.isEmpty else { return }
+            let units = Array(chunk.utf16)
+            for keyDown in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: keyDown)
+                event?.flags = []
+                units.withUnsafeBufferPointer { event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
+                post(event)
+            }
+            chunk = ""
+        }
+        for character in text {
+            try Task.checkCancellation()
+            if character == "\n" || character == "\r\n" {
+                flush(); postKey(KeyCombo(keyCode: 36, flags: [], text: "enter"))
+            } else if character == "\t" {
+                flush(); postKey(KeyCombo(keyCode: 48, flags: [], text: "tab"))
+            } else {
+                // A grapheme (conjuncts like "क्ष" included) is never split between events.
+                if chunk.utf16.count + String(character).utf16.count > 16 { flush(); try await Task.sleep(for: .milliseconds(6)) }
+                chunk.append(character)
+            }
+        }
+        flush()
+    }
+
+    static func scroll(dx: CGFloat, dy: CGFloat, at point: CGPoint?) async throws {
+        if let point {
+            post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        // Smooth: many small pixel steps instead of one jump.
+        let steps = max(1, Int(max(abs(dx), abs(dy)) / 40))
+        for _ in 0..<steps {
+            try Task.checkCancellation()
+            let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                wheel1: Int32(-dy / CGFloat(steps)), wheel2: Int32(-dx / CGFloat(steps)), wheel3: 0)
+            post(event)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    static func drag(from: CGPoint, to: CGPoint) async throws {
+        post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: from, mouseButton: .left))
+        try await Task.sleep(for: .milliseconds(40))
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: from, mouseButton: .left))
+        try await Task.sleep(for: .milliseconds(60))
+        let steps = 24
+        for step in 1...steps {
+            let progress = CGFloat(step) / CGFloat(steps)
+            let point = CGPoint(x: from.x + (to.x - from.x) * progress, y: from.y + (to.y - from.y) * progress)
+            post(CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: point, mouseButton: .left))
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        post(CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: to, mouseButton: .left))
+    }
+
+    // MARK: - OCR
+
+    /// Text in the given app's window (ScreenCaptureKit, then Vision), with
+    /// credential-looking text redacted.
+    static func recognizeText(inWindowOf processID: pid_t, frame: CGRect) async throws -> [String] {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+        guard let window = content.windows.first(where: {
+            $0.owningApplication?.processID == processID && $0.windowLayer == 0 && abs($0.frame.minX - frame.minX) < 4 && abs($0.frame.width - frame.width) < 4
+        }) ?? content.windows.first(where: { $0.owningApplication?.processID == processID && $0.windowLayer == 0 && $0.isOnScreen }) else { return [] }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let configuration = SCStreamConfiguration()
+        let scale = CGFloat(filter.pointPixelScale)
+        configuration.width = Int(window.frame.width * scale)
+        configuration.height = Int(window.frame.height * scale)
+        configuration.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            .map(SensitiveText.redacted)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    }
+}

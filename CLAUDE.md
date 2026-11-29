@@ -179,6 +179,20 @@ These rules apply to every change, by every agent, in every session.
   out. The window is only as big as the current state, so the area around
   the pill never takes clicks. `NotchHubModel` holds view state with no
   window logic; `NotchHubController` owns the window and the triggers.
+- **Computer control** (`Luno/ComputerControl/`, computer-control prompt):
+  `ComputerSession` (main actor) is the one API. Each `ComputerAction` returns
+  a `ComputerActionResult` (chip text, route) plus fresh shielded
+  screenshots. Apps and links go through NSWorkspace; everything else goes
+  through the `ComputerController` actor, which reads the front window's AX
+  tree into `ScreenSummary` (element ids e1…, password fields valueless, OCR
+  text redacted) and acts with AXPress / AXSetValue / AXScrollToVisible
+  first, then CGEvents. Points are global CG coordinates; labelled points
+  snap with `PointSnapper`. Every posted event carries
+  `ComputerController.eventTag` in `eventSourceUserData`, so the kill switch
+  can tell Luno's input from the user's. Text is typed as Unicode keyboard
+  events (any script); shortcuts resolve letters through the current
+  keyboard layout. Luno never reads or acts on its own windows: in-process
+  AX calls run off the main thread and trap.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -304,6 +318,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/NotchHub/NotchHubModel.swift` | ~120 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
 | `Luno/NotchHub/NotchHubView.swift` | ~470 | The morphing shape, collapsed status wings, peek, the hub's top bar, Home and Chat tabs, resize grip. |
 | `Luno/NotchHub/NotchHubController.swift` | ~330 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
+| `Luno/ComputerControl/ComputerAction.swift` | ~210 | Actions, targets, wait conditions, results, `ScreenElement` and `ScreenSummary` (the planner's text). |
+| `Luno/ComputerControl/ComputerController.swift` | ~470 | The actor: AX tree reading, AX actions, CGEvent click/type/key/scroll/drag, waits, window OCR. |
+| `Luno/ComputerControl/ComputerSession.swift` | ~150 | Main-actor API: apps (find/open/quit/focus), links, screenshots after each step. |
+| `Luno/ComputerControl/KeyCombo.swift` | ~120 | "cmd+shift+s" parsing; letters via the current keyboard layout. |
+| `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
@@ -417,6 +436,7 @@ open Luno.xcodeproj
   `scripts/test-walkthrough.sh` (scripted brain) or `--live` (ChatGPT judges each rendered screen).
 - Background agents: `scripts/test-agents.sh` (scripted app-server) or `--live` (your ChatGPT plan makes the laptop PDF).
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
+- Computer control: `scripts/test-computer.sh` (takes focus for ~20 s; don't use the mouse meanwhile).
 - Notch Hub: `scripts/test-notch.sh` (`--record` after an intended visual change).
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.

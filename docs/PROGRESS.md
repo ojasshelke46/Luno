@@ -286,6 +286,43 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Not done in step 1:** Settings opens the existing window (moves into the hub in step 5); hover-to-open and the idle time aren't settings yet (step 5); Focus mode (step 6). Not yet checked on your MacBook's real notch: please look.
 - **Next (12C):** 2 database, chat history and the Chat tab · 3 memory · 4 Home ideas · 5 all settings pages · 6 notch notifications and polish.
 
+### Computer control, step 1: the action layer
+
+- **One API** (`ComputerSession.perform`): every action returns its result (the chat chip, such as "clicked Send" or "typed 24 characters", and the route it took) plus a fresh, privacy-shielded screenshot once the UI settles.
+- **Actions:**
+  - click, double click and right click, on an element or at x,y
+  - type_text and set_value, key combos
+  - smooth scroll, scroll_to, drag
+  - open, quit and focus apps by name, alias or bundle id
+  - open_url, including deep links (`whatsapp://`, `mailto:`, `x-apple.systempreferences:`)
+  - wait_for a window title, an element appearing or enabled, or an app in front
+  - read_screen: the front window's Accessibility tree with element ids, plus OCR text
+- **Accessibility first:** AXPress, AXSetValue, AXShowMenu and AXScrollToVisible are used whenever an element supports them. Otherwise it posts mouse events, snapping labelled points onto the matching control with the pointing snapper.
+- **Typing:** works in any script, layout-independent (Hindi, Marathi, emoji). Shortcuts follow the current keyboard layout (cmd+z hits the Z key on AZERTY too).
+- **Safety built in now:**
+  - never types into or fills password fields
+  - the screen summary hides password values and redacts credential-looking text
+  - refuses `file:`, `javascript:` and `data:` links
+  - never quits or reads Luno itself
+  - every event Luno posts is tagged so the kill switch (step 3) can tell it from you
+- **README:** notes that Luno can't be App Sandboxed (it posts input to other apps; the sandbox entitlement was already off).
+- **Tested:**
+  - 21 unit checks.
+  - `scripts/test-computer.sh` drives a separate test bench app with real Accessibility and real events, all passing:
+    - read_screen (69 elements, password field hidden)
+    - an AXPress click and an AXSetValue fill
+    - Hindi and emoji typed exactly; cmd+a, then typing, replaced the text
+    - typing and filling the password field refused
+    - click, double click (count 2), right click and a 200 pt drag landed
+    - a click 30 pt off target snapped onto "Say hello"
+    - smooth scroll
+    - wait_for an enabled button (0.97 s) and a timeout
+    - Calculator opened, waited for, quit; Finder focused
+    - unknown and `file:` links refused
+  - The Xcode build-for-testing succeeds.
+- **Not checked from the terminal:** OCR text and screenshots, because the terminal has no Screen Recording permission (Luno does). A 600 pt scroll moved the list 360 pt, since macOS scales pixel scroll events; the agent checks the result after each scroll anyway.
+- **Next (computer control):** 2 system controls · 3 agent loop, take-over mode and kill switch · 4 safety tiers, confirm cards and blocklist · 5 WhatsApp flow and app recipes · 6 Operator subagent and tests.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
