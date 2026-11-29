@@ -34,6 +34,9 @@ final class LunoTurnTimer {
         case brainComplete = "brain_complete"
         case firstSentence = "first_sentence"
         case firstAudio = "first_audio"
+        case walkthroughCommand = "walkthrough_command"
+        case walkthroughStep = "walkthrough_step"
+        case walkthroughCheck = "walkthrough_check"
         case turnCancelled = "turn_cancelled"
         case turnFailed = "turn_failed"
     }

@@ -30,6 +30,16 @@ struct CompanionPanelView: View {
 
                 pipelineStatusSection
                     .padding(.horizontal, 16)
+
+                Spacer()
+                    .frame(height: 12)
+
+                LessonsSectionView(
+                    companionManager: companionManager,
+                    library: companionManager.lessonLibrary,
+                    session: companionManager.walkthroughSession
+                )
+                .padding(.horizontal, 16)
             }
 
             if !companionManager.allPermissionsGranted {

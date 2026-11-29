@@ -94,8 +94,10 @@ final class CompanionManager: ObservableObject {
         speechOutput.sarvam.voiceSettingsDidChange(settings)
     }
 
-    init(codexProvider: CodexProvider = CodexProvider()) {
+    /// `brainProviders` replaces the saved provider order (tests and harnesses).
+    init(codexProvider: CodexProvider = CodexProvider(), brainProviders: [any LLMProvider]? = nil) {
         self.codexProvider = codexProvider
+        self.brainProvidersOverride = brainProviders
         let backendClient = BackendClient()
         let authManager = AuthManager(backendClient: backendClient)
         let speechTranscriptionProvider = FallbackTranscriptionProvider(
@@ -114,6 +116,8 @@ final class CompanionManager: ObservableObject {
         globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
         globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
+        walkthroughSession.host = self
+        lessonLibrary.reload()
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -126,8 +130,10 @@ final class CompanionManager: ObservableObject {
     let codexProvider: CodexProvider
     @Published private(set) var providerOrder = BrainProviderID.savedOrder
     private lazy var brainRouter = LunoBrainRouter(providersInPriorityOrder: orderedProviders)
+    private let brainProvidersOverride: [any LLMProvider]?
     private var orderedProviders: [any LLMProvider] {
-        providerOrder.map { provider in
+        if let brainProvidersOverride { return brainProvidersOverride }
+        return providerOrder.map { provider in
             switch provider {
             case .codex: return codexProvider
             case .bedrock: return BedrockClaudeProvider(client: backendClient)
@@ -167,6 +173,17 @@ final class CompanionManager: ObservableObject {
     private var audioPowerCancellable: AnyCancellable?
     private var accessibilityCheckTimer: Timer?
     private var pointSnapTask: Task<Void, Never>?
+    /// This turn's [POINT] in JPEG pixels (snapped once snapping finishes).
+    private var currentTurnPointedTarget: (screenNumber: Int, pixel: CGPoint, label: String)?
+    let walkthroughSession = WalkthroughSession()
+    let lessonLibrary = LessonPackLibrary()
+    /// Screens for walkthrough steps and checks; harnesses supply fixtures.
+    var walkthroughScreenCapture: @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
+    private var walkthroughStepTurnTimer: LunoTurnTimer?
+    @Published var lastSavedWalkthroughGuide: SavedWalkthroughGuide?
+    var walkthroughGuideDirectory = TutorialExporter.defaultDirectory
+    /// Off in harnesses, which check the files instead of opening Preview.
+    var opensSavedWalkthroughGuides = true
     private var pendingKeyboardShortcutStartTask: Task<Void, Never>?
     /// Scheduled hide for transient cursor mode — cancelled if the user
     /// speaks again before the delay elapses.
@@ -525,6 +542,7 @@ final class CompanionManager: ObservableObject {
                         ].compactMap { $0 }.joined(separator: " · ")
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         print("🗣️ Companion received transcript: \(finalTranscript)")
+                        if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
                         self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                     }
                 )
@@ -579,8 +597,18 @@ final class CompanionManager: ObservableObject {
     }
 
     /// Consumes this press’s key-down images and starts pointing as soon as the header arrives.
-    func sendTranscriptToBrainWithScreenshot(transcript: String, screens: Task<[CompanionScreenCapture], Error>) {
+    /// `brainPrompt` replaces the transcript sent to the brain (walkthrough
+    /// steps and in-lesson questions); `onComplete` gets what the turn showed,
+    /// or nil if it was interrupted or failed.
+    func sendTranscriptToBrainWithScreenshot(
+        transcript: String,
+        screens: Task<[CompanionScreenCapture], Error>,
+        brainPrompt: String? = nil,
+        recordsHistory: Bool = true,
+        onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
+    ) {
         currentResponseTask?.cancel()
+        currentTurnPointedTarget = nil
         speechOutput.stopSpeaking()
 
         let turnTimer = currentTurnTimer ?? LunoTurnTimer()
@@ -604,6 +632,7 @@ final class CompanionManager: ObservableObject {
 
         currentResponseTask = Task {
             voiceState = .processing
+            var turnOutcome: VoiceTurnOutcome?
 
             do {
                 let screenCaptures = try await screens.value
@@ -611,7 +640,7 @@ final class CompanionManager: ObservableObject {
                 captureTask = nil
 
                 let brainRequest = LunoBrainRequest(
-                    userTranscript: transcript,
+                    userTranscript: brainPrompt ?? transcript,
                     screenCaptures: screenCaptures,
                     conversationHistory: conversationHistory,
                     replyLanguageCode: lastSpokenLanguageCode
@@ -631,6 +660,7 @@ final class CompanionManager: ObservableObject {
                 }
                 var cardMarkdown: String?
                 var hasDrawn = false
+                var drawings: [DrawingInstruction] = []
                 let (spokenText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
                     onFirstToken: { turnTimer.mark(.brainFirstToken, detail: $0) },
@@ -645,9 +675,11 @@ final class CompanionManager: ObservableObject {
                         let rawLocation = Self.globalScreenLocation(
                             forScreenshotPixelCoordinate: CGPoint(x: point.x, y: point.y), in: capture)
                         detectedElementScreenLocation = rawLocation
+                        currentTurnPointedTarget = (point.screenNumber, CGPoint(x: point.x, y: point.y), point.label)
                         snapDetectedElement(rawLocation: rawLocation, label: point.label, capture: capture, turnTimer: turnTimer)
                     },
                     onDrawing: { instruction in
+                        drawings.append(instruction)
                         if screenDrawings.draw(instruction, captures: screenCaptures), !hasDrawn {
                             hasDrawn = true
                             turnTimer.mark(.firstDrawing)
@@ -655,6 +687,8 @@ final class CompanionManager: ObservableObject {
                     },
                     onCard: { cardMarkdown = $0 },
                     onRestart: {
+                        drawings = []
+                        currentTurnPointedTarget = nil
                         screenDrawings.discardModelDrawings()
                         clearDetectedElementLocation()
                         chunker = SpeechSentenceChunker()
@@ -670,12 +704,15 @@ final class CompanionManager: ObservableObject {
                     turnTimer.mark(.responseCardShown)
                 }
 
+                turnOutcome = VoiceTurnOutcome(spokenText: spokenText, captures: screenCaptures,
+                                               pointedTarget: currentTurnPointedTarget, drawings: drawings)
+
                 // Save this exchange to conversation history (with the point tag
                 // stripped so it doesn't confuse future context)
-                conversationHistory.append((
+                if recordsHistory { conversationHistory.append((
                     userTranscript: transcript,
                     assistantResponse: cardMarkdown.map { spokenText + "\n" + $0 } ?? spokenText
-                ))
+                )) }
 
                 // Keep only the last 10 exchanges to avoid unbounded context growth
                 if conversationHistory.count > 10 {
@@ -700,6 +737,7 @@ final class CompanionManager: ObservableObject {
             if !Task.isCancelled {
                 currentResponseTask = nil
             }
+            onComplete?(turnOutcome)
         }
     }
 
@@ -737,7 +775,8 @@ final class CompanionManager: ObservableObject {
     /// the overlay after a 1-second pause. Cancelled automatically if the
     /// user starts another push-to-talk interaction.
     private func scheduleTransientHideIfNeeded() {
-        guard !isLunoCursorEnabled && isOverlayVisible else { return }
+        // A walkthrough keeps the cursor out between steps.
+        guard !isLunoCursorEnabled && isOverlayVisible && !walkthroughSession.isActive else { return }
 
         transientHideTask?.cancel()
         transientHideTask = Task {
@@ -774,6 +813,14 @@ final class CompanionManager: ObservableObject {
             turnTimer.mark(.pointSnapped, detail: outcome.summary)
             if outcome.result.didSnap {
                 detectedElementScreenLocation = outcome.snappedAppKitPoint
+                if let pointed = currentTurnPointedTarget {
+                    // Back into the JPEG's pixels, for the walkthrough record.
+                    let horizontalScale = CGFloat(capture.screenshotWidthInPixels) / CGFloat(capture.displayWidthInPoints)
+                    let verticalScale = CGFloat(capture.screenshotHeightInPixels) / CGFloat(capture.displayHeightInPoints)
+                    currentTurnPointedTarget = (pointed.screenNumber,
+                                                CGPoint(x: outcome.result.snappedPoint.x * horizontalScale, y: outcome.result.snappedPoint.y * verticalScale),
+                                                pointed.label)
+                }
             }
         }
     }
@@ -812,5 +859,117 @@ final class CompanionManager: ObservableObject {
             self.showOnboardingPrompt = false
             self.onboardingPromptText = ""
         }
+    }
+}
+
+// MARK: - Guided walkthroughs
+
+/// What one voice turn showed, for walkthrough records.
+struct VoiceTurnOutcome {
+    var spokenText: String
+    var captures: [CompanionScreenCapture]
+    var pointedTarget: (screenNumber: Int, pixel: CGPoint, label: String)?
+    var drawings: [DrawingInstruction]
+}
+
+extension CompanionManager: WalkthroughHost {
+    /// Starts a lesson from the panel.
+    func startLesson(_ lessonPack: LessonPack) {
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        walkthroughSession.start(lessonPack)
+    }
+
+    /// Commands, in-lesson questions and "walk me through …" requests.
+    /// Returns true when the transcript was handled here.
+    func routeWalkthroughTranscript(_ transcript: String, screens: Task<[CompanionScreenCapture], Error>) -> Bool {
+        if walkthroughSession.isActive || walkthroughSession.lastRecord != nil, let command = WalkthroughCommand.parse(transcript),
+           walkthroughSession.isActive || command == .saveGuide {
+            captureTask = nil
+            voiceState = .idle
+            currentTurnTimer?.mark(.walkthroughCommand, detail: "\(command)")
+            if walkthroughSession.handle(command) { return true }
+        }
+        if let prompt = walkthroughSession.contextualQuestion(transcript) {
+            sendTranscriptToBrainWithScreenshot(transcript: transcript, screens: screens, brainPrompt: prompt)
+            return true
+        }
+        guard WalkthroughRequest.isWalkthroughRequest(transcript) else { return false }
+        captureTask = nil
+        voiceState = .idle
+        lessonLibrary.reload()
+        if let lessonPack = lessonLibrary.pack(matching: transcript) {
+            currentTurnTimer?.mark(.walkthroughCommand, detail: "start lesson \(lessonPack.id)")
+            walkthroughSession.start(lessonPack)
+        } else {
+            currentTurnTimer?.mark(.walkthroughCommand, detail: "plan")
+            walkthroughSession.startPlanned(request: transcript)
+        }
+        return true
+    }
+
+    func walkthroughCaptureScreens() async throws -> [CompanionScreenCapture] {
+        try await walkthroughScreenCapture()
+    }
+
+    func walkthroughAskSilently(_ prompt: String, screens: [CompanionScreenCapture]) async throws -> (spoken: String, card: String?) {
+        let startedAt = ContinuousClock.now
+        var card: String?
+        let request = LunoBrainRequest(userTranscript: prompt, screenCaptures: screens, conversationHistory: [],
+                                       replyLanguageCode: lastSpokenLanguageCode)
+        let reply = try await brainRouter.streamReply(for: request, onCard: { card = $0 }, onTextChunk: { _ in })
+        let elapsed = startedAt.duration(to: .now).components
+        walkthroughStepTurnTimer?.mark(.walkthroughCheck, detail: "\(Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000))ms · \(reply.answeringProviderName)")
+        return (reply.fullReplyText, card)
+    }
+
+    func walkthroughPresent(prompt: String, screens: [CompanionScreenCapture], stepLabel: String) async -> WalkthroughPresentation? {
+        if !isLunoCursorEnabled && !isOverlayVisible {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        }
+        transientHideTask?.cancel()
+        clearDetectedElementLocation()
+        screenDrawings.beginQuestion()
+        responseCards.beginQuestion()
+        let turnTimer = LunoTurnTimer()
+        currentTurnTimer = turnTimer
+        walkthroughStepTurnTimer = turnTimer
+        turnTimer.mark(.walkthroughStep, detail: stepLabel)
+        turnTimer.mark(.screenshotsCaptured, detail: "\(screens.count) screen(s)")
+        let screensTask = Task<[CompanionScreenCapture], Error> { screens }
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<VoiceTurnOutcome?, Never>) in
+            sendTranscriptToBrainWithScreenshot(transcript: stepLabel, screens: screensTask, brainPrompt: prompt, recordsHistory: false) { outcome in
+                continuation.resume(returning: outcome)
+            }
+        }
+        guard let outcome, !outcome.captures.isEmpty else { return nil }
+        let cursorScreenNumber = (outcome.captures.firstIndex(where: \.isCursorScreen) ?? 0) + 1
+        let screenNumber = outcome.pointedTarget?.screenNumber ?? outcome.drawings.first?.screenNumber ?? cursorScreenNumber
+        guard outcome.captures.indices.contains(screenNumber - 1) else { return nil }
+        let pointed = outcome.pointedTarget?.screenNumber == screenNumber ? outcome.pointedTarget : nil
+        return WalkthroughPresentation(
+            spokenText: outcome.spokenText,
+            capture: outcome.captures[screenNumber - 1],
+            pointedAt: pointed?.pixel,
+            pointLabel: pointed?.label,
+            annotations: outcome.drawings.filter { $0.screenNumber == screenNumber }.map { drawing in
+                WalkthroughRecord.Annotation(kind: drawing.kind.rawValue, start: drawing.start, end: drawing.end, label: drawing.label)
+            }
+        )
+    }
+
+    func walkthroughSay(_ line: String) {
+        speechOutput.stopSpeaking()
+        speechOutput.begin(languageCode: lastSpokenLanguageCode) { _ in } onFinished: { [weak self] in
+            self?.scheduleTransientHideIfNeeded()
+        }
+        speechOutput.enqueue(line)
+        speechOutput.finishText()
+    }
+
+    var walkthroughUserIsBusy: Bool {
+        buddyDictationManager.isDictationInProgress || pendingKeyboardShortcutStartTask != nil
+            || speechOutput.isSpeaking || currentResponseTask != nil
     }
 }
