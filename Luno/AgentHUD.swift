@@ -30,7 +30,7 @@ final class AgentHUDController {
     var isVisible: Bool { panel?.isVisible == true }
 
     private func jobsChanged(_ jobs: [AgentCenter.Job]) {
-        if jobs.isEmpty {
+        if jobs.allSatisfy(\.isQuiet) {
             panel?.orderOut(nil)
             return
         }
@@ -115,7 +115,8 @@ struct AgentHUDContent: View {
     @Environment(\.lunoPalette) private var palette
 
     private var orderedJobs: [AgentCenter.Job] {
-        center.jobs.filter { $0.needsYou != nil } + center.jobs.filter { $0.needsYou == nil }
+        let visible = center.jobs.filter { !$0.isQuiet }
+        return visible.filter { $0.needsYou != nil } + visible.filter { $0.needsYou == nil }
     }
 
     var body: some View {

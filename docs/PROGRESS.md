@@ -426,6 +426,19 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** 46 memory checks (the never-store list, commands, fact parsing, recall ranking, duplicates, pause, extraction through a fake brain with a password fact filtered out, each chat mined once, the rolling summary, "yesterday") and 26 chat checks. The voice, drawing and notch tests and the Xcode build pass.
 - **Not done:** optional Supabase sync of chats and memories. It needs new Supabase tables and Worker routes, plus a decision on encryption: if the key stays in this Mac's Keychain, other devices can't read the synced data. It stays off (the default) until you decide.
 
+### Prompt 12C, step 4: Home with today's ideas
+
+- **Generation:**
+  - Once each morning (after 6:00; checked 90 s after launch, then every 15 min), a quiet helper reads only the connected apps through `luno_apps`, plus up to 12 remembered facts. It is told to only read, never send, create or change.
+  - It suggests up to 5 things Luno could do today, as JSON (app, kind, one line, the helper's task). Ideas are sealed in luno.db.
+  - Quiet jobs play no sounds, say nothing, are hidden from the HUD and the notch, aren't saved into chats, and are cleared when done.
+- **No apps connected:** three starter ideas: connect Gmail, learn Git with me pointing, make a laptops PDF.
+- **Deck:** a pile of idea cards (app tile, "From Gmail", one line). Swipe (a quick flick is enough) or use the arrows; "See all N" switches to a list.
+  - **Do it** launches a helper (or, for starter ideas, opens Connections or starts a lesson).
+  - **Not now** dismisses; **Never suggest this kind** hides that category from then on.
+- **Home now:** greeting with a hello hop, quick actions, today's ideas, needs you, running now, and recent results.
+- **Tests:** 14 ideas checks (parsing a reply with prose around the JSON, starters without apps, not before 6 am, once a day, a read-only prompt with memory facts, ignoring other jobs' replies, falling back to the report, dismiss, never-this-kind persisting across days). The new Home-with-ideas snapshot and the agent end-to-end test pass, and the Xcode build passes.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

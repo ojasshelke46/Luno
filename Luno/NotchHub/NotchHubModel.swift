@@ -63,12 +63,16 @@ final class NotchHubModel: ObservableObject {
     @Published var notchSize = CGSize(width: 185, height: 32)
     @Published var hasNotch = true
     @Published var hubSize = NotchGeometry.defaultHubSize
+    /// Today's ideas on Home.
+    @Published var ideas: [Idea] = []
 
     var firstName: String = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
     var lessons: [(id: String, title: String)] = []
     /// Chat history and the Chat tab's live state (nil store: empty state only).
     weak var chatStore: ChatStore?
     let chatActions = ChatTabActions()
+    /// Freezes the Home mascot for snapshots (nil: alive).
+    var mascotFrozenTime: Double?
     /// The time used for the greeting (tests fix it).
     var clock: () -> Date = Date.init
 
@@ -88,6 +92,9 @@ final class NotchHubModel: ObservableObject {
     var onDraw: () -> Void = {}
     var onAnswer: (String, AgentCenter.Answer) -> Void = { _, _ in }
     var onOpenJob: (String) -> Void = { _ in }
+    var onDoIdea: (Idea) -> Void = { _ in }
+    var onDismissIdea: (Idea) -> Void = { _ in }
+    var onNeverIdea: (Idea) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
     var onResizeEnded: () -> Void = {}
 

@@ -350,6 +350,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Hub/ChatStore.swift` | ~260 | Chat history: 30-minute split, titles, paging, encrypted search, pin/rename/delete, turn and helper-result recording. |
 | `Luno/Hub/MemoryStore.swift` | ~230 | Memories (sealed, with on-device NLEmbedding vectors), the never-store `MemoryFilter`, recall ranking, `MemoryCommand` parsing. |
 | `Luno/Hub/MemoryService.swift` | ~200 | Request context (recent turns, rolling summary, recalled facts, "yesterday"), fact extraction from quiet chats, voice commands. |
+| `Luno/Hub/Ideas.swift` | ~200 | Today's ideas: store (dismiss, never this kind), the morning quiet-job generator, starter ideas, reply parsing. |
+| `Luno/Hub/IdeaDeck.swift` | ~140 | The swipeable deck of idea cards on Home. |
 | `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |

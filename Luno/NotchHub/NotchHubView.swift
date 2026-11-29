@@ -292,6 +292,7 @@ private struct NotchResizeGrip: View {
 private struct NotchHomeTab: View {
     @ObservedObject var model: NotchHubModel
     @Environment(\.lunoPalette) private var palette
+    @State private var waving = false
 
     var body: some View {
         ScrollView {
@@ -299,10 +300,20 @@ private struct NotchHomeTab: View {
                 HStack(alignment: .center, spacing: LunoDS.Spacing.md) {
                     Text(model.firstName.isEmpty ? "\(NotchHubModel.greeting(at: model.clock()))." : "\(NotchHubModel.greeting(at: model.clock())), \(model.firstName).")
                         .lunoText(.display).foregroundStyle(palette.text)
-                    LunoMascotView(state: model.showsFinishedFlash ? .stepDone : (model.jobsNeedingYou.isEmpty ? .idle : .needsYou), size: 64,
-                                   squishTrigger: model.helperLaunchCount)
+                    LunoMascotView(state: model.showsFinishedFlash || waving ? .stepDone : (model.jobsNeedingYou.isEmpty ? .idle : .needsYou), size: 64,
+                                   squishTrigger: model.helperLaunchCount, frozenTime: model.mascotFrozenTime)
+                        .task {
+                            guard model.mascotFrozenTime == nil else { return }
+                            // A little hello hop when Home opens.
+                            waving = true
+                            try? await Task.sleep(for: .milliseconds(1100))
+                            waving = false
+                        }
                 }
                 quickActions
+                if !model.ideas.isEmpty {
+                    IdeaDeck(ideas: model.ideas, doIt: model.onDoIdea, dismiss: model.onDismissIdea, never: model.onNeverIdea)
+                }
                 if !model.jobsNeedingYou.isEmpty {
                     section("Needs you") {
                         ForEach(model.jobsNeedingYou) { job in NotchNeedsYouCard(job: job, model: model) }

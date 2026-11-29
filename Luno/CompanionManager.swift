@@ -176,8 +176,16 @@ final class CompanionManager: ObservableObject {
         self.agents.appsMCPServer = { [weak self] in await self?.connections.agentMCPServer() }
         self.agents.connectedAppNames = { [weak self] in self?.connections.connectedApps.map(\.name) ?? [] }
         self.agents.onJobFinished = { [weak self] job in
-            self?.showRoutineResult(job)
-            self?.chatStore?.recordJob(title: job.title, summary: job.failure ?? job.summary, files: job.outputs,
+            guard let self else { return }
+            if job.isQuiet {
+                // Morning ideas: read the helper's reply, then clear the job away.
+                let report = (try? String(contentsOf: job.report, encoding: .utf8)) ?? ""
+                self.ideasService?.receive(jobID: job.id, replies: [job.summary, report])
+                self.agents.dismiss(job.id)
+                return
+            }
+            self.showRoutineResult(job)
+            self.chatStore?.recordJob(title: job.title, summary: job.failure ?? job.summary, files: job.outputs,
                                        report: FileManager.default.fileExists(atPath: job.report.path) ? job.report : nil)
         }
         routineScheduler = RoutineScheduler(store: self.routines) { [weak self] routine in self?.runRoutine(routine) }
@@ -275,6 +283,15 @@ final class CompanionManager: ObservableObject {
             return try await self.walkthroughAskSilently(prompt, screens: []).spoken
         }
     }()
+    lazy var ideaStore: IdeaStore? = chatStore.map { IdeaStore(database: $0.database) }
+    lazy var ideasService: IdeasService? = {
+        guard let ideaStore else { return nil }
+        let service = IdeasService(store: ideaStore)
+        service.connectedApps = { [weak self] in self?.connections.apps.filter(\.connected).map(\.app) ?? [] }
+        service.rememberedFacts = { [weak self] in (self?.memoryStore?.memories.prefix(12).map(\.text)) ?? [] }
+        service.startQuietJob = { [weak self] prompt in self?.agents.start(task: prompt, quiet: true) }
+        return service
+    }()
     /// The answer as it streams, for the chat view.
     @Published private(set) var streamingAnswer = ""
     /// Where the turn in progress came from (voice by default).
@@ -333,6 +350,7 @@ final class CompanionManager: ObservableObject {
 
     func start() {
         memoryService?.start()
+        ideasService?.start()
         refreshAllPermissions()
         print("🔑 Luno start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
         print("🧠 Brain: \(brainProviderDisplayName) · 🔊 Voice: \(speechOutputDisplayName) · 🎙️ Listening: \(buddyDictationManager.transcriptionProviderDisplayName)")
@@ -391,6 +409,7 @@ final class CompanionManager: ObservableObject {
 
     func stop() {
         memoryService?.stop()
+        ideasService?.stop()
         agents.close()
         browserBridge.stop()
         routineScheduler?.stop()
@@ -629,6 +648,17 @@ final class CompanionManager: ObservableObject {
         currentTurnTimer = LunoTurnTimer()
         sendTranscriptToBrainWithScreenshot(transcript: question, screens: screens, brainPrompt: prompt == question ? nil : prompt,
                                             source: .typed, speaks: speak, chatID: chatID)
+    }
+
+    /// "Do it" on one of today's ideas.
+    func doIdea(_ idea: Idea) {
+        ideaStore?.done(idea.id)
+        switch idea.task {
+        case "luno:connections": showSettings(tab: .connections)
+        case "luno:lesson":
+            if let pack = lessonLibrary.packs.first { startLesson(pack) } else { showSettings(tab: .connections) }
+        default: agents.start(task: idea.task)
+        }
     }
 
     /// The hub's big mic button: hold to talk, like Control + Option.

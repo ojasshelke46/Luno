@@ -42,6 +42,7 @@ struct NotchHubHarness {
         var afternoon = DateComponents(); afternoon.year = 2026; afternoon.month = 11; afternoon.day = 29; afternoon.hour = 15
         let fixed = Calendar.current.date(from: afternoon)!
         model.clock = { fixed }
+        model.mascotFrozenTime = 0.5
         configure(model)
         return model
     }
@@ -77,12 +78,19 @@ struct NotchHubHarness {
         return store
     }()
 
+    static let sampleIdeas = [
+        Idea(app: "gmail", kind: "gmail-reply", text: "Draft a reply to Priya about moving standup to 10:30", task: "Draft a reply to Priya"),
+        Idea(app: "googlecalendar", kind: "calendar-prep", text: "Prepare notes for your 4 pm OJT review", task: "Prepare notes"),
+        Idea(app: "github", kind: "github-review", text: "Summarise the 3 open pull requests on Luno", task: "Summarise PRs"),
+    ]
+
     static func snapshots(repo: URL, mode: String, output: URL) throws {
         let states: [(String, NotchHubModel, CGSize)] = [
             ("notch-collapsed-status", sampleModel { $0.voiceStatus = .listening; $0.jobs = Array(sampleJobs[1...2]) }, CGSize(width: 320, height: 60)),
             ("notch-peek", sampleModel { $0.mode = .peek; $0.voiceStatus = .listening; $0.audioLevel = 0.5
                 $0.liveTranscript = "Settings mein jaake dark mode on karo" }, CGSize(width: 520, height: 150)),
             ("notch-home", sampleModel { $0.mode = .expanded; $0.jobs = sampleJobs }, CGSize(width: 800, height: 600)),
+            ("notch-home-ideas", sampleModel { $0.mode = .expanded; $0.ideas = sampleIdeas }, CGSize(width: 800, height: 600)),
             ("notch-chat-empty", sampleModel { $0.mode = .expanded; $0.tab = .chat }, CGSize(width: 800, height: 600)),
             ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
         ]

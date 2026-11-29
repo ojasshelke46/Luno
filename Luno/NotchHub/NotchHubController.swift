@@ -216,6 +216,12 @@ final class NotchHubController {
             self?.model.chatActions.focusSearchRequest += 1
         }
         model.chatStore = companionManager.chatStore
+        model.onDoIdea = { [weak self] idea in
+            self?.collapse()
+            self?.companionManager.doIdea(idea)
+        }
+        model.onDismissIdea = { [weak self] idea in self?.companionManager.ideaStore?.dismiss(idea.id) }
+        model.onNeverIdea = { [weak self] idea in self?.companionManager.ideaStore?.neverSuggest(kindOf: idea.id) }
         model.chatActions.ask = { [weak self] text, speak, attachment, chatID in
             self?.companionManager.askTyped(text, speak: speak, attachment: attachment, chatID: chatID)
         }
@@ -274,6 +280,9 @@ final class NotchHubController {
             .removeDuplicates()
             .sink { [weak self] state in self?.voiceStateChanged(state) }
             .store(in: &cancellables)
+        companionManager.ideaStore?.$ideas
+            .sink { [weak self] ideas in self?.model.ideas = ideas }
+            .store(in: &cancellables)
         companionManager.$streamingAnswer
             .sink { [weak self] text in self?.model.chatActions.streamingAnswer = text }
             .store(in: &cancellables)
@@ -317,7 +326,8 @@ final class NotchHubController {
         }
     }
 
-    func jobsChanged(_ jobs: [AgentCenter.Job]) {
+    func jobsChanged(_ allJobs: [AgentCenter.Job]) {
+        let jobs = allJobs.filter { !$0.isQuiet }
         model.jobs = jobs.map(\.notchSummary)
         // Flash only for jobs seen running, not ones that were already done.
         let finished = Set(jobs.filter { !$0.isRunning }.map(\.id))

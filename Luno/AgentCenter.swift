@@ -77,6 +77,9 @@ final class AgentCenter: ObservableObject {
         var turnID: String?
         /// Set when a routine started this job: its result becomes a card.
         var routineID: String?
+        /// Background housekeeping (morning ideas): no sounds, no speech,
+        /// not shown in the HUD or saved into chats.
+        var isQuiet = false
         /// Which helper mascot runs it (research, browser, writer, coder, workflow).
         var helper: SubagentKind = .research
 
@@ -138,7 +141,7 @@ final class AgentCenter: ObservableObject {
     /// Starts a background job and returns its id. `context` is text the user
     /// was looking at (an answer card); `screenCaptures` are already shielded.
     @discardableResult
-    func start(task: String, context: String? = nil, screenCaptures: [CompanionScreenCapture] = [], routineID: String? = nil) -> String {
+    func start(task: String, context: String? = nil, screenCaptures: [CompanionScreenCapture] = [], routineID: String? = nil, quiet: Bool = false) -> String {
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = workspace.newJobID(for: task)
         let record = AgentJobRecord(id: id, title: Self.title(for: task), task: task, status: .working,
@@ -147,9 +150,12 @@ final class AgentCenter: ObservableObject {
         var job = Job(id: id, title: record.title, task: task, folder: folder, startedAt: record.startedAt)
         job.routineID = routineID
         job.helper = SubagentKind.classify(task: task, isRoutine: routineID != nil)
+        job.isQuiet = quiet
         jobs.append(job)
-        onJobStarted?()
-        if playsSounds { AgentSound.launch.play() }
+        if !quiet {
+            onJobStarted?()
+            if playsSounds { AgentSound.launch.play() }
+        }
         Self.logger.info("🚀 agent job \(id, privacy: .public) · \(task, privacy: .public)")
         Task { await run(jobID: id, task: task, context: context, screenCaptures: screenCaptures) }
         return id
@@ -486,6 +492,7 @@ final class AgentCenter: ObservableObject {
         if let threadID = job.threadID { Task { _ = try? await server.request("thread/unsubscribe", ["threadId": threadID]) } }
         if let finished = self.job(jobID) { onJobFinished(finished) }
         Self.logger.info("🏁 agent job \(jobID, privacy: .public) \(status.rawValue, privacy: .public) · \(outputs.count) file(s) \(failure ?? "", privacy: .public)")
+        if job.isQuiet { return }
         switch status {
         case .finished:
             if playsSounds { AgentSound.done.play() }
