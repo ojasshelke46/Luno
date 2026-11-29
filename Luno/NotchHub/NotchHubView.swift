@@ -100,9 +100,8 @@ private struct NotchStatusWings: View {
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if !model.runningJobs.isEmpty {
                     HStack(spacing: -4) {
-                        ForEach(Array(model.runningJobs.prefix(3).enumerated()), id: \.offset) { index, _ in
-                            Circle().fill([LunoDS.Colors.lunoYellow, LunoDS.Colors.researchGreen, LunoDS.Colors.browserPurple][index])
-                                .frame(width: 10, height: 10)
+                        ForEach(Array(model.runningJobs.prefix(3).enumerated()), id: \.offset) { _, job in
+                            Circle().fill(job.helper.color).frame(width: 10, height: 10)
                         }
                     }
                 }
@@ -295,12 +294,8 @@ private struct NotchHomeTab: View {
                 HStack(alignment: .center, spacing: LunoDS.Spacing.md) {
                     Text(model.firstName.isEmpty ? "\(NotchHubModel.greeting())." : "\(NotchHubModel.greeting()), \(model.firstName).")
                         .lunoText(.display).foregroundStyle(palette.text)
-                    ZStack {
-                        Circle().fill(LunoDS.Colors.lunoYellow).overlay(Circle().strokeBorder(palette.line, lineWidth: LunoDS.Border.large))
-                        LunoEyes(height: 16, isLively: true)
-                    }
-                    .frame(width: 52, height: 52)
-                    .background(Circle().fill(palette.shadow).offset(x: 3, y: 4))
+                    LunoMascotView(state: model.showsFinishedFlash ? .stepDone : (model.jobsNeedingYou.isEmpty ? .idle : .needsYou), size: 64,
+                                   squishTrigger: model.helperLaunchCount)
                 }
                 quickActions
                 if !model.jobsNeedingYou.isEmpty {
@@ -372,6 +367,7 @@ private struct NotchNeedsYouCard: View {
     var body: some View {
         LunoCard(tab: LunoDS.Colors.errorRed) {
             HStack(spacing: LunoDS.Spacing.xs) {
+                SubagentMascotView(kind: job.helper, phase: .needsYou, size: 34)
                 LunoChip(title: "Needs you", systemImage: "exclamationmark", fill: LunoDS.Colors.errorRed)
                 Text(job.title).lunoText(.callout).foregroundStyle(palette.secondaryText).lineLimit(1)
             }
@@ -401,8 +397,9 @@ private struct NotchRunningCard: View {
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
-        LunoCard(tab: LunoDS.Colors.lunoYellow) {
-            HStack(alignment: .firstTextBaseline) {
+        LunoCard(tab: job.helper.color) {
+            HStack(alignment: .center) {
+                SubagentMascotView(kind: job.helper, phase: .working, size: 34)
                 Text(job.title).lunoText(.headline).foregroundStyle(palette.text).lineLimit(1)
                 Spacer()
                 if job.stepsTotal > 0 {

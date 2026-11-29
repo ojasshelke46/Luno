@@ -77,6 +77,17 @@ final class AgentCenter: ObservableObject {
         var turnID: String?
         /// Set when a routine started this job: its result becomes a card.
         var routineID: String?
+        /// Which helper mascot runs it (research, browser, writer, coder, workflow).
+        var helper: SubagentKind = .research
+
+        var helperPhase: SubagentPhase {
+            switch status {
+            case .working: .working
+            case .needsYou: .needsYou
+            case .finished: .done
+            case .failed, .stopped: .failed
+            }
+        }
 
         var isRunning: Bool { status == .working || status == .needsYou }
         var report: URL { folder.appendingPathComponent("report.md") }
@@ -134,6 +145,7 @@ final class AgentCenter: ObservableObject {
         let folder = (try? workspace.create(record)) ?? workspace.folder(for: id)
         var job = Job(id: id, title: record.title, task: task, folder: folder, startedAt: record.startedAt)
         job.routineID = routineID
+        job.helper = SubagentKind.classify(task: task, isRoutine: routineID != nil)
         jobs.append(job)
         if playsSounds { AgentSound.launch.play() }
         Self.logger.info("🚀 agent job \(id, privacy: .public) · \(task, privacy: .public)")
@@ -629,6 +641,7 @@ extension AgentCenter {
     }
 
     func runBrowserTool(_ jobID: String, requestID: CodexAppServer.RequestID, tool: String, arguments: [String: Any]) {
+        update(jobID) { if $0.helper != .workflow { $0.helper = .browser } }
         guard let browser, browser.isConnected else {
             toolText(requestID, "Chrome isn't connected to Luno. Tell the user to set up the Luno extension in Luno's Settings, or do the job without the browser.", success: false)
             return

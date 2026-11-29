@@ -296,6 +296,8 @@ final class NotchHubController {
         // Flash only for jobs seen running, not ones that were already done.
         let finished = Set(jobs.filter { !$0.isRunning }.map(\.id))
         if !finished.intersection(knownRunningJobIDs).isEmpty { flashFinished() }
+        let running = Set(jobs.filter(\.isRunning).map(\.id))
+        if !running.subtracting(knownRunningJobIDs).isEmpty { model.helperLaunchCount += 1 }
         knownRunningJobIDs = Set(jobs.filter(\.isRunning).map(\.id))
         let asking = Set(jobs.filter { $0.needsYou != nil }.map(\.id))
         if !asking.subtracting(knownQuestionJobIDs).isEmpty {

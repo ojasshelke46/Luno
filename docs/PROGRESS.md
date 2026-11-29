@@ -341,6 +341,14 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Gallery:** a Luno section with a live 160 pt mascot, buttons for every state, the 16/28/64 pt sizes, and a still row of all ten. Snapshots are recorded.
 - **Tests:** 37 LunoDS checks (blink timing, blending, each state's face, Reduce Motion, helper classification).
 
+### Prompt 12B, step 3: helper animations
+
+- **Helpers** (`LunoSubagents.swift`): Research (green, magnifier sweeping), Browser (purple, window with loading dots), Writer (pink, scribbling pencil), Coder (cyan, blinking </> tile), Workflow (orange, nodes pulsing in turn) and Operator (red, tapping cursor; it arrives with computer control).
+- **Shared moments:** launching pops out with a bounce; needs you shakes with a red "!" chip; done hops with a green check chip; failed droops and turns grey with a red chip giving the reason.
+- **Jobs pick their helper:** from the task (code → Coder, write/draft/email → Writer, site/browser → Browser, routines → Workflow, otherwise Research), and switch to Browser the first time they use Chrome.
+- **Where they show:** the Agent HUD's job cards and the notch: the collapsed pill's dots take the helpers' colours, and running and needs-you cards show the helper mascot. The main Luno on the notch's Home does a split squish when a helper launches, hops when one finishes, and shakes while one needs you.
+- **Tests:** notch behaviour and the agent end-to-end test pass; the gallery has a Helpers row with a phase switcher.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

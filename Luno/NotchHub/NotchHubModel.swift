@@ -41,6 +41,8 @@ final class NotchHubModel: ObservableObject {
         var summary: String
         var failure: String?
         var finishedAt: Date?
+        var helper: SubagentKind = .research
+        var phase: SubagentPhase = .working
     }
 
     @Published var mode: Mode = .collapsed
@@ -55,6 +57,8 @@ final class NotchHubModel: ObservableObject {
     @Published var jobs: [JobSummary] = []
     /// A job just finished: the collapsed pill flashes a green check.
     @Published var showsFinishedFlash = false
+    /// Bumped when a helper launches: the main Luno does a little split squish.
+    @Published var helperLaunchCount = 0
 
     @Published var notchSize = CGSize(width: 185, height: 32)
     @Published var hasNotch = true
@@ -109,6 +113,6 @@ extension AgentCenter.Job {
             id: id, title: title, activity: activity, isRunning: isRunning,
             stepsDone: plan.filter { $0.status == .completed }.count, stepsTotal: plan.count,
             question: needsYou.map { .init(title: $0.title, detail: $0.detail, isApproval: $0.kind == .approval, options: $0.options) },
-            summary: summary, failure: failure, finishedAt: finishedAt)
+            summary: summary, failure: failure, finishedAt: finishedAt, helper: helper, phase: helperPhase)
     }
 }

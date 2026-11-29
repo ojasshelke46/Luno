@@ -156,7 +156,8 @@ private struct AgentJobCard: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
-            statusIcon.frame(width: 16, height: 16)
+            SubagentMascotView(kind: job.helper, phase: job.helperPhase, size: 34, reason: job.status == .stopped ? "Stopped" : nil)
+                .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 2) {
                 Text(job.title).font(.system(size: 12, weight: .semibold)).lineLimit(2)
                 TimelineView(.periodic(from: .now, by: 1)) { context in

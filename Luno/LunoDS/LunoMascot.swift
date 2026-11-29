@@ -206,6 +206,8 @@ struct LunoMascotView: View {
     var direction: CGFloat = 0
     var badge: SubagentKind? = nil
     var showsShadow = true
+    /// Change it to make Luno do a quick "split" squish (a helper launched).
+    var squishTrigger = 0
     /// Fixed time for snapshots; nil animates live.
     var frozenTime: Double? = nil
 
@@ -226,6 +228,20 @@ struct LunoMascotView: View {
             }
         }
         .frame(width: size, height: size)
+        .keyframeAnimator(initialValue: CGSize(width: 1, height: 1), trigger: squishTrigger) { content, scale in
+            content.scaleEffect(x: scale.width, y: scale.height, anchor: .bottom)
+        } keyframes: { _ in
+            KeyframeTrack(\.width) {
+                SpringKeyframe(1.18, duration: 0.12)
+                SpringKeyframe(0.94, duration: 0.14)
+                SpringKeyframe(1, duration: 0.3, spring: .bouncy)
+            }
+            KeyframeTrack(\.height) {
+                SpringKeyframe(0.82, duration: 0.12)
+                SpringKeyframe(1.06, duration: 0.14)
+                SpringKeyframe(1, duration: 0.3, spring: .bouncy)
+            }
+        }
         .onAppear { currentState = state; previousState = state }
         .onChange(of: state) { _, new in
             previousState = currentState
