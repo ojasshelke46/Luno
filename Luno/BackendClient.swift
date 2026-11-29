@@ -82,9 +82,8 @@ final class BackendClient {
 
     private let urlSession: URLSession
 
-    init(baseURL: URL? = BackendClient.configuredBaseURL()) {
+    init(baseURL: URL? = BackendClient.configuredBaseURL(), configuration: URLSessionConfiguration = .default) {
         self.baseURL = baseURL
-        let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 30
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
@@ -174,14 +173,7 @@ final class BackendClient {
         AsyncThrowingStream { continuation in
             let streamingTask = Task {
                 do {
-                    let request = try await authorizedRequest(
-                        url: try endpointURL(path: path),
-                        method: "POST",
-                        jsonBody: jsonBody,
-                        extraHeaders: ["Accept": "text/event-stream"],
-                        forceTokenRefresh: false
-                    )
-                    let (bytes, response) = try await urlSession.bytes(for: request)
+                    let (bytes, response) = try await authorizedEventStream(path: path, jsonBody: jsonBody)
                     guard let httpResponse = response as? HTTPURLResponse else { throw BackendError.invalidResponse }
                     guard (200..<300).contains(httpResponse.statusCode) else {
                         var errorBody = Data()
@@ -192,7 +184,9 @@ final class BackendClient {
 
                     var pendingEventName: String?
                     var pendingDataLines: [String] = []
-                    for try await line in bytes.lines {
+                    // AsyncBytes.lines may skip empty lines. SSE needs those
+                    // delimiters to dispatch an event before the connection closes.
+                    func consumeLine(_ line: String) {
                         if line.isEmpty {
                             if !pendingDataLines.isEmpty {
                                 continuation.yield(ServerSentEvent(eventName: pendingEventName, data: pendingDataLines.joined(separator: "\n")))
@@ -205,7 +199,17 @@ final class BackendClient {
                             pendingDataLines.append(String(line.dropFirst("data:".count)).trimmingCharacters(in: .whitespaces))
                         }
                     }
-                    // `lines` drops the blank line that ends the final event.
+                    var lineBytes = Data()
+                    for try await byte in bytes {
+                        if byte == 10 {
+                            if lineBytes.last == 13 { lineBytes.removeLast() }
+                            consumeLine(String(decoding: lineBytes, as: UTF8.self))
+                            lineBytes.removeAll(keepingCapacity: true)
+                        } else {
+                            lineBytes.append(byte)
+                        }
+                    }
+                    if !lineBytes.isEmpty { consumeLine(String(decoding: lineBytes, as: UTF8.self)) }
                     if !pendingDataLines.isEmpty {
                         continuation.yield(ServerSentEvent(eventName: pendingEventName, data: pendingDataLines.joined(separator: "\n")))
                     }
@@ -216,6 +220,20 @@ final class BackendClient {
             }
             continuation.onTermination = { _ in streamingTask.cancel() }
         }
+    }
+
+    private func authorizedEventStream(path: String, jsonBody: Data) async throws -> (URLSession.AsyncBytes, URLResponse) {
+        for attempt in 0..<2 {
+            let request = try await authorizedRequest(url: endpointURL(path: path), method: "POST", jsonBody: jsonBody,
+                                                      extraHeaders: ["Accept": "text/event-stream"], forceTokenRefresh: attempt == 1)
+            let (bytes, response) = try await urlSession.bytes(for: request)
+            if attempt == 0, (response as? HTTPURLResponse)?.statusCode == 401 {
+                bytes.task.cancel()
+                continue
+            }
+            return (bytes, response)
+        }
+        throw BackendError.invalidResponse
     }
 
     /// Opens a WebSocket to /stt or /tts with the user's token in the handshake.

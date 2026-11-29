@@ -377,9 +377,12 @@ struct BlueCursorView: View {
             timer?.invalidate()
             navigationAnimationTimer?.invalidate()
         }
-        .onChange(of: companionManager.detectedElementScreenLocation) { newLocation in
+        .onChange(of: companionManager.detectedElementScreenLocation) { _, newLocation in
             // When a UI element location is detected, navigate the buddy to
             // that position so it points at the element.
+            if newLocation == nil && buddyNavigationMode != .followingCursor {
+                cancelNavigationAndResumeFollowing()
+            }
             guard let screenLocation = newLocation,
                   let displayFrame = companionManager.detectedElementDisplayFrame else {
                 return
@@ -563,6 +566,9 @@ struct BlueCursorView: View {
                             + t * t * endPosition.y
 
                 self.cursorPosition = CGPoint(x: bezierX, y: bezierY)
+                if currentFrame == 1 && !self.isReturningToCursor {
+                    self.companionManager.markPointingStarted()
+                }
 
                 // Rotation: face the direction of travel by computing the tangent
                 // to the bezier curve. B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1)

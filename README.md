@@ -2,7 +2,7 @@
 
 A macOS menu bar AI buddy that lives next to your cursor. Hold **Control + Option**, ask out loud, and Luno answers by voice and can point at things on your screen.
 
-> The brain currently streams a canned reply. Signed-in builds with a configured Worker can use Sarvam for listening and speaking. The menu bar panel offers a **Use Bulbul v3** switch and a voice picker. Bulbul v2 is selected by default and falls back to the macOS voice when rejected. Option-click the menu bar icon to see release-to-first-audio latency. [Project progress](docs/PROGRESS.md)
+> Luno uses your signed-in ChatGPT plan through the local Codex helper. In the menu bar panel, open **Brain settings** and choose **Connect ChatGPT**. Use the arrows to change the order of ChatGPT, Claude on Bedrock and Gemini. Signed-in builds with a configured Worker can use Sarvam for listening and speaking. The menu bar panel offers a **Use Bulbul v3** switch and a voice picker. Bulbul v2 is selected by default and falls back to the macOS voice when rejected. Holding the shortcut captures labeled screenshots and prepares the first provider. Luno starts pointing as soon as the model identifies a target. Option-click the menu bar icon to see release-to-first-token and release-to-first-audio latency. [Project progress](docs/PROGRESS.md)
 
 ## Run it
 

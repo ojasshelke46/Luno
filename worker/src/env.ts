@@ -20,6 +20,7 @@ export interface Env {
   SARVAM_TTS_DEFAULT_MODEL: string;
   BEDROCK_REGION: string;
   BEDROCK_MODEL: string;
+  BEDROCK_VOICE_MODEL: string;
   BEDROCK_FALLBACK_MODEL: string;
   GEMINI_MODEL: string;
 }

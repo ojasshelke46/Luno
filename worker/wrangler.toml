@@ -11,6 +11,7 @@ compatibility_flags = ["nodejs_compat"]
 SARVAM_STT_DEFAULT_MODEL = "saaras:v3-realtime"
 SARVAM_TTS_DEFAULT_MODEL = "bulbul:v2"
 BEDROCK_REGION = "ap-south-1"
+BEDROCK_VOICE_MODEL = "in.anthropic.claude-haiku-4-5-20251001-v1:0"
 BEDROCK_MODEL = "anthropic.claude-opus-5-5"
 BEDROCK_FALLBACK_MODEL = "anthropic.claude-opus-4-8"
 GEMINI_MODEL = "gemini-3.8-flash"

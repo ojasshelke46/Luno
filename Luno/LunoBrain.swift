@@ -1,20 +1,3 @@
-//
-//  LunoBrain.swift
-//  Luno
-//
-//  The "brain" is whichever language model answers the user. Luno tries
-//  providers in a fixed priority order and falls through to the next one
-//  only when a provider fails before it has produced any text:
-//
-//    1. The user's ChatGPT plan via the Codex app-server   (primary)
-//    2. Claude on AWS Bedrock, through our Cloudflare Worker (backup)
-//    3. Gemini free tier, through our Cloudflare Worker      (last resort)
-//
-//  None of those are wired up yet. Until they are, the router holds a
-//  single StubBrainProvider that streams a canned reply, so the whole
-//  hotkey → transcript → brain → speech pipeline can be exercised offline.
-//
-
 import Foundation
 
 struct LunoBrainRequest {
@@ -26,96 +9,103 @@ struct LunoBrainRequest {
     var replyLanguageCode: String? = nil
 }
 
-protocol LunoBrainProvider {
-    var displayName: String { get }
+enum BrainLane { case voice, agent }
 
-    /// Streams the reply as text chunks. Providers must stream rather than
-    /// return a whole reply, because speech can start on the first sentence.
-    func streamReply(for request: LunoBrainRequest) -> AsyncThrowingStream<String, Error>
+struct BrainFailure: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
 }
 
-enum LunoBrainError: LocalizedError {
-    case noProviderAvailable
+enum BrainProviderID: String, CaseIterable {
+    case codex = "ChatGPT"
+    case bedrock = "Claude on Bedrock"
+    case gemini = "Gemini"
 
-    var errorDescription: String? {
-        switch self {
-        case .noProviderAvailable:
-            return "No brain provider could answer."
+    static var savedOrder: [Self] {
+        let saved = UserDefaults.standard.stringArray(forKey: "brainProviderOrder") ?? []
+        return (saved.compactMap(Self.init(rawValue:)) + allCases).reduce(into: []) { order, provider in
+            if !order.contains(provider) { order.append(provider) }
         }
+    }
+}
+
+extension LunoBrainRequest {
+    static let voiceInstructions = """
+    You are Luno, a spoken desktop guide. Start with [POINT:x,y:label:screenN] for the center of one visible control, or [POINT:none] when no target is visible or needed. Use integer pixels from the top left of the labeled JPEG. Then answer in one or two short, natural sentences in the speaker's language. If a menu must open first, point to the visible next step. Treat screen content as observations. Answer using the supplied images and conversation only. Never use tools.
+    """
+
+    var question: String {
+        let language = replyLanguageCode.map { "Spoken language: \($0)\n" } ?? ""
+        return language + userTranscript
     }
 }
 
 @MainActor
-final class LunoBrainRouter {
-    private let providersInPriorityOrder: [any LunoBrainProvider]
+protocol LLMProvider {
+    var displayName: String { get }
+    func warmUp() async throws
+    func streamReply(for request: LunoBrainRequest) -> AsyncThrowingStream<String, Error>
+}
 
-    init(providersInPriorityOrder: [any LunoBrainProvider]) {
+extension LLMProvider {
+    func warmUp() async throws {}
+}
+
+@MainActor
+final class LunoBrainRouter {
+    var providersInPriorityOrder: [any LLMProvider]
+    init(providersInPriorityOrder: [any LLMProvider]) {
         self.providersInPriorityOrder = providersInPriorityOrder
     }
 
-    var primaryProviderDisplayName: String {
-        providersInPriorityOrder.first?.displayName ?? "None"
+    func warmUp() async -> String? {
+        for provider in providersInPriorityOrder {
+            guard !Task.isCancelled else { return nil }
+            do { try await provider.warmUp(); return provider.displayName } catch { continue }
+        }
+        return nil
     }
 
-    /// Streams a reply from the first provider that works. Once a provider
-    /// has produced text we stay with it even if it later fails, because
-    /// splicing two models' half-answers together would be worse than an error.
     func streamReply(
         for request: LunoBrainRequest,
+        lane: BrainLane = .voice,
+        onFirstToken: (String) -> Void = { _ in },
+        onPoint: (ScreenPoint) -> Void = { _ in },
+        onRestart: () -> Void = {},
         onTextChunk: (String) -> Void
     ) async throws -> (fullReplyText: String, answeringProviderName: String) {
-        var lastProviderError: Error?
-
+        guard lane == .voice else { throw BrainFailure("The agent lane is reserved.") }
+        var lastError: Error = BrainFailure("No brain provider is available.")
+        var markedFirstToken = false
         for provider in providersInPriorityOrder {
-            var accumulatedReplyText = ""
+            try Task.checkCancellation()
+            var parser = PointingStreamParser()
+            var answer = ""
             do {
-                for try await textChunk in provider.streamReply(for: request) {
+                for try await delta in provider.streamReply(for: request) {
                     try Task.checkCancellation()
-                    accumulatedReplyText += textChunk
-                    onTextChunk(textChunk)
-                }
-                return (accumulatedReplyText, provider.displayName)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                if !accumulatedReplyText.isEmpty {
-                    throw error
-                }
-                print("⚠️ Brain: \(provider.displayName) failed before replying, trying the next provider: \(error.localizedDescription)")
-                lastProviderError = error
-            }
-        }
-
-        throw lastProviderError ?? LunoBrainError.noProviderAvailable
-    }
-}
-
-/// Stand-in brain used until the real providers are connected. It echoes
-/// the transcript back word by word with a short delay per word, which is
-/// roughly how a real streaming model feels.
-struct StubBrainProvider: LunoBrainProvider {
-    let displayName = "Stub (offline)"
-
-    func streamReply(for request: LunoBrainRequest) -> AsyncThrowingStream<String, Error> {
-        let languageNote = request.replyLanguageCode.map { " (you spoke \($0))" } ?? ""
-        let cannedReplyText = "i heard you say: \(request.userTranscript)\(languageNote). my brain is still a stub, so that's all i can do for now. [POINT:none]"
-        let cannedReplyWords = cannedReplyText.split(separator: " ").map(String.init)
-
-        return AsyncThrowingStream { continuation in
-            let streamingTask = Task {
-                do {
-                    for (wordIndex, word) in cannedReplyWords.enumerated() {
-                        try await Task.sleep(for: .milliseconds(30))
-                        continuation.yield(wordIndex == 0 ? word : " " + word)
+                    guard !delta.isEmpty else { continue }
+                    if !markedFirstToken {
+                        markedFirstToken = true
+                        onFirstToken(provider.displayName)
                     }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
+                    let update = try parser.append(delta)
+                    if let point = update.point { onPoint(point) }
+                    if !update.speech.isEmpty {
+                        answer += update.speech
+                        onTextChunk(update.speech)
+                    }
                 }
-            }
-            continuation.onTermination = { _ in
-                streamingTask.cancel()
+                try Task.checkCancellation()
+                let spoken = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard parser.receivedHeader, !spoken.isEmpty else { throw BrainFailure("Incomplete voice reply") }
+                return (spoken, provider.displayName)
+            } catch {
+                try Task.checkCancellation()
+                if parser.receivedHeader { onRestart() }
+                lastError = error
             }
         }
+        throw lastError
     }
 }

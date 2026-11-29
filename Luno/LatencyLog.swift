@@ -38,6 +38,11 @@ final class LatencyLog: ObservableObject {
             return final - keyUp
         }
 
+        var keyUpToFirstTokenMilliseconds: Int? {
+            guard let release = offset(.hotkeyReleased), let token = offset(.brainFirstToken) else { return nil }
+            return token - release
+        }
+
         var keyUpToFirstAudioMilliseconds: Int? {
             guard let keyUp = offset(.hotkeyReleased), let speech = offset(.firstAudio) else { return nil }
             return speech - keyUp

@@ -92,7 +92,8 @@ final class CompanionManager: ObservableObject {
         speechOutput.sarvam.voiceSettingsDidChange(settings)
     }
 
-    init() {
+    init(codexProvider: CodexProvider = CodexProvider()) {
+        self.codexProvider = codexProvider
         let backendClient = BackendClient()
         let authManager = AuthManager(backendClient: backendClient)
         let speechTranscriptionProvider = FallbackTranscriptionProvider(
@@ -118,13 +119,30 @@ final class CompanionManager: ObservableObject {
         speechTranscriptionProvider.speechInputModeDidChange()
     }
 
-    /// Real providers (Codex app-server, Bedrock, Gemini) get added here in
-    /// priority order as they are built. See LunoBrain.swift.
-    private let brainRouter = LunoBrainRouter(providersInPriorityOrder: [
-        StubBrainProvider()
-    ])
+    let codexProvider: CodexProvider
+    @Published private(set) var providerOrder = BrainProviderID.savedOrder
+    private lazy var brainRouter = LunoBrainRouter(providersInPriorityOrder: orderedProviders)
+    private var orderedProviders: [any LLMProvider] {
+        providerOrder.map { provider in
+            switch provider {
+            case .codex: return codexProvider
+            case .bedrock: return BedrockClaudeProvider(client: backendClient)
+            case .gemini: return GeminiProvider(client: backendClient)
+            }
+        }
+    }
 
-    var brainProviderDisplayName: String { brainRouter.primaryProviderDisplayName }
+    func moveProvider(_ provider: BrainProviderID, by offset: Int) {
+        guard let index = providerOrder.firstIndex(of: provider), providerOrder.indices.contains(index + offset) else { return }
+        providerOrder.swapAt(index, index + offset)
+        UserDefaults.standard.set(providerOrder.map(\.rawValue), forKey: "brainProviderOrder")
+        brainRouter.providersInPriorityOrder = orderedProviders
+    }
+
+    private var captureTask: Task<[CompanionScreenCapture], Error>?
+    private var brainWarmUpTask: Task<Void, Never>?
+    var brainProviderDisplayName: String { providerOrder[0].rawValue }
+
     var speechOutputDisplayName: String { speechOutput.displayName }
 
     /// Conversation history so the brain remembers prior exchanges within a session.
@@ -245,6 +263,10 @@ final class CompanionManager: ObservableObject {
 
     func stop() {
         globalPushToTalkShortcutMonitor.stop()
+        captureTask?.cancel()
+        captureTask = nil
+        brainWarmUpTask?.cancel()
+        codexProvider.close()
         buddyDictationManager.cancelCurrentDictation()
         overlayWindowManager.hideOverlay()
         transientHideTask?.cancel()
@@ -449,9 +471,7 @@ final class CompanionManager: ObservableObject {
             speechOutput.sarvam.stopGotItSound()
             voiceState = .idle
 
-            let turnTimer = LunoTurnTimer()
-            currentTurnTimer = turnTimer
-            turnTimer.mark(.hotkeyPressed)
+            let (turnTimer, screens) = prepareBrainTurn()
             hasMarkedFirstPartialForCurrentTurn = false
             liveTranscriptText = ""
 
@@ -482,7 +502,7 @@ final class CompanionManager: ObservableObject {
                         self?.handleLiveTranscriptUpdate(partialTranscript)
                     },
                     submitDraftText: { [weak self] finalTranscript in
-                        guard let self else { return }
+                        guard let self, currentTurnTimer === turnTimer else { return }
                         self.lastTranscript = finalTranscript
                         self.liveTranscriptText = finalTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
                         if self.listeningStatus.activeEngine == .sarvam {
@@ -496,7 +516,7 @@ final class CompanionManager: ObservableObject {
                         ].compactMap { $0 }.joined(separator: " · ")
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         print("🗣️ Companion received transcript: \(finalTranscript)")
-                        self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript)
+                        self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                     }
                 )
             }
@@ -509,6 +529,9 @@ final class CompanionManager: ObservableObject {
             currentTurnTimer?.mark(.hotkeyReleased)
             pendingKeyboardShortcutStartTask?.cancel()
             pendingKeyboardShortcutStartTask = nil
+            // The transcript callback retains this press’s capture task. Drop
+            // the manager’s reference so an empty press leaves no stored image.
+            captureTask = nil
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
             speechOutput.sarvam.playGotItSound()
             currentTurnTimer?.mark(.releaseChime)
@@ -519,10 +542,33 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - AI Response Pipeline
 
-    /// Captures screenshots, streams the brain's reply, speaks it, and
-    /// triggers pointing if the reply ends in a [POINT:x,y:label] tag. The
-    /// cursor stays in the spinner/processing state until speech begins.
-    private func sendTranscriptToBrainWithScreenshot(transcript: String) {
+    /// Capture and provider setup run concurrently with dictation. The task
+    /// captured by the transcript callback belongs to this particular press.
+    func prepareBrainTurn(capture: @escaping @MainActor () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG)
+        -> (LunoTurnTimer, Task<[CompanionScreenCapture], Error>) {
+        let turnTimer = LunoTurnTimer()
+        currentTurnTimer = turnTimer
+        turnTimer.mark(.hotkeyPressed)
+        captureTask?.cancel()
+        let screens = Task {
+            let captures = try await capture()
+            try Task.checkCancellation()
+            turnTimer.mark(.screenshotsCaptured, detail: "\(captures.count) screen(s)")
+            return captures
+        }
+        captureTask = screens
+        brainWarmUpTask?.cancel()
+        brainWarmUpTask = Task {
+            turnTimer.mark(.brainWarmUp)
+            if let provider = await brainRouter.warmUp(), !Task.isCancelled {
+                turnTimer.mark(.brainReady, detail: provider)
+            }
+        }
+        return (turnTimer, screens)
+    }
+
+    /// Consumes this press’s key-down images and starts pointing as soon as the header arrives.
+    func sendTranscriptToBrainWithScreenshot(transcript: String, screens: Task<[CompanionScreenCapture], Error>) {
         currentResponseTask?.cancel()
         speechOutput.stopSpeaking()
 
@@ -549,11 +595,9 @@ final class CompanionManager: ObservableObject {
             voiceState = .processing
 
             do {
-                // Capture all connected screens so the brain has full context
-                let screenCaptures = try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
-                turnTimer.mark(.screenshotsCaptured, detail: "\(screenCaptures.count) screen(s)")
-
-                guard !Task.isCancelled else { return }
+                let screenCaptures = try await screens.value
+                try Task.checkCancellation()
+                captureTask = nil
 
                 let brainRequest = LunoBrainRequest(
                     userTranscript: transcript,
@@ -574,51 +618,29 @@ final class CompanionManager: ObservableObject {
                         speechOutput.enqueue(sentence)
                     }
                 }
-                var hasReceivedFirstToken = false
-                let (fullResponseText, answeringProviderName) = try await brainRouter.streamReply(
+                let (spokenText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
-                    onTextChunk: { text in
-                        if !hasReceivedFirstToken {
-                            hasReceivedFirstToken = true
-                            turnTimer.mark(.brainFirstToken)
-                        }
-                        enqueue(chunker.append(text))
-                    }
+                    onFirstToken: { turnTimer.mark(.brainFirstToken, detail: $0) },
+                    onPoint: { point in
+                        guard screenCaptures.indices.contains(point.screenNumber - 1) else { return }
+                        let capture = screenCaptures[point.screenNumber - 1]
+                        guard point.x < capture.screenshotWidthInPixels, point.y < capture.screenshotHeightInPixels else { return }
+                        voiceState = .idle
+                        detectedElementDisplayFrame = capture.displayFrame
+                        detectedElementBubbleText = point.label
+                        turnTimer.mark(.pointReceived, detail: "screen\(point.screenNumber)")
+                        detectedElementScreenLocation = Self.globalScreenLocation(
+                            forScreenshotPixelCoordinate: CGPoint(x: point.x, y: point.y), in: capture)
+                    },
+                    onRestart: {
+                        clearDetectedElementLocation()
+                        chunker = SpeechSentenceChunker()
+                        beginSpeech()
+                    },
+                    onTextChunk: { enqueue(chunker.append($0)) }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
-
-                guard !Task.isCancelled else { return }
-
-                // Parse the [POINT:...] tag from the response
-                let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-                let spokenText = parseResult.spokenText
-
-                // Switch to idle BEFORE setting the location so the cursor
-                // becomes visible and can fly to the target. Without this, the
-                // spinner hides the cursor and the flight animation is invisible.
-                if parseResult.coordinate != nil {
-                    voiceState = .idle
-                }
-
-                // Pick the screen capture matching the brain's screen number,
-                // falling back to the cursor screen if not specified.
-                let targetScreenCapture: CompanionScreenCapture? = {
-                    if let screenNumber = parseResult.screenNumber,
-                       screenNumber >= 1 && screenNumber <= screenCaptures.count {
-                        return screenCaptures[screenNumber - 1]
-                    }
-                    return screenCaptures.first(where: { $0.isCursorScreen })
-                }()
-
-                if let pointCoordinate = parseResult.coordinate,
-                   let targetScreenCapture {
-                    detectedElementScreenLocation = Self.globalScreenLocation(
-                        forScreenshotPixelCoordinate: pointCoordinate,
-                        in: targetScreenCapture
-                    )
-                    detectedElementDisplayFrame = targetScreenCapture.displayFrame
-                    print("🎯 Element pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y))) → \"\(parseResult.elementLabel ?? "element")\"")
-                }
+                try Task.checkCancellation()
 
                 // Save this exchange to conversation history (with the point tag
                 // stripped so it doesn't confuse future context)
@@ -712,62 +734,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    // MARK: - Point Tag Parsing
-
-    /// Result of parsing a [POINT:...] tag from the brain's response.
-    struct PointingParseResult {
-        /// The response text with the [POINT:...] tag removed — this is what gets spoken.
-        let spokenText: String
-        /// The parsed pixel coordinate, or nil if the brain said "none" or no tag was found.
-        let coordinate: CGPoint?
-        /// Short label describing the element (e.g. "run button"), or "none".
-        let elementLabel: String?
-        /// Which screen the coordinate refers to (1-based), or nil to default to cursor screen.
-        let screenNumber: Int?
-    }
-
-    /// Parses a [POINT:x,y:label:screenN] or [POINT:none] tag from the end of the response.
-    /// Returns the spoken text (tag removed) and the optional coordinate + label + screen number.
-    static func parsePointingCoordinates(from responseText: String) -> PointingParseResult {
-        // Match [POINT:none] or [POINT:123,456:label] or [POINT:123,456:label:screen2]
-        let pattern = #"\[POINT:(?:none|(\d+)\s*,\s*(\d+)(?::([^\]:\s][^\]:]*?))?(?::screen(\d+))?)\]\s*$"#
-
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
-              let match = regex.firstMatch(in: responseText, range: NSRange(responseText.startIndex..., in: responseText)) else {
-            // No tag found at all
-            return PointingParseResult(spokenText: responseText, coordinate: nil, elementLabel: nil, screenNumber: nil)
-        }
-
-        // Remove the tag from the spoken text
-        let tagRange = Range(match.range, in: responseText)!
-        let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Check if it's [POINT:none]
-        guard match.numberOfRanges >= 3,
-              let xRange = Range(match.range(at: 1), in: responseText),
-              let yRange = Range(match.range(at: 2), in: responseText),
-              let x = Double(responseText[xRange]),
-              let y = Double(responseText[yRange]) else {
-            return PointingParseResult(spokenText: spokenText, coordinate: nil, elementLabel: "none", screenNumber: nil)
-        }
-
-        var elementLabel: String? = nil
-        if match.numberOfRanges >= 4, let labelRange = Range(match.range(at: 3), in: responseText) {
-            elementLabel = String(responseText[labelRange]).trimmingCharacters(in: .whitespaces)
-        }
-
-        var screenNumber: Int? = nil
-        if match.numberOfRanges >= 5, let screenRange = Range(match.range(at: 4), in: responseText) {
-            screenNumber = Int(responseText[screenRange])
-        }
-
-        return PointingParseResult(
-            spokenText: spokenText,
-            coordinate: CGPoint(x: x, y: y),
-            elementLabel: elementLabel,
-            screenNumber: screenNumber
-        )
-    }
+    func markPointingStarted() { currentTurnTimer?.mark(.pointingStarted) }
 
     // MARK: - Onboarding Prompt
 

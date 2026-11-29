@@ -51,6 +51,10 @@ struct CompanionPanelView: View {
             Spacer()
                 .frame(height: 16)
 
+            BrainSettingsView(manager: companionManager, codex: companionManager.codexProvider)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+
             AccountSectionView(
                 authManager: companionManager.authManager,
                 backendClient: companionManager.backendClient
@@ -702,4 +706,46 @@ struct CompanionPanelView: View {
         }
     }
 
+}
+
+private struct BrainSettingsView: View {
+    @ObservedObject var manager: CompanionManager
+    @ObservedObject var codex: CodexProvider
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup("Brain settings", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button("Connect ChatGPT") { Task { await codex.connectChatGPT() } }
+                    .disabled(codex.connecting)
+                    .pointerCursor()
+                if codex.loginID != nil {
+                    Button("Cancel sign-in") { Task { await codex.cancelLogin() } }
+                        .pointerCursor()
+                }
+                if codex.accountStatus != "Connect ChatGPT" {
+                    Text(codex.accountStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(manager.providerOrder.enumerated()), id: \.element) { index, provider in
+                    HStack {
+                        Text("\(index + 1). \(provider.rawValue)")
+                        Spacer()
+                        moveButton(provider, by: -1, enabled: index > 0)
+                        moveButton(provider, by: 1, enabled: index + 1 < manager.providerOrder.count)
+                    }
+                }
+            }
+        }
+        .pointerCursor()
+        .font(.system(size: 12))
+    }
+
+    private func moveButton(_ provider: BrainProviderID, by offset: Int, enabled: Bool) -> some View {
+        Button { manager.moveProvider(provider, by: offset) } label: {
+            Image(systemName: offset < 0 ? "chevron.up" : "chevron.down")
+        }
+        .accessibilityLabel("Move \(provider.rawValue) \(offset < 0 ? "up" : "down")")
+        .disabled(!enabled)
+        .pointerCursor()
+    }
 }

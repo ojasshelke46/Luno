@@ -67,66 +67,62 @@ enum CompanionScreenCaptureUtility {
             return false
         }
 
-        var capturedScreens: [CompanionScreenCapture] = []
-
-        for (displayIndex, display) in sortedDisplays.enumerated() {
-            // Use NSScreen.frame (AppKit coordinates, bottom-left origin) so
-            // displayFrame is in the same coordinate system as NSEvent.mouseLocation
-            // and the overlay window's screenFrame in BlueCursorView.
-            let displayFrame = nsScreenByDisplayID[display.displayID]?.frame
-                ?? CGRect(x: display.frame.origin.x, y: display.frame.origin.y,
-                          width: CGFloat(display.width), height: CGFloat(display.height))
-            let isCursorScreen = displayFrame.contains(mouseLocation)
-
-            let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
-
-            let configuration = SCStreamConfiguration()
-            let maxDimension = 1280
-            let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
-            if display.width >= display.height {
-                configuration.width = maxDimension
-                configuration.height = Int(CGFloat(maxDimension) / aspectRatio)
-            } else {
-                configuration.height = maxDimension
-                configuration.width = Int(CGFloat(maxDimension) * aspectRatio)
+        // Keep ScreenCaptureKit objects on the main actor. Each job suspends
+        // inside captureImage, so every display can capture concurrently.
+        let captures = sortedDisplays.enumerated().map { index, display in
+            let frame = nsScreenByDisplayID[display.displayID]?.frame ?? display.frame
+            return Task {
+                try await captureDisplay(display, number: index + 1, displayFrame: frame,
+                                         isCursorScreen: frame.contains(mouseLocation), ownAppWindows: ownAppWindows)
             }
+        }
+        return try await withTaskCancellationHandler {
+            defer { captures.forEach { $0.cancel() } }
+            var screens: [CompanionScreenCapture] = []
+            for capture in captures { screens.append(try await capture.value) }
+            return screens
+        } onCancel: {
+            captures.forEach { $0.cancel() }
+        }
+    }
 
-            let cgImage = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: configuration
-            )
+    private static func captureDisplay(_ display: SCDisplay, number: Int, displayFrame: CGRect,
+                                       isCursorScreen: Bool, ownAppWindows: [SCWindow]) async throws -> CompanionScreenCapture {
+        try Task.checkCancellation()
+        let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
 
-            guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
-                    .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
-                continue
-            }
-
-            let screenLabel: String
-            if sortedDisplays.count == 1 {
-                screenLabel = "user's screen (cursor is here)"
-            } else if isCursorScreen {
-                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — cursor is on this screen (primary focus)"
-            } else {
-                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — secondary screen"
-            }
-
-            capturedScreens.append(CompanionScreenCapture(
-                imageData: jpegData,
-                label: screenLabel,
-                isCursorScreen: isCursorScreen,
-                displayWidthInPoints: Int(displayFrame.width),
-                displayHeightInPoints: Int(displayFrame.height),
-                displayFrame: displayFrame,
-                screenshotWidthInPixels: configuration.width,
-                screenshotHeightInPixels: configuration.height
-            ))
+        let configuration = SCStreamConfiguration()
+        let maxDimension = min(1280, max(display.width, display.height))
+        let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
+        if display.width >= display.height {
+            configuration.width = maxDimension
+            configuration.height = Int(CGFloat(maxDimension) / aspectRatio)
+        } else {
+            configuration.height = maxDimension
+            configuration.width = Int(CGFloat(maxDimension) * aspectRatio)
         }
 
-        guard !capturedScreens.isEmpty else {
-            throw NSError(domain: "CompanionScreenCapture", code: -2,
-                          userInfo: [NSLocalizedDescriptionKey: "Failed to capture any screen"])
+        let cgImage = try await SCScreenshotManager.captureImage(
+            contentFilter: filter,
+            configuration: configuration
+        )
+
+        guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
+                .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
+            throw BrainFailure("Could not encode display as JPEG")
         }
 
-        return capturedScreens
+        let screenLabel = "screen\(number) · \(cgImage.width)×\(cgImage.height) pixels" + (isCursorScreen ? " · cursor here" : "")
+
+        return CompanionScreenCapture(
+            imageData: jpegData,
+            label: screenLabel,
+            isCursorScreen: isCursorScreen,
+            displayWidthInPoints: Int(displayFrame.width),
+            displayHeightInPoints: Int(displayFrame.height),
+            displayFrame: displayFrame,
+            screenshotWidthInPixels: cgImage.width,
+            screenshotHeightInPixels: cgImage.height
+        )
     }
 }

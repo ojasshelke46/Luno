@@ -106,9 +106,17 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - `scripts/test-tts-pipeline.sh` measured **575–590 ms** across three local runs with a simulated release, a 150 ms allowance for transcription and capture, the streaming stub brain, a real local Worker, a mock Sarvam service and Mac audio output. The playback node stopped in **2.5 ms** in the measured interruption. Model rejection exercised the real system synthesizer. A later empty audio response handed only the unfinished sentence to fallback. The listening harness, Worker auth checks, TypeScript check and unsigned Xcode build-for-testing also passed.
 - Still open: measure physical hotkey-to-speaker latency on the signed app once an authenticated deployed Worker is configured. Test with Bulbul v3 and check the first-audio timeline with the real microphone and screen capture.
 
+### Prompt 6 — Voice brain and early pointing
+
+- The primary provider starts the installed Codex app-server over stdio and uses the user’s ChatGPT session. Brain settings expose managed browser sign-in and persist the order of ChatGPT, Claude on Bedrock and Gemini.
+- Hotkey down starts capture for all displays and prepares the preferred provider. Each image has a stable label and its JPEG dimensions. Voice replies use low reasoning on a fast vision model, or Haiku with extended thinking disabled. The slow agent lane is reserved for Prompt 11.
+- The first streamed header drives the overlay immediately. The following sentences feed TTS. If a provider hits a limit, disconnects or returns malformed output, Luno clears its pending speech and pointing state before trying the next provider. Option-click the menu bar icon for first token, first pointing frame and first audio.
+- Tested with the requested controlled Canva fixture and the installed, signed-in Codex helper. The target landed inside **Share**, the visible route to export. Across two runs, simulated release → first token was **4,229–4,343 ms**, first cursor motion **4,532–4,609 ms**, and native speech onset **4,747–4,884 ms**. Movement preceded speech by **215 ms** and **275 ms** respectively. The fixture supplies the JPEG and transcript, and runs the production router, manager, cursor view and speech output.
+- The deterministic stdio harness and 11 Swift brain tests cover fragmented headers, malformed input, no-point replies, Worker authentication retry, partial streams and quota failover. Live Bedrock/Gemini inference and physical multi-display capture still need verification on the configured app.
+
 ## Next
 
-1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and stub reply, and record the baseline latency numbers here.
+1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
 2. **Brand:** rebuild the app icon and the menu bar template icon from the pointer + sparkle mark. This needs the mark on its own, ideally as SVG, because the PNG has a textured background and no transparency. Pick panel accent colours from the logo's gradient.
 3. **Finish prompt 3:**
    1. You create the Cloudflare, Supabase and Sarvam accounts ([backend-setup.md](backend-setup.md)).
@@ -120,7 +128,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
    2. Check the partials, then Option-click the menu bar icon: key up → final should be under 300 ms.
    3. If it isn't, look at the timeline: whether the socket was warm, and Sarvam's own finalize time.
 5. **Per-user rate limiting** on the Worker (required before any public build).
-6. **Prompts 6–7:** brain providers and Luno's own prompt → always-on voice.
+6. **Prompt 7:** always-on voice.
 7. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions
@@ -131,8 +139,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Manual endpointing semantics:** Sarvam's docs build the message shapes from a schema without literal examples. If real Sarvam sends no final after `speech_end` + `flush`, the app still finishes 1.5 s after key-up using the last partial. The latency panel will show it, and the fix is in `SarvamRealtimeProtocol.swift`.
 - **Idle-connection cost:** the warm socket sends pings but no audio while idle. Check Sarvam's billing for open connections once the account exists.
 - **Bedrock auth:** uses a Bedrock API key (bearer token) because SigV4 signing isn't proven in Workers. AWS recommends long-term keys only for exploration. Move to short-lived credentials or a signing proxy before launch.
-- **Gemini free tier:** Google doesn't publish which models are free. Confirm `gemini-3.8-flash` in AI Studio's rate-limit view, or change `GEMINI_MODEL` in `wrangler.toml`.
-- **Codex app-server integration:** needs a design decision on how Luno finds and launches the user's Codex install and signs them in. HeyClicky's thread/turn/item method set is listed in spec §8.
+- **Gemini free tier:** Google lists free-tier input and output for `gemini-3.8-flash`. Confirm the deployed project’s quota in AI Studio. [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing/)
 - **Luno's own license:** proprietary or open source. Not yet decided.
 - **HeyClicky's licence terms:** check its EULA on reverse engineering before you rely on the spec commercially. The spec is static, behaviour-only and contains no HeyClicky code, prompts or assets.
 - **The spec's open questions** (spec, end of document) need runtime observation of HeyClicky. Not done.

@@ -30,6 +30,7 @@ export async function handleGeminiChat(request: Request, env: Env, _user: Authen
   const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:streamGenerateContent?alt=sse`;
   const upstreamResponse = await fetch(upstreamUrl, {
     method: "POST",
+    signal: request.signal,
     headers: { "content-type": "application/json", "x-goog-api-key": geminiApiKey },
     body: JSON.stringify({
       contents: body.contents,

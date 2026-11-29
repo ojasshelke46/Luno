@@ -3,7 +3,7 @@
  * streamed to the app as Server-Sent Events.
  *
  * Uses the Anthropic TypeScript SDK pointed at Bedrock's Messages endpoint
- * (bedrock-mantle) with a Bedrock API key as the bearer token, which works in
+ * (Runtime for voice, Mantle for the existing default) with a Bedrock API key, which works in
  * the Workers runtime without AWS request signing. Each SSE event is one raw
  * Messages API stream event: `event: <type>` / `data: <json>`.
  *
@@ -13,7 +13,7 @@
  * block at the switch point.
  *
  * Body: { system?, messages, max_tokens?, effort? }. The model is fixed by
- * the Worker (BEDROCK_MODEL), never chosen by the app.
+ * the Worker (BEDROCK_VOICE_MODEL or BEDROCK_MODEL).
  */
 
 import Anthropic, { BetaFallbackState, betaRefusalFallbackMiddleware } from "@anthropic-ai/sdk";
@@ -25,29 +25,33 @@ const MAXIMUM_MAX_TOKENS = 8192;
 const ALLOWED_EFFORT_LEVELS = new Set(["low", "medium", "high"]);
 
 interface BedrockChatRequestBody {
+  lane?: "voice";
   system?: string;
   messages?: Anthropic.Beta.BetaMessageParam[];
   max_tokens?: number;
   effort?: "low" | "medium" | "high";
 }
 
-// One client per isolate and key, so the HTTPS connection to Bedrock stays warm.
-let cachedClient: { cacheKey: string; client: Anthropic } | null = null;
+// Keep one connection pool per endpoint. The Mumbai Runtime endpoint can
+// serve Haiku through its India inference profile using the same Bedrock key.
+const clients = new Map<string, { cacheKey: string; client: Anthropic }>();
 
-function bedrockClient(env: Env): Anthropic {
-  const bedrockApiKey = requireSecret(env.BEDROCK_API_KEY, "BEDROCK_API_KEY");
-  const cacheKey = `${env.BEDROCK_REGION}|${env.BEDROCK_FALLBACK_MODEL}|${bedrockApiKey}`;
-  if (cachedClient?.cacheKey !== cacheKey) {
-    cachedClient = {
-      cacheKey,
-      client: new Anthropic({
-        baseURL: `https://bedrock-mantle.${env.BEDROCK_REGION}.api.aws/anthropic`,
-        apiKey: bedrockApiKey,
-        middleware: [betaRefusalFallbackMiddleware([{ model: env.BEDROCK_FALLBACK_MODEL }])],
-      }),
-    };
-  }
-  return cachedClient.client;
+function bedrockClient(env: Env, voice: boolean): Anthropic {
+  const apiKey = requireSecret(env.BEDROCK_API_KEY, "BEDROCK_API_KEY");
+  const endpoint = voice ? "runtime" : "mantle";
+  const cacheKey = `${env.BEDROCK_REGION}|${env.BEDROCK_FALLBACK_MODEL}|${apiKey}`;
+  const existing = clients.get(endpoint);
+  if (existing?.cacheKey === cacheKey) return existing.client;
+  const client = new Anthropic({
+    apiKey,
+    ...(voice ? { maxRetries: 0 } : {}),
+    baseURL: voice
+      ? `https://bedrock-runtime.${env.BEDROCK_REGION}.amazonaws.com/anthropic`
+      : `https://bedrock-mantle.${env.BEDROCK_REGION}.api.aws/anthropic`,
+    ...(voice ? {} : { middleware: [betaRefusalFallbackMiddleware([{ model: env.BEDROCK_FALLBACK_MODEL }])] }),
+  });
+  clients.set(endpoint, { cacheKey, client });
+  return client;
 }
 
 function serverSentEvent(eventName: string, data: unknown): Uint8Array {
@@ -65,7 +69,8 @@ export async function handleBedrockChat(request: Request, env: Env, user: Authen
   // Voice replies should start fast, so the default effort is low.
   const effort = body.effort && ALLOWED_EFFORT_LEVELS.has(body.effort) ? body.effort : "low";
 
-  const client = bedrockClient(env);
+  const voice = body.lane === "voice";
+  const client = bedrockClient(env, voice);
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
 
@@ -73,18 +78,17 @@ export async function handleBedrockChat(request: Request, env: Env, user: Authen
   const pump = async () => {
     let firstEventSeen = false;
     try {
-      const stream = client.beta.messages.stream(
-        {
-          model: env.BEDROCK_MODEL,
-          max_tokens: maxTokens,
-          ...(body.system ? { system: body.system } : {}),
-          messages: body.messages!,
-          output_config: { effort },
-          metadata: { user_id: user.userId },
-        },
-        // The Worker is stateless, so each request gets its own fallback state.
-        { fallbackState: new BetaFallbackState() },
-      );
+      const params = {
+        model: voice ? env.BEDROCK_VOICE_MODEL : env.BEDROCK_MODEL,
+        max_tokens: maxTokens,
+        ...(body.system ? { system: body.system } : {}),
+        messages: body.messages!,
+        metadata: { user_id: user.userId },
+      };
+      // Haiku 4.5 serves the fast lane with extended thinking disabled.
+      const stream = voice
+        ? client.messages.stream({ ...params, messages: body.messages as Anthropic.MessageParam[], thinking: { type: "disabled" } }, { signal: request.signal })
+        : client.beta.messages.stream({ ...params, output_config: { effort } }, { fallbackState: new BetaFallbackState(), signal: request.signal });
       for await (const event of stream) {
         if (!firstEventSeen) {
           firstEventSeen = true;

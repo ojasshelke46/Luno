@@ -81,7 +81,7 @@ The `/bedrock/chat` and `/gemini/chat` routes already check sign-in. Until their
   2. Check AI Studio's rate-limit view to confirm `gemini-3.8-flash` (the Worker's default) is on your free tier.
 - **Amazon Bedrock:**
   1. Create an AWS account and open the Bedrock console in **Asia Pacific (Mumbai)**.
-  2. Under **Model access**, request **Claude Opus 5.5** and **Claude Opus 4.8** (the refusal fallback).
+  2. Under **Model access**, enable **Claude Haiku 4.5** for voice and access to the India inference profile pinned in `BEDROCK_VOICE_MODEL`. Existing non-voice requests use **Claude Opus 5.5** and **Claude Opus 4.8** on the Mantle endpoint.
   3. Under **API keys**, generate a key.
   4. AWS recommends long-term keys only for exploration. Moving to short-lived credentials is tracked in `docs/PROGRESS.md`.
 
@@ -127,3 +127,8 @@ npm run test:local               # auth + routing tests against a fake Supabase,
 ```
 
 To point the app at the local Worker, set the environment variable `LUNO_BACKEND_BASE_URL=http://127.0.0.1:8787` in Xcode (**Product → Scheme → Edit Scheme → Run → Arguments**).
+
+
+### ChatGPT plan for voice
+
+Open **Brain settings → Connect ChatGPT** in the menu bar panel. Luno reuses an existing Codex ChatGPT session or opens Codex’s managed browser login. The local helper handles the callback. The Worker needs credentials only for the cloud fallbacks. The app searches common CLI installations, the Codex or ChatGPT app bundle and its executable search path. Set `LUNO_CODEX_EXECUTABLE` in the Xcode scheme for a custom CLI location. [OpenAI app-server protocol](https://developers.openai.com/codex/app-server/) · [OpenAI authentication guide](https://developers.openai.com/codex/auth/)

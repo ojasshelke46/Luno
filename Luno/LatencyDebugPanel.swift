@@ -115,10 +115,11 @@ private struct LatencyTurnRow: View {
                 }
             }
 
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 metric("key↓→1st partial", turn.keyDownToFirstPartialMilliseconds, target: nil)
                 metric("held", turn.offset(.hotkeyReleased), target: nil)
                 metric("key↑→final", turn.keyUpToFinalTranscriptMilliseconds, target: LatencyLog.releaseToFinalTargetMilliseconds)
+                metric("key↑→first token", turn.keyUpToFirstTokenMilliseconds, target: nil)
                 metric("key↑→first audio", turn.keyUpToFirstAudioMilliseconds, target: 1000)
             }
 

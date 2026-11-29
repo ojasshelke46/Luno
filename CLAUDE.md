@@ -50,13 +50,20 @@ These rules apply to every change, by every agent, in every session.
 - **Hotkey**: hold **Control + Option** to talk. Uses a listen-only `CGEvent`
   tap (needs Accessibility permission).
 - **Pipeline for one turn** (`CompanionManager`):
-  hotkey down → record (`BuddyDictationManager`) → hotkey up → final transcript
-  → screenshots of every display (ScreenCaptureKit) → brain (`LunoBrainRouter`,
-  streamed) → speech (`LunoSpeechOutput`) → optional pointing.
-- **Pointing**: the brain ends its reply with `[POINT:x,y:label:screenN]` or
-  `[POINT:none]`. `CompanionManager.parsePointingCoordinates` strips the tag
-  before speaking and maps screenshot pixels to global screen points.
-- **Networking**: every call goes through `BackendClient` (one long-lived
+  hotkey down → record, capture all displays as labeled JPEGs (up to 1280 px),
+  and pre-open the first available provider concurrently. Hotkey up → final
+  transcript → stream the voice reply → start pointing → queue sentences.
+- **Brain**: `LLMProvider` is implemented by `CodexProvider`,
+  `BedrockClaudeProvider` and `GeminiProvider`. Brain settings persist their
+  order and start managed ChatGPT browser login through the local Codex
+  app-server. Codex owns the credentials. Voice uses ephemeral read-only
+  threads, a catalog-selected vision model and low effort. The agent lane
+  is reserved. Worker providers reuse `BackendClient` and authenticated SSE.
+- **Pointing**: replies begin with `[POINT:x,y:label:screenN]` or
+  `[POINT:none]`. `PointingStreamParser` emits the target at the closing
+  bracket. The overlay maps the labeled JPEG's top-left pixels to AppKit
+  display points. Only the following prose feeds speech and history.
+- **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
 - **Sign-in**: Google via Supabase, OAuth + PKCE. The app opens the Worker's
@@ -101,7 +108,7 @@ These rules apply to every change, by every agent, in every session.
 | Stage | Now | Target |
 |-------|-----|--------|
 | Listening | Sarvam realtime STT + Apple Speech fallback, built and tested end to end against a mock Sarvam; needs the real Sarvam key | Measure real latency, tune |
-| Brain | `StubBrainProvider` (canned, offline) | Codex app-server → Bedrock → Gemini |
+| Brain | Reorderable Codex app-server, Bedrock and Gemini with streamed pointing and automatic failover | Measure live Worker provider latency |
 | Speaking | Sarvam Bulbul sentence streaming, short-phrase cache, barge-in and macOS fallback | Measure live signed-in hotkey latency |
 | Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
 
@@ -115,7 +122,7 @@ The app never calls a provider directly with a key.
 | `GET /auth/authorize`, `POST /auth/token`, `/auth/refresh`, `/auth/logout` | none (they issue the JWT) | Supabase Auth proxy; adds the publishable key server-side |
 | `WS /stt` | Supabase JWT | relay to Sarvam realtime STT (`speech-to-text-realtime/ws`), allow-listed query params |
 | `WS /tts` | Supabase JWT | relay to Sarvam Bulbul streaming TTS (`text-to-speech/ws`) |
-| `POST /bedrock/chat` | Supabase JWT | Claude on Bedrock (bedrock-mantle) streamed as SSE, refusal fallback middleware |
+| `POST /bedrock/chat` | Supabase JWT | Claude Messages SSE. Voice uses Bedrock Runtime with the India Haiku inference profile. Other callers use the existing Mantle route and middleware. |
 | `POST /gemini/chat` | Supabase JWT | Gemini `streamGenerateContent` SSE passthrough |
 | `POST /usage` | Supabase JWT | insert into `usage_events` with the user's own token (RLS applies) |
 
@@ -141,8 +148,15 @@ applies the migrations to a throwaway local Postgres and runs
 | File | Lines | Purpose |
 |------|-------|---------|
 | `Luno/LunoApp.swift` | ~80 | Entry point. `CompanionAppDelegate` creates the menu bar panel, starts `CompanionManager`, handles `luno://` URLs, registers the login item (Release only). |
-| `Luno/CompanionManager.swift` | ~810 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
-| `Luno/LunoBrain.swift` | ~120 | `LunoBrainProvider` protocol, `LunoBrainRouter` (priority-order fallback), `StubBrainProvider`. |
+| `Luno/CompanionManager.swift` | ~775 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
+| `Luno/LunoBrain.swift` | ~110 | Voice instructions, lane and provider order, streaming router and failover. |
+| `Luno/CodexAppServer.swift` | ~170 | Helper discovery and lifecycle, ordered stdio JSON-RPC, request deadlines and disconnect handling. |
+| `Luno/CodexProvider.swift` | ~240 | ChatGPT sign-in, ephemeral thread prewarming, model selection, multimodal turns and interruption. |
+| `Luno/WorkerBrainProviders.swift` | ~105 | Bedrock and Gemini message formats, authenticated warm-up and streaming text decoders. |
+| `Luno/PointingStreamParser.swift` | ~50 | Fragment-safe parser for the leading pointing header. |
+| `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
+| `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
+| `scripts/tts-e2e/StubBrainProvider.swift` | ~30 | Deterministic word stream used by the standalone TTS harness. |
 | `Luno/LunoSpeechOutput.swift` | ~140 | Routes streamed sentences to Sarvam or the system synthesizer and manages fallback and cancellation. |
 | `Luno/SarvamTTSPlayer.swift` | ~560 | Warm WebSocket, ordered synthesis and playback, progress timeout and bounded phrase cache. |
 | `Luno/SarvamVoiceCatalog.swift` | ~180 | Model-specific speakers and saved settings, language mapping, wire frames and cache keys. |
@@ -155,7 +169,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/SarvamRealtimeTranscriptionProvider.swift` | ~600 | Warm `/stt` connection (network monitor, pings, backoff), ordered outbox, audio receiver, per-press session. |
 | `Luno/FallbackTranscriptionProvider.swift` | ~305 | Sarvam → Apple Speech failover with audio replay; `ListeningStatus`. |
 | `Luno/MenuBarPanelManager.swift` | ~275 | Status item (crescent moon icon), the floating panel lifecycle, Option-click → latency panel. |
-| `Luno/CompanionPanelView.swift` | ~705 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
+| `Luno/CompanionPanelView.swift` | ~750 | Panel UI: intro copy, permissions, Start button, brain/voice/listening status, Speech mode setting, account, footer. |
 | `Luno/OverlayWindow.swift` | ~900 | Cursor overlay: cursor following, welcome text, waveform, spinner, live transcript bubble + fallback pill, bezier flight to pointed elements, multi-monitor. |
 | `Luno/CompanionResponseOverlay.swift` | ~220 | Response bubble and waveform views. |
 | `Luno/CompanionScreenCaptureUtility.swift` | ~130 | Multi-display JPEG screenshots via ScreenCaptureKit. |
@@ -213,14 +227,13 @@ open Luno.xcodeproj
   stray copy can claim `luno://` links and swallow the sign-in callback.
 - Listening path end to end (Swift harness built from the app's real STT and
   networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
+- Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with
   `git config core.hooksPath .githooks`). Setup and keys: `docs/backend-setup.md`.
 - Latency logs: Xcode console, or Console.app filtered to subsystem `in.luno.app`.
-- Known non-blocking warning: `onChange(of:perform:)` deprecation in
-  `OverlayWindow.swift`.
 
 ## Code style & conventions
 
