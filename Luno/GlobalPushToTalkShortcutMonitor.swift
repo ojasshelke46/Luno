@@ -13,6 +13,8 @@ import CoreGraphics
 import Foundation
 
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
+    var onToggleInk: (() -> Void)?
+    var onEscape: (() -> Void)?
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
 
     // Only touched on the main thread (start/stop run on the main actor and
@@ -108,6 +110,12 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
     }
 
+    func handleDrawingShortcut(keyCode: UInt16, flags: CGEventFlags) {
+        let modifiers = flags.intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+        if keyCode == 2, modifiers == [.maskControl, .maskShift] { onToggleInk?() }
+        if keyCode == 53, modifiers.isEmpty { onEscape?() }
+    }
+
     private func handleGlobalEventTap(
         eventType: CGEventType,
         event: CGEvent
@@ -120,6 +128,10 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
 
         let eventKeyCode = UInt16(event.getIntegerValueField(.keyboardEventKeycode))
+        if eventType == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+            handleDrawingShortcut(keyCode: eventKeyCode, flags: event.flags)
+        }
+
         let shortcutTransition = BuddyPushToTalkShortcut.shortcutTransition(
             for: eventType,
             keyCode: eventKeyCode,

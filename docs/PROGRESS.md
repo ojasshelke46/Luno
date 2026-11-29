@@ -114,6 +114,13 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - Tested with the requested controlled Canva fixture and the installed, signed-in Codex helper. The target landed inside **Share**, the visible route to export. Across two runs, simulated release → first token was **4,229–4,343 ms**, first cursor motion **4,532–4,609 ms**, and native speech onset **4,747–4,884 ms**. Movement preceded speech by **215 ms** and **275 ms** respectively. The fixture supplies the JPEG and transcript, and runs the production router, manager, cursor view and speech output.
 - The deterministic stdio harness and 11 Swift brain tests cover fragmented headers, malformed input, no-point replies, Worker authentication retry, partial streams and quota failover. Live Bedrock/Gemini inference and physical multi-display capture still need verification on the configured app.
 
+### On-screen drawing and cards
+
+- Completed five streamed drawing types. The overlay maps annotations to each labeled display and clears them on Escape or the next question. Control + Shift + D enables hand ink with local vector PDF export.
+- Detailed responses can speak a summary and display Markdown or a table. Long plain answers also open as cards. Pin, unpin and close work in per-display stacks during the current app session.
+- The deterministic and live ChatGPT settings fixtures each drew two arrows for the dark-mode question. Both exercised the actual Pin, Unpin and Close buttons, previous pins across a new turn, hand input, local PDF reopening and click-through after drawing. Run `scripts/test-brain-pipeline.sh --drawing` with optional `--live`.
+- Cross-agent ownership and handoffs now have a shared home in [AI_DISCUSSION.md](../AI_DISCUSSION.md).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -55,6 +55,8 @@ final class CompanionManager: ObservableObject {
 
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
     let overlayWindowManager = OverlayWindowManager()
+    let screenDrawings = ScreenDrawingController()
+    let responseCards = ResponseCardController()
 
     /// Every network call goes through this client to Luno's Worker.
     let backendClient: BackendClient
@@ -109,6 +111,8 @@ final class CompanionManager: ObservableObject {
         self.authManager = authManager
         self.speechTranscriptionProvider = speechTranscriptionProvider
         self.buddyDictationManager = BuddyDictationManager(transcriptionProvider: speechTranscriptionProvider)
+        globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
+        globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
     }
 
@@ -263,6 +267,8 @@ final class CompanionManager: ObservableObject {
 
     func stop() {
         globalPushToTalkShortcutMonitor.stop()
+        screenDrawings.clear()
+        responseCards.closeAll()
         captureTask?.cancel()
         captureTask = nil
         brainWarmUpTask?.cancel()
@@ -549,6 +555,8 @@ final class CompanionManager: ObservableObject {
         let turnTimer = LunoTurnTimer()
         currentTurnTimer = turnTimer
         turnTimer.mark(.hotkeyPressed)
+        screenDrawings.beginQuestion()
+        responseCards.beginQuestion()
         captureTask?.cancel()
         let screens = Task {
             let captures = try await capture()
@@ -618,6 +626,8 @@ final class CompanionManager: ObservableObject {
                         speechOutput.enqueue(sentence)
                     }
                 }
+                var cardMarkdown: String?
+                var hasDrawn = false
                 let (spokenText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
                     onFirstToken: { turnTimer.mark(.brainFirstToken, detail: $0) },
@@ -632,7 +642,15 @@ final class CompanionManager: ObservableObject {
                         detectedElementScreenLocation = Self.globalScreenLocation(
                             forScreenshotPixelCoordinate: CGPoint(x: point.x, y: point.y), in: capture)
                     },
+                    onDrawing: { instruction in
+                        if screenDrawings.draw(instruction, captures: screenCaptures), !hasDrawn {
+                            hasDrawn = true
+                            turnTimer.mark(.firstDrawing)
+                        }
+                    },
+                    onCard: { cardMarkdown = $0 },
                     onRestart: {
+                        screenDrawings.discardModelDrawings()
                         clearDetectedElementLocation()
                         chunker = SpeechSentenceChunker()
                         beginSpeech()
@@ -642,11 +660,16 @@ final class CompanionManager: ObservableObject {
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
                 try Task.checkCancellation()
 
+                if let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
+                    responseCards.show(question: transcript, markdown: markdown)
+                    turnTimer.mark(.responseCardShown)
+                }
+
                 // Save this exchange to conversation history (with the point tag
                 // stripped so it doesn't confuse future context)
                 conversationHistory.append((
                     userTranscript: transcript,
-                    assistantResponse: spokenText
+                    assistantResponse: cardMarkdown.map { spokenText + "\n" + $0 } ?? spokenText
                 ))
 
                 // Keep only the last 10 exchanges to avoid unbounded context growth

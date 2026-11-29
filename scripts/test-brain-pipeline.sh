@@ -9,10 +9,10 @@ for source in Luno/*.swift; do
     [[ "$source" == "Luno/LunoApp.swift" ]] || sources+=("$source")
 done
 swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
-    "${sources[@]}" scripts/brain-e2e/VoicePointingHarness.swift -o "$build_dir/brain-harness"
-if [[ "${1:-}" != "--live" ]]; then
+    "${sources[@]}" scripts/brain-e2e/*.swift -o "$build_dir/brain-harness"
+if [[ " $* " != *" --live "* ]]; then
     export LUNO_CODEX_EXECUTABLE="$PWD/scripts/brain-e2e/mock-codex.py"
-    "$build_dir/brain-harness" --mock
+    "$build_dir/brain-harness" --mock "$@"
 else
-    "$build_dir/brain-harness"
+    "$build_dir/brain-harness" "$@"
 fi

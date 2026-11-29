@@ -55,7 +55,7 @@ struct BedrockClaudeProvider: WorkerBrainProvider {
         }
         content.append(["type": "text", "text": request.question])
         messages.append(["role": "user", "content": content])
-        return ["system": LunoBrainRequest.voiceInstructions, "messages": messages, "max_tokens": 384, "effort": "low", "lane": "voice"]
+        return ["system": LunoBrainRequest.voiceInstructions, "messages": messages, "max_tokens": 1536, "effort": "low", "lane": "voice"]
     }
 
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool) {
@@ -90,7 +90,7 @@ struct GeminiProvider: WorkerBrainProvider {
         parts.append(["text": request.question])
         contents.append(["role": "user", "parts": parts])
         return ["systemInstruction": ["parts": [["text": LunoBrainRequest.voiceInstructions]]], "contents": contents,
-                "generationConfig": ["maxOutputTokens": 768, "thinkingConfig": ["thinkingLevel": "LOW"]]]
+                "generationConfig": ["maxOutputTokens": 1536, "thinkingConfig": ["thinkingLevel": "LOW"]]]
     }
 
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool) {

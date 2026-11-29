@@ -45,7 +45,6 @@ struct VoicePointingHarness {
     }
 
     static func run() async throws {
-        let (image, screen) = try fixture()
         let mock = CommandLine.arguments.contains("--mock")
         var receivedLoginURL: URL?
         let codex = mock ? CodexProvider { receivedLoginURL = $0; return true } : CodexProvider()
@@ -59,6 +58,12 @@ struct VoicePointingHarness {
             }
             print("PASS  managed ChatGPT sign-in URL and completion notification")
         }
+        if CommandLine.arguments.contains("--drawing") {
+            defer { manager.stop() }
+            try await DrawingCardFixture.run(manager: manager)
+            return
+        }
+        let (image, screen) = try fixture()
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.ignoresMouseEvents = true

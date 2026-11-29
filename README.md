@@ -13,6 +13,12 @@ Requirements: macOS 14.2 or later, Xcode 26 or later.
 3. Under target **Luno** → **Signing & Capabilities**, choose your Team. A free Personal Team works.
 4. Press ⌘R.
 
+## Drawing and response cards
+
+Ask “Show me how to get to dark mode settings” to see the route between visible controls. Press **Control + Shift + D** to draw by hand. **Save ink note…** exports the strokes as a PDF, one page per inked display. **Done** returns clicks to the underlying app. **Escape** or the next question clears the drawings.
+
+Long answers and comparisons open beside the cursor. Use the **pin** to keep a card in the display’s stack while you ask another question. Cards support Markdown and scrollable tables. Pinned cards stay until you close them or quit Luno.
+
 ## Project layout
 
 ```
@@ -24,6 +30,7 @@ supabase/          Database schema (migrations) and row-level-security tests
 scripts/           check-secrets, backend smoke test, schema test
 docs/PROGRESS.md   What's done, what's next, blockers
 docs/backend-setup.md  Account sign-up steps and how keys are added
+AI_DISCUSSION.md   Shared Claude Code and Codex handoff
 CLAUDE.md          Rules and architecture for contributors and AI agents
 ```
 

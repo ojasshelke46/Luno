@@ -33,6 +33,17 @@ for line in sys.stdin:
         label = next(item["text"] for item in params["input"] if item.get("text", "").startswith("screen1"))
         width, height = map(int, re.search(r"(\d+)×(\d+)", label).groups())
         target = f"INT:{round(1194 * width / 1280)},{round(42 * height / 720)}:Share:screen1]"
+        question = params["input"][-1]["text"].lower()
+        if "dark mode settings" in question:
+            deltas = ["[POINT:none][DR", "AW:arrow:screen1:180,340:560,340]",
+                      "[DRAW:arrow:screen1:560,340:980,340]", " Open Appearance and select Dark."]
+        elif "compare" in question:
+            deltas = ["[POINT:none] Dark changes the palette. ", "[CA", "RD]## Appearance modes\n",
+                      "| Mode | Effect |\n| --- | --- |\n| Dark | Dark palette |\n| Auto | Follows the system |"]
+        elif "detail" in question:
+            deltas = ["[POINT:none] ", "The automatic setting follows the current system appearance. " * 7]
+        else:
+            deltas = ["[PO", target, " Open Share", " and choose Download."]
         result = {"turn": {"id": "answer"}}
     send({"id": message["id"], "result": result})
     if method == "account/login/start":
@@ -40,7 +51,7 @@ for line in sys.stdin:
         signed_in = True
         send({"method": "account/login/completed", "params": {"loginId": "fixture-login", "success": True}})
     if method == "turn/start":
-        for delta in ["[PO", target, " Open Share", " and choose Download."]:
+        for delta in deltas:
             send({"method": "item/agentMessage/delta", "params": {"threadId": "fixture", "turnId": "answer", "delta": delta}})
             time.sleep(0.045)
         send({"method": "turn/completed", "params": {"threadId": "fixture", "turn": {"id": "answer", "status": "completed"}}})

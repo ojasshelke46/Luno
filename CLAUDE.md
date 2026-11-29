@@ -7,6 +7,8 @@ hotkey, speak, and Luno answers out loud and can point at things on screen.
 It started as a college OJT project and is being built as a startup product.
 Goal: match HeyClicky's features, then go beyond them.
 
+Read [AI_DISCUSSION.md](AI_DISCUSSION.md) at session start. Record your scope there before editing and leave the result, checks and open work for the other agent at handoff.
+
 ## Permanent rules
 
 These rules apply to every change, by every agent, in every session.
@@ -62,7 +64,18 @@ These rules apply to every change, by every agent, in every session.
 - **Pointing**: replies begin with `[POINT:x,y:label:screenN]` or
   `[POINT:none]`. `PointingStreamParser` emits the target at the closing
   bracket. The overlay maps the labeled JPEG's top-left pixels to AppKit
-  display points. Only the following prose feeds speech and history.
+  display points. After the header, visual walkthroughs can stream
+  `[DRAW:arrow:screenN:x1,y1:x2,y2]`. Circle, box and highlight take two
+  bounding corners. Labels use `[DRAW:label:screenN:x,y:text]`.
+  `VisualReplyParser` sends only prose to speech. A trailing `[CARD]`
+  introduces the Markdown card body.
+- **Drawing and ink** use a second transparent window on each annotated display
+  so marks outlive transient cursor animations. Control + Shift + D toggles
+  hand ink. Save ink note exports a vector PDF with one page per inked display.
+  Escape and the next question clear freehand and model drawings.
+- **Cards** appear near the cursor for long or structured answers. Pin moves a
+  card to that display’s scrollable stack for the current app session. Short
+  spoken summaries and detailed card contents both enter turn history.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -148,11 +161,15 @@ applies the migrations to a throwaway local Postgres and runs
 | File | Lines | Purpose |
 |------|-------|---------|
 | `Luno/LunoApp.swift` | ~80 | Entry point. `CompanionAppDelegate` creates the menu bar panel, starts `CompanionManager`, handles `luno://` URLs, registers the login item (Release only). |
-| `Luno/CompanionManager.swift` | ~775 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
+| `Luno/CompanionManager.swift` | ~800 | Central state machine: permissions, hotkey transitions, live transcript, spoken language, the response pipeline, pointing, transient overlay, onboarding hint. |
 | `Luno/LunoBrain.swift` | ~110 | Voice instructions, lane and provider order, streaming router and failover. |
 | `Luno/CodexAppServer.swift` | ~170 | Helper discovery and lifecycle, ordered stdio JSON-RPC, request deadlines and disconnect handling. |
 | `Luno/CodexProvider.swift` | ~240 | ChatGPT sign-in, ephemeral thread prewarming, model selection, multimodal turns and interruption. |
 | `Luno/WorkerBrainProviders.swift` | ~105 | Bedrock and Gemini message formats, authenticated warm-up and streaming text decoders. |
+| `Luno/VisualReplyParser.swift` | ~110 | Streamed drawing records and the boundary between speech and Markdown. |
+| `Luno/ScreenDrawing.swift` | ~270 | Screen mapping, animated strokes, hand ink and vector PDF saving. |
+| `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
+| `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
 | `Luno/PointingStreamParser.swift` | ~50 | Fragment-safe parser for the leading pointing header. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
@@ -228,6 +245,7 @@ open Luno.xcodeproj
 - Listening path end to end (Swift harness built from the app's real STT and
   networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
+- Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
