@@ -26,6 +26,7 @@ final class LunoTurnTimer {
         case brainWarmUp = "brain_warmup"
         case brainReady = "brain_ready"
         case pointReceived = "point_received"
+        case pointSnapped = "point_snapped"
         case pointingStarted = "pointing_started"
         case brainFirstToken = "brain_first_token"
         case firstDrawing = "first_drawing"

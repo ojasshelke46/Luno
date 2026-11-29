@@ -121,6 +121,20 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - The deterministic and live ChatGPT settings fixtures each drew two arrows for the dark-mode question. Both exercised the actual Pin, Unpin and Close buttons, previous pins across a new turn, hand input, local PDF reopening and click-through after drawing. Run `scripts/test-brain-pipeline.sh --drawing` with optional `--live`.
 - Cross-agent ownership and handoffs now have a shared home in [AI_DISCUSSION.md](../AI_DISCUSSION.md).
 
+### Pointing accuracy — snap to the real control
+
+- After a `[POINT]` arrives, Luno looks at what is actually near that point. It reads the frontmost app's Accessibility elements (read only, pruned to the area, time-boxed) and runs Vision OCR on a fresh native-resolution crop. It then snaps to the nearest element whose text or role matches the brain's label, within 80 pt. If nothing matches, it keeps the raw point.
+- The cursor still starts flying the moment the header arrives. The bezier arc bends to the snapped point when it arrives (deadline 500 ms), so snapping adds no delay before movement. If the cursor has already landed, it makes a short hop.
+- Raw and snapped coordinates, the matched element, candidate counts and timing are logged as the `point_snapped` stage (Option-click panel) and in Console category `pointing`.
+- The Accessibility permission now explains itself before macOS's prompt: it's used for the hotkey and for snapping, it only reads, and what it reads stays on the Mac. The panel row has a one-line reason.
+- **Benchmark:** `bench/pointing/` has a guided capture tool, a 30-case list across Finder, Safari, System Settings, Notes, Mail, the menu bar, the Dock, VS Code, Chrome and web pages, and a runner. The runner asks the real brain once per case, caches the raw points and reports hit rates for raw, Accessibility-only, OCR-only and both. Results go in [pointing-benchmark.md](pointing-benchmark.md).
+- **Tested:**
+  - 14 snapper unit checks pass, run standalone.
+  - The synthetic self-test: raw 2/12 → snapped 10/12. It fixed 8 misses and broke 0 hits. The wrong-label and beyond-radius cases correctly stayed misses. Median OCR was 38 ms per crop.
+  - The refiner's coordinates were checked end to end on a fixture: a 78 pt miss snapped inside Share in 179 ms.
+  - The mock brain pointing harness passes, and the unsigned Xcode build-for-testing succeeds.
+- **Not yet measured:** real hit rates. They need the 30 screenshots (`bench/pointing/capture.sh`).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

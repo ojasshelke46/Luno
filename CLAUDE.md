@@ -76,6 +76,16 @@ These rules apply to every change, by every agent, in every session.
 - **Cards** appear near the cursor for long or structured answers. Pin moves a
   card to that display’s scrollable stack for the current app session. Short
   spoken summaries and detailed card contents both enter turn history.
+- **Pointing snap** (`PointingTargetRefiner`): as soon as the cursor starts
+  flying to the raw point, Luno reads the frontmost app's Accessibility
+  elements near it (read only, off the main actor, time-boxed) and runs Vision
+  OCR on a native-resolution crop (from the key-down's cached
+  ScreenCaptureKit filter). `PointSnapper` moves the target to the centre of
+  the nearest element whose text or role matches the label within 80 pt, or
+  keeps the raw point. Within 500 ms, the bezier arc bends to the snapped
+  point; after landing, it makes a short hop. Raw vs snapped coordinates are
+  logged as `point_snapped` and in Console category `pointing`. Accessibility
+  is explained in an alert before macOS's prompt (hotkey + snapping).
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -122,6 +132,7 @@ These rules apply to every change, by every agent, in every session.
 |-------|-----|--------|
 | Listening | Sarvam realtime STT + Apple Speech fallback, built and tested end to end against a mock Sarvam; needs the real Sarvam key | Measure real latency, tune |
 | Brain | Reorderable Codex app-server, Bedrock and Gemini with streamed pointing and automatic failover | Measure live Worker provider latency |
+| Pointing | Raw point snapped to matching AX element / OCR text, flight bends to it | Real 30-case benchmark |
 | Speaking | Sarvam Bulbul sentence streaming, short-phrase cache, barge-in and macOS fallback | Measure live signed-in hotkey latency |
 | Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
 
@@ -171,6 +182,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
 | `Luno/PointingStreamParser.swift` | ~50 | Fragment-safe parser for the leading pointing header. |
+| `Luno/PointSnapping.swift` | ~240 | Pure snap logic: candidates, label/role matching, radius, ranking. Shared with the benchmark. |
+| `Luno/AccessibilityElementLocator.swift` | ~170 | Read-only AX tree walk of one app inside a rect (pruned, node and time limits). |
+| `Luno/ScreenTextLocator.swift` | ~70 | Vision OCR → line and word-phrase candidates with boxes. |
+| `Luno/PointingTargetRefiner.swift` | ~170 | Runs AX + OCR in parallel under a deadline for one point; logs raw vs snapped. |
+| `bench/pointing/` | | Capture tool, 30-case list, raw vs snapped runner, synthetic self-test; results in `docs/pointing-benchmark.md`. |
+| `LunoTests/PointSnappingTests.swift` | ~85 | Snapper matching, radius, containers, Vision box conversion. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
 | `scripts/tts-e2e/StubBrainProvider.swift` | ~30 | Deterministic word stream used by the standalone TTS harness. |
@@ -246,6 +263,9 @@ open Luno.xcodeproj
   networking files → local Worker → mock Sarvam): `scripts/test-stt-pipeline.sh`.
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
 - Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
+- Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
+  `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);
+  `bench/pointing/run.sh --self-test` needs no captures.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`

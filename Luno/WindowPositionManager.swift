@@ -62,6 +62,31 @@ class WindowPositionManager {
         return presentationDestination
     }
 
+    /// Says what Luno uses Accessibility for before macOS's own prompt,
+    /// which gives no reason. Shown once per launch, then the normal path.
+    static func explainAndRequestAccessibilityPermission() {
+        guard !hasAccessibilityPermission() else { return }
+        if !hasAttemptedAccessibilitySystemPromptDuringCurrentLaunch {
+            let alert = NSAlert()
+            alert.messageText = "Let Luno use Accessibility"
+            alert.informativeText = """
+            Luno uses Accessibility for two things:
+
+            • Noticing when you hold Control + Option, so you can talk to it from any app.
+            • Reading the names and positions of the buttons near the spot it points at, so its cursor lands exactly on the right one.
+
+            Luno only reads. It never clicks or types for you, and what it reads stays on your Mac.
+
+            Next, macOS will ask. Turn on Luno in System Settings → Privacy & Security → Accessibility.
+            """
+            alert.addButton(withTitle: "Continue")
+            alert.addButton(withTitle: "Not Now")
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        requestAccessibilityPermission()
+    }
+
     /// Opens System Settings to the Accessibility pane.
     static func openAccessibilitySettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }

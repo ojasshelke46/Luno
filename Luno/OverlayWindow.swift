@@ -155,6 +155,12 @@ struct BlueCursorView: View {
     /// if the user moves the cursor enough to cancel the navigation.
     @State private var cursorPositionWhenNavigationStarted: CGPoint = .zero
 
+    /// Set when a snapped target arrives mid-flight; the arc's end eases to it.
+    @State private var flightDestinationCorrection: FlightDestinationCorrection?
+    @State private var currentFlightLinearProgress: Double = 0
+    /// Bumped each time pointing (re)starts so stale bubble timers stop.
+    @State private var pointingSessionID = 0
+
     /// Timer driving the frame-by-frame bezier arc flight animation.
     /// Invalidated when the flight completes, is canceled, or the view disappears.
     @State private var navigationAnimationTimer: Timer?
@@ -394,7 +400,15 @@ struct BlueCursorView: View {
                 return
             }
 
-            startNavigatingToElement(screenLocation: screenLocation)
+            switch buddyNavigationMode {
+            case .navigatingToTarget where !isReturningToCursor:
+                // The snapped point arrived mid-flight: bend the arc to it.
+                bendFlight(toScreenLocation: screenLocation)
+            case .pointingAtTarget:
+                hopToElement(screenLocation: screenLocation)
+            default:
+                startNavigatingToElement(screenLocation: screenLocation)
+            }
         }
     }
 
@@ -472,21 +486,7 @@ struct BlueCursorView: View {
         // Don't interrupt welcome animation
         guard !showWelcome || welcomeText.isEmpty else { return }
 
-        // Convert the AppKit screen location to SwiftUI coordinates for this screen
-        let targetInSwiftUI = convertScreenPointToSwiftUICoordinates(screenLocation)
-
-        // Offset the target so the buddy sits beside the element rather than
-        // directly on top of it — 8px to the right, 12px below.
-        let offsetTarget = CGPoint(
-            x: targetInSwiftUI.x + 8,
-            y: targetInSwiftUI.y + 12
-        )
-
-        // Clamp target to screen bounds with padding
-        let clampedTarget = CGPoint(
-            x: max(20, min(offsetTarget.x, screenFrame.width - 20)),
-            y: max(20, min(offsetTarget.y, screenFrame.height - 20))
-        )
+        let clampedTarget = buddyPosition(pointingAtScreenLocation: screenLocation)
 
         // Record the current cursor position so we can detect if the user
         // moves the mouse enough to cancel the return flight
@@ -503,15 +503,64 @@ struct BlueCursorView: View {
         }
     }
 
+    /// Where the buddy sits to point at an AppKit screen location on this screen.
+    private func buddyPosition(pointingAtScreenLocation screenLocation: CGPoint) -> CGPoint {
+        // Convert the AppKit screen location to SwiftUI coordinates for this screen
+        let targetInSwiftUI = convertScreenPointToSwiftUICoordinates(screenLocation)
+
+        // Offset the target so the buddy sits beside the element rather than
+        // directly on top of it — 8px to the right, 12px below.
+        let offsetTarget = CGPoint(
+            x: targetInSwiftUI.x + 8,
+            y: targetInSwiftUI.y + 12
+        )
+
+        // Clamp target to screen bounds with padding
+        return CGPoint(
+            x: max(20, min(offsetTarget.x, screenFrame.width - 20)),
+            y: max(20, min(offsetTarget.y, screenFrame.height - 20))
+        )
+    }
+
+    /// Moves the end of the flight in progress to a snapped target. The end
+    /// point eases from the old destination to the new one over the rest of
+    /// the flight, so the path bends without a jump.
+    private func bendFlight(toScreenLocation screenLocation: CGPoint) {
+        guard navigationAnimationTimer != nil else {
+            startNavigatingToElement(screenLocation: screenLocation)
+            return
+        }
+        flightDestinationCorrection = FlightDestinationCorrection(
+            destination: buddyPosition(pointingAtScreenLocation: screenLocation),
+            startedAtProgress: currentFlightLinearProgress
+        )
+    }
+
+    /// The snapped point arrived after landing: a short arc to it, then point again.
+    private func hopToElement(screenLocation: CGPoint) {
+        pointingSessionID += 1
+        navigationBubbleText = ""
+        navigationBubbleOpacity = 0.0
+        buddyNavigationMode = .navigatingToTarget
+        isReturningToCursor = false
+        animateBezierFlightArc(to: buddyPosition(pointingAtScreenLocation: screenLocation), marksPointingStart: false) {
+            guard self.buddyNavigationMode == .navigatingToTarget else { return }
+            self.startPointingAtElement()
+        }
+    }
+
     /// Animates the buddy along a quadratic bezier arc from its current position
     /// to the specified destination. The triangle rotates to face its direction
     /// of travel (tangent to the curve) each frame, scales up at the midpoint
     /// for a "swooping" feel, and the glow intensifies during flight.
     private func animateBezierFlightArc(
         to destination: CGPoint,
+        marksPointingStart: Bool = true,
         onComplete: @escaping @MainActor () -> Void
     ) {
         navigationAnimationTimer?.invalidate()
+        flightDestinationCorrection = nil
+        currentFlightLinearProgress = 0
 
         let startPosition = cursorPosition
         let endPosition = destination
@@ -544,7 +593,8 @@ struct BlueCursorView: View {
                 if currentFrame > totalFrames {
                     self.navigationAnimationTimer?.invalidate()
                     self.navigationAnimationTimer = nil
-                    self.cursorPosition = endPosition
+                    self.cursorPosition = self.flightDestinationCorrection?.destination ?? endPosition
+                    self.flightDestinationCorrection = nil
                     self.buddyFlightScale = 1.0
                     onComplete()
                     return
@@ -552,6 +602,9 @@ struct BlueCursorView: View {
 
                 // Linear progress 0→1 over the flight duration
                 let linearProgress = Double(currentFrame) / Double(totalFrames)
+                self.currentFlightLinearProgress = linearProgress
+                let currentEndPosition = self.flightDestinationCorrection?.destination(
+                    blendingFrom: endPosition, atProgress: linearProgress) ?? endPosition
 
                 // Smoothstep easeInOut: 3t² - 2t³ (Hermite interpolation)
                 let t = linearProgress * linearProgress * (3.0 - 2.0 * linearProgress)
@@ -560,22 +613,22 @@ struct BlueCursorView: View {
                 let oneMinusT = 1.0 - t
                 let bezierX = oneMinusT * oneMinusT * startPosition.x
                             + 2.0 * oneMinusT * t * controlPoint.x
-                            + t * t * endPosition.x
+                            + t * t * currentEndPosition.x
                 let bezierY = oneMinusT * oneMinusT * startPosition.y
                             + 2.0 * oneMinusT * t * controlPoint.y
-                            + t * t * endPosition.y
+                            + t * t * currentEndPosition.y
 
                 self.cursorPosition = CGPoint(x: bezierX, y: bezierY)
-                if currentFrame == 1 && !self.isReturningToCursor {
+                if currentFrame == 1 && !self.isReturningToCursor && marksPointingStart {
                     self.companionManager.markPointingStarted()
                 }
 
                 // Rotation: face the direction of travel by computing the tangent
                 // to the bezier curve. B'(t) = 2(1-t)(P1-P0) + 2t(P2-P1)
                 let tangentX = 2.0 * oneMinusT * (controlPoint.x - startPosition.x)
-                             + 2.0 * t * (endPosition.x - controlPoint.x)
+                             + 2.0 * t * (currentEndPosition.x - controlPoint.x)
                 let tangentY = 2.0 * oneMinusT * (controlPoint.y - startPosition.y)
-                             + 2.0 * t * (endPosition.y - controlPoint.y)
+                             + 2.0 * t * (currentEndPosition.y - controlPoint.y)
                 // +90° offset because the triangle's "tip" points up at 0° rotation,
                 // and atan2 returns 0° for rightward movement
                 self.triangleRotationDegrees = atan2(tangentY, tangentX) * (180.0 / .pi) + 90.0
@@ -592,6 +645,8 @@ struct BlueCursorView: View {
     /// scale-in entrance and variable-speed character streaming.
     private func startPointingAtElement() {
         buddyNavigationMode = .pointingAtTarget
+        pointingSessionID += 1
+        let pointingSession = pointingSessionID
 
         // Rotate back to default pointer angle now that we've arrived
         triangleRotationDegrees = -35.0
@@ -608,13 +663,13 @@ struct BlueCursorView: View {
             ?? navigationPointerPhrases.randomElement()
             ?? "right here!"
 
-        streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
+        streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0, pointingSession: pointingSession) {
             // All characters streamed — hold for 3 seconds, then fly back
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                guard self.buddyNavigationMode == .pointingAtTarget, self.pointingSessionID == pointingSession else { return }
                 self.navigationBubbleOpacity = 0.0
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard self.buddyNavigationMode == .pointingAtTarget else { return }
+                    guard self.buddyNavigationMode == .pointingAtTarget, self.pointingSessionID == pointingSession else { return }
                     self.startFlyingBackToCursor()
                 }
             }
@@ -626,9 +681,11 @@ struct BlueCursorView: View {
     private func streamNavigationBubbleCharacter(
         phrase: String,
         characterIndex: Int,
+        pointingSession: Int,
         onComplete: @escaping @MainActor () -> Void
     ) {
-        guard buddyNavigationMode == .pointingAtTarget else { return }
+        // A hop to a snapped target starts a new session; drop the old stream.
+        guard buddyNavigationMode == .pointingAtTarget, pointingSessionID == pointingSession else { return }
         guard characterIndex < phrase.count else {
             onComplete()
             return
@@ -647,6 +704,7 @@ struct BlueCursorView: View {
             self.streamNavigationBubbleCharacter(
                 phrase: phrase,
                 characterIndex: characterIndex + 1,
+                pointingSession: pointingSession,
                 onComplete: onComplete
             )
         }
@@ -902,6 +960,24 @@ private struct LiveTranscriptBubble: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.black.opacity(0.72))
                 .shadow(color: Color.black.opacity(0.3), radius: 6, x: 0, y: 2)
+        )
+    }
+}
+
+/// A flight's new destination and the progress at which it arrived.
+private struct FlightDestinationCorrection {
+    let destination: CGPoint
+    let startedAtProgress: Double
+
+    /// Smoothstep from the original end point to `destination` over the
+    /// remaining flight, so position stays continuous.
+    func destination(blendingFrom originalDestination: CGPoint, atProgress progress: Double) -> CGPoint {
+        let remaining = max(1 - startedAtProgress, 0.0001)
+        let blend = min(max((progress - startedAtProgress) / remaining, 0), 1)
+        let easedBlend = blend * blend * (3 - 2 * blend)
+        return CGPoint(
+            x: originalDestination.x + (destination.x - originalDestination.x) * easedBlend,
+            y: originalDestination.y + (destination.y - originalDestination.y) * easedBlend
         )
     }
 }
