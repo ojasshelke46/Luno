@@ -164,6 +164,37 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - **Login fixture:** still passes, and I checked the logged JPEG by eye. The password field and the "Verification code: 482691" line are redacted and the heading is readable.
   - **Shield cost:** about 370 ms warm on a dense 3024×1964 screen. It runs while the key is held.
 
+### Background agents (slow lane)
+
+- **Starting a job:** say "Luno agent, …", or click the sparkles button on any answer card. Luno says "On it", plays an original launch sound, and runs the job on its own Codex app-server thread. That server is a second process with the shell and live web search on, and MCP servers, plugins and apps off. Several jobs can run at once.
+- **Job folders:** each job gets `~/Library/Application Support/Luno/jobs/<id>/` with `output/`, `tmp/`, `report.md` and `memory.md` (plus `job.json`). `WORK.md` indexes every job. The sandbox lets a job write only in its own folder, with no network for commands. Jobs left running when Luno quits are marked stopped.
+- **Luno's agent instructions:** never invent facts, and cite sources in report.md; ask before deleting, sending or spending; deliverables go in output/; keep a 3–7 step plan; at most 20 lines of memory.
+- **Luno tools:**
+  - `render_pdf`: the agent's HTML becomes an A4 PDF with half-inch margins, rendered by WebKit inside Luno, as one page or sliced pages.
+  - `ask_user`: the agent's own questions to the user.
+- **Agent HUD:** a floating panel at the top right.
+  - While running: live plan ticks, the latest activity ("Searching the web: …") and elapsed time.
+  - Needs you (Codex approvals, permission requests, questions or `ask_user`): the card pulses orange with Approve/Decline or answer buttons, the "needs you" knock plays, and Luno says one line when it isn't talking.
+  - Finished jobs become result cards listing the files (Open, Show in Finder) with Report and Job folder links. Done jobs play a bell.
+- **Sent log:** each job's request appears in What Luno sent. A screenshot (shielded) is attached only when the task refers to the screen.
+- **Tested:**
+  - 38 agent unit checks pass.
+  - The unsigned Xcode build-for-testing succeeds.
+  - `scripts/test-agents.sh` (scripted app-server):
+    - three jobs ran at once with the HUD visible
+    - a command approval was approved, and the delete request was asked about, declined, and nothing was deleted
+    - a running job was stopped
+    - a `render_pdf` path outside the job folder was refused
+    - a one-page A4 PDF was delivered, and report.md, memory.md and WORK.md were written
+  - HUD snapshots were checked by eye.
+- **Live test passed** (`scripts/test-agents.sh --live`). On the ChatGPT plan, "Luno agent, make a one page PDF comparing 3 laptops under 80k" finished in 1 min 42 s with `Three laptops under INR 80000.pdf`: one A4 page comparing the Acer Aspire Lite (₹49,999), ASUS Vivobook 16 (₹67,990) and Apple MacBook Neo (₹79,900). Every price is cited from a manufacturer listing, and the report notes that checkout prices weren't verified.
+- **Bugs found while testing, now fixed:**
+  - WebKit refused HTML under `/private/tmp`: Foundation rewrites the path to `/tmp`, so it no longer matched WebKit's read access.
+  - The source PDF was released while its page was still drawing.
+  - The HUD was clipped at its first height.
+  - The PDF had no margins.
+- **Not yet done:** a run in the signed app from Xcode (the hotkey, real spoken lines and the HUD on screen).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

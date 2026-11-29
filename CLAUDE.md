@@ -61,8 +61,8 @@ These rules apply to every change, by every agent, in every session.
   `BedrockClaudeProvider` and `GeminiProvider`. Brain settings persist their
   order and start managed ChatGPT browser login through the local Codex
   app-server. Codex owns the credentials. Voice uses ephemeral read-only
-  threads, a catalog-selected vision model and low effort. The agent lane
-  is reserved. Worker providers reuse `BackendClient` and authenticated SSE.
+  threads, a catalog-selected vision model and low effort. Background
+  agents use their own app-server (see below). Worker providers reuse `BackendClient` and authenticated SSE.
 - **Pointing**: replies begin with `[POINT:x,y:label:screenN]` or
   `[POINT:none]`. `PointingStreamParser` emits the target at the closing
   bracket. The overlay maps the labeled JPEG's top-left pixels to AppKit
@@ -102,6 +102,24 @@ These rules apply to every change, by every agent, in every session.
   `WalkthroughRecord`; `TutorialExporter` saves it as an annotated PDF + HTML
   guide in `~/Documents/Luno Guides/`. Stages: `walkthrough_command`,
   `walkthrough_step`, `walkthrough_check`.
+- **Background agents** (`AgentCenter`, slow lane): "Luno agent, …" (or
+  the sparkles button on an answer card) starts a job on a *second* Codex
+  app-server process (`CodexAppServer.Configuration.agent`: shell + live web
+  search on, MCP servers/plugins/apps off). Each job is one ephemeral thread
+  with `cwd` = `~/Library/Application Support/Luno/jobs/<id>/` (output/,
+  tmp/, report.md, memory.md, job.json; `WORK.md` indexes all jobs),
+  `workspace-write` sandbox limited to that folder with no network, approval
+  policy `on-request`, effort medium and Luno's `AgentInstructions` as
+  developer instructions (no invented facts; ask before deleting, sending
+  or spending; deliverables in output/). Luno's dynamic tools: `render_pdf`
+  (WebKit → A4 PDF in-app, `AgentPDFRenderer`) and `ask_user`. Codex
+  approvals, permission requests, user-input questions and `ask_user` set the
+  job to *needs you*: the HUD (`AgentHUD`, top right, many jobs) pulses, the
+  knock sound plays and Luno speaks one line when it's free. Done jobs play
+  the done sound and become result cards with Open/Show buttons. Sounds are
+  synthesized (`AgentSounds`). The first request of each job goes to
+  What Luno sent; a screenshot is attached only when the task refers to the
+  screen ("this page").
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -207,6 +225,13 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/CompanionManager+WalkthroughExport.swift` | ~45 | Save guide → export, open the PDF, confirm aloud. |
 | `scripts/walkthrough-e2e/GitPackHarness.swift` + `scripts/test-walkthrough.sh` | ~260 | Git pack start to finish on a rendered Terminal (typo → rephrase, "go back"), then save guide; scripted or `--live` brain. |
 | `LunoTests/WalkthroughTests.swift` | ~95 | Packs, folder loading, commands, requests, check verdicts, plan parsing, prompts. |
+| `Luno/AgentCenter.swift` | ~520 | Jobs on the agent app-server: start, plan/activity events, approvals and questions, render_pdf, stop, finish, report fallback; dynamic tool specs; "Luno agent" trigger. |
+| `Luno/AgentWorkspace.swift` | ~170 | Job folders, job.json records, WORK.md index, interrupted-job cleanup, and Luno's agent instructions. |
+| `Luno/AgentHUD.swift` | ~280 | Floating multi-job panel: live plan, activity, pulsing needs-you answers, result cards with files. |
+| `Luno/AgentPDFRenderer.swift` | ~120 | Self-contained HTML → A4 PDF via WebKit (one page or sliced pages). |
+| `Luno/AgentSounds.swift` | ~80 | Original synthesized launch, done and needs-you sounds. |
+| `scripts/agent-e2e/` + `scripts/test-agents.sh` | | Scripted app-server (3 concurrent jobs, approve/decline/stop, escape attempt) or `--live` laptop PDF. |
+| `LunoTests/AgentTests.swift` | ~105 | Trigger, workspace and index, instructions, path containment, answer mapping, sounds. |
 | `Luno/PointingStreamParser.swift` | ~50 | Fragment-safe parser for the leading pointing header. |
 | `Luno/PointSnapping.swift` | ~240 | Pure snap logic: candidates, label/role matching, radius, ranking. Shared with the benchmark. |
 | `Luno/AccessibilityElementLocator.swift` | ~170 | Read-only AX tree walk of one app inside a rect (pruned, node and time limits). |
@@ -301,6 +326,7 @@ open Luno.xcodeproj
   `bench/pointing/run.sh --self-test` needs no captures.
 - Guided walkthrough end to end (Git pack, typo + rephrase, "go back", save guide → PDF/HTML):
   `scripts/test-walkthrough.sh` (scripted brain) or `--live` (ChatGPT judges each rendered screen).
+- Background agents: `scripts/test-agents.sh` (scripted app-server) or `--live` (your ChatGPT plan makes the laptop PDF).
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`

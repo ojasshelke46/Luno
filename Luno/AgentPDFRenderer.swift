@@ -18,6 +18,8 @@ enum AgentPDFRenderer {
     static let pageSize = CGSize(width: 595, height: 842)
     /// CSS pixels across an A4 page at 96 dpi.
     static let layoutWidth: CGFloat = 794
+    /// Half an inch on every side.
+    static let margin: CGFloat = 36
 
     struct Rendered: Equatable {
         let pageCount: Int
@@ -64,25 +66,31 @@ enum AgentPDFRenderer {
         guard let consumer = CGDataConsumer(data: output as CFMutableData),
               let context = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else { throw BrainFailure("Couldn't create the PDF") }
 
-        let widthScale = pageSize.width / sourceBounds.width
+        // WebKit's PDF export has no print margins, so every page gets a
+        // margin here; the content box is the page inside it.
+        let content = CGRect(origin: .zero, size: pageSize).insetBy(dx: margin, dy: margin)
+        let widthScale = content.width / sourceBounds.width
         let pageCount: Int
         var scaledToFit = false
         if onePage {
             // Fit the whole document on one sheet, top-aligned.
-            let scale = min(widthScale, pageSize.height / sourceBounds.height)
+            let scale = min(widthScale, content.height / sourceBounds.height)
             scaledToFit = scale < widthScale
             context.beginPDFPage(nil)
-            context.translateBy(x: (pageSize.width - sourceBounds.width * scale) / 2, y: pageSize.height - sourceBounds.height * scale)
+            context.translateBy(x: content.minX + (content.width - sourceBounds.width * scale) / 2,
+                                y: content.maxY - sourceBounds.height * scale)
             context.scaleBy(x: scale, y: scale)
             source.draw(with: .mediaBox, to: context)
             context.endPDFPage()
             pageCount = 1
         } else {
-            // Slice the long page into A4 sheets at full width.
-            let sliceHeight = pageSize.height / widthScale
+            // Slice the long page into A4 sheets at full content width.
+            let sliceHeight = content.height / widthScale
             pageCount = max(1, Int(ceil(sourceBounds.height / sliceHeight - 0.01)))
             for index in 0..<pageCount {
                 context.beginPDFPage(nil)
+                context.clip(to: content)
+                context.translateBy(x: content.minX, y: content.minY)
                 context.scaleBy(x: widthScale, y: widthScale)
                 // PDF y runs up: page `index` shows the band starting `index` slices from the top.
                 context.translateBy(x: 0, y: -(sourceBounds.height - sliceHeight * CGFloat(index + 1)))

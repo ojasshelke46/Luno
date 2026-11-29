@@ -36,7 +36,21 @@ final class AgentHUDController {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        if !panel.isVisible { position(panel); panel.orderFrontRegardless() }
+        // @Published fires before the new value is stored: measure next turn.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.contentHeight = self.measuredHeight()
+                self.position(panel)
+                if !panel.isVisible { panel.orderFrontRegardless() }
+            }
+        }
+    }
+
+    /// The content's natural height, laid out off screen at the HUD's width.
+    private func measuredHeight() -> CGFloat {
+        let measuring = NSHostingView(rootView: AgentHUDContent(center: center).frame(width: AgentHUDView.width))
+        return measuring.fittingSize.height
     }
 
     private func makePanel() -> AgentHUDPanel {
@@ -50,15 +64,12 @@ final class AgentHUDController {
         panel.hasShadow = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        let view = AgentHUDView(center: center) { [weak self] height in self?.resize(to: height) }
-        panel.contentView = NSHostingView(rootView: view)
+        let hostingView = NSHostingView(rootView: AgentHUDView(center: center))
+        // The panel follows the measured content height; without this the
+        // hosting view pins the window to the ScrollView's small ideal size.
+        hostingView.sizingOptions = []
+        panel.contentView = hostingView
         return panel
-    }
-
-    private func resize(to height: CGFloat) {
-        contentHeight = height
-        guard let panel else { return }
-        position(panel)
     }
 
     /// Top right of the screen with the menu bar, under it.
@@ -79,43 +90,38 @@ final class AgentHUDPanel: NSPanel {
 struct AgentHUDView: View {
     static let width: CGFloat = 340
     @ObservedObject var center: AgentCenter
-    let reportHeight: (CGFloat) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles").foregroundStyle(.tint)
-                    Text(center.runningCount > 0 ? "Luno agents · \(center.runningCount) working" : "Luno agents")
-                        .font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    Button {
-                        NSWorkspace.shared.open(center.workspace.root.appendingPathComponent("WORK.md"))
-                    } label: { Image(systemName: "list.bullet.rectangle") }
-                        .buttonStyle(.borderless).help("Open WORK.md, the index of all jobs").pointerCursor()
-                }
-                .padding(.horizontal, 4)
-                ForEach(center.jobs) { job in
-                    AgentJobCard(job: job, center: center)
-                }
-            }
-            .padding(10)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: AgentHUDHeightKey.self, value: geometry.size.height)
-            })
-        }
-        .frame(width: Self.width)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.25)))
-        .onPreferenceChange(AgentHUDHeightKey.self) { height in
-            MainActor.assumeIsolated { reportHeight(height) }
-        }
+        ScrollView { AgentHUDContent(center: center) }
+            .frame(width: Self.width)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.25)))
     }
 }
 
-private struct AgentHUDHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 120
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+/// The stack of job cards, also laid out off screen to size the panel.
+struct AgentHUDContent: View {
+    @ObservedObject var center: AgentCenter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").foregroundStyle(.tint)
+                Text(center.runningCount > 0 ? "Luno agents · \(center.runningCount) working" : "Luno agents")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button {
+                    NSWorkspace.shared.open(center.workspace.root.appendingPathComponent("WORK.md"))
+                } label: { Image(systemName: "list.bullet.rectangle") }
+                    .buttonStyle(.borderless).help("Open WORK.md, the index of all jobs").pointerCursor()
+            }
+            .padding(.horizontal, 4)
+            ForEach(center.jobs) { job in
+                AgentJobCard(job: job, center: center)
+            }
+        }
+        .padding(10)
+    }
 }
 
 private struct AgentJobCard: View {
@@ -228,6 +234,7 @@ private struct AgentJobCard: View {
             }
         }
         .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
     }
 

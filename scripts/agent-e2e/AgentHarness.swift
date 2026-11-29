@@ -56,6 +56,7 @@ struct AgentHarness {
                 answered.insert(job.id + request.detail)
                 print("NEEDS \(job.title): \(request.title) \(request.detail)")
                 try await Task.sleep(for: .milliseconds(600))   // the pulse runs meanwhile
+                snapshotHUD("hud-needs-you-\(answered.count)")
                 if live {
                     // Approve harmless reads; never anything that sends, deletes or pays.
                     let risky = ["delete", "rm ", "send", "email", "buy", "pay", "purchase", "post"].contains { request.detail.lowercased().contains($0) }
@@ -71,6 +72,8 @@ struct AgentHarness {
             }
         }
 
+        try await Task.sleep(for: .milliseconds(400))
+        snapshotHUD("hud-finished")
         guard let laptops = center.jobs.first(where: { $0.task == laptopTask }) else { throw BrainFailure("Laptop job missing") }
         guard laptops.status == .finished else { throw BrainFailure("Laptop job ended \(laptops.status): \(laptops.failure ?? "")") }
         guard let pdfURL = laptops.outputs.first(where: { $0.pathExtension == "pdf" }), let pdf = PDFDocument(url: pdfURL) else {
@@ -115,6 +118,15 @@ struct AgentHarness {
             print("INFO  report.md:\n\(report.prefix(1500))")
         }
         try await Task.sleep(for: .seconds(2))
+    }
+
+    /// Draws the HUD panel's own content (no Screen Recording needed).
+    static func snapshotHUD(_ name: String) {
+        guard let directory = CommandLine.arguments.firstIndex(of: "--snapshot").map({ CommandLine.arguments[$0 + 1] }),
+              let panel = NSApp.windows.first(where: { $0 is AgentHUDPanel && $0.isVisible }), let view = panel.contentView,
+              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: directory + "/\(name).png"))
     }
 
     static func waitUntil(_ what: String, seconds: Int, _ condition: () -> Bool) async throws {
