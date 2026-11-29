@@ -46,6 +46,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         print("🌙 Luno: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
+        quitOlderRunningCopies()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         companionManager.start()
@@ -55,6 +56,22 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
             menuBarPanelManager?.showPanelOnLaunch()
         }
         registerAsLoginItemIfNeeded()
+    }
+
+    /// Two Lunos fight over the hotkey, the microphone and the browser socket,
+    /// and show two moons. The newest launch (usually Xcode's ⌘R) wins.
+    private func quitOlderRunningCopies() {
+        let bundleIdentifier = Bundle.main.bundleIdentifier ?? "in.luno.app"
+        let currentProcessIdentifier = NSRunningApplication.current.processIdentifier
+        for olderCopy in NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier)
+        where olderCopy.processIdentifier != currentProcessIdentifier {
+            print("🌙 Luno: quitting an older copy (pid \(olderCopy.processIdentifier))")
+            olderCopy.terminate()
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                if !olderCopy.isTerminated { olderCopy.forceTerminate() }
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
