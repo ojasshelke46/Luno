@@ -1,0 +1,121 @@
+import CoreImage
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
+
+/// OCR can split a grouped number into several observations. Four-digit groups
+/// are protected independently as well as in a continuous number.
+nonisolated enum SensitiveText {
+    private static let patterns = [
+        #"(?<![\p{L}\d])(?:\d[\p{Zs}‐‑–-]?){11,18}\d(?!\d)"#,
+        #"(?<![\p{L}\d])\d{4,8}(?![\p{L}\d])"#,
+        #"(?<![\p{L}\d])(?:\d{3}[ -]\d{3}|\d{2}(?:[ -]\d{2}){2}|\d(?:[ -]\d){5})(?![\p{L}\d])"#,
+        #"(?i)\b(?:password|passwd|passphrase|pwd|otp|one[- ]time (?:code|password)|verification code|security code)\s*(?:[:=]|\bis\b)\s*[^\r\n]+"#,
+        #"[•●∙]{3,}|\*{4,}"#,
+        #"(?<!\S)(?=[^\s]{8,})(?=[^\s]*[a-zA-Z])(?=[^\s]*[0-9])(?=[^\s]*[!@#$%^&*_=+?])[\S]+"#
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    static func ranges(in text: String) -> [NSRange] {
+        let full = NSRange(text.startIndex..., in: text)
+        let hits = patterns.flatMap { $0.matches(in: text, range: full).map(\.range) }
+            .sorted { $0.location < $1.location }
+        var merged: [NSRange] = []
+        for hit in hits {
+            if let previous = merged.last, NSMaxRange(previous) >= hit.location {
+                merged[merged.count - 1] = NSUnionRange(previous, hit)
+            } else { merged.append(hit) }
+        }
+        return merged
+    }
+
+    static func redacted(_ text: String) -> String {
+        let result = NSMutableString(string: text)
+        for range in ranges(in: text).reversed() { result.replaceCharacters(in: range, with: "[redacted]") }
+        return result as String
+    }
+
+    static func isCredentialLabel(_ text: String) -> Bool {
+        text.range(of: #"(?i)\b(password|passphrase|passwd|pwd|otp|verification code|one[- ]time (password|code))\b"#,
+                   options: .regularExpression) != nil
+    }
+}
+
+/// The only image type accepted by a brain request. Its bytes can only be
+/// produced after local Vision inspection and irreversible region blurring.
+nonisolated struct ShieldedJPEG: Sendable {
+    let data: Data
+    let width: Int
+    let height: Int
+    let regionCount: Int
+    fileprivate init(data: Data, width: Int, height: Int, regionCount: Int) {
+        self.data = data
+        self.width = width
+        self.height = height
+        self.regionCount = regionCount
+    }
+}
+
+nonisolated enum PrivacyShield {
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// AX and ScreenCaptureKit report global display points, top left. Core
+    /// Image and Vision both use a bottom-left origin inside this one image.
+    static func imageRect(for global: CGRect, display: CGRect, pixels: CGSize) -> CGRect {
+        let rect = global.intersection(display)
+        guard !rect.isNull, !display.isEmpty else { return .null }
+        return CGRect(x: (rect.minX - display.minX) * pixels.width / display.width,
+                      y: (display.maxY - rect.maxY) * pixels.height / display.height,
+                      width: rect.width * pixels.width / display.width,
+                      height: rect.height * pixels.height / display.height)
+    }
+
+    static func protect(_ image: CGImage, display: CGRect, secureFields: [CGRect], maxDimension: Int = 1280) throws -> ShieldedJPEG {
+        try Task.checkCancellation()
+        let source = CIImage(cgImage: image)
+        let bounds = source.extent
+        let recognition = VNRecognizeTextRequest()
+        recognition.recognitionLevel = .accurate
+        recognition.usesLanguageCorrection = false
+        recognition.automaticallyDetectsLanguage = true
+        recognition.minimumTextHeight = 0.002
+        try VNImageRequestHandler(cgImage: image).perform([recognition])
+        var regions = secureFields.map { imageRect(for: $0, display: display, pixels: bounds.size) }
+        guard let observations = recognition.results else { throw CocoaError(.coderInvalidValue) }
+        for observation in observations {
+            let candidates = observation.topCandidates(3)
+            let box = VNImageRectForNormalizedRect(observation.boundingBox, image.width, image.height)
+            if candidates.contains(where: { !SensitiveText.ranges(in: $0.string).isEmpty }) {
+                regions.append(box)
+            }
+            if candidates.contains(where: { SensitiveText.isCredentialLabel($0.string) }) {
+                // A revealed password can be a common word and the field may
+                // be a separate OCR line. Cover the value beside/below its label.
+                regions.append(CGRect(x: box.minX - box.height, y: box.minY - 4 * box.height,
+                                      width: max(box.width, 28 * box.height), height: 5.5 * box.height))
+            }
+        }
+        var protected = source
+        var count = 0
+        for region in regions where !region.isNull && !region.isEmpty {
+            let rect = region.insetBy(dx: -6, dy: -6).integral.intersection(bounds)
+            guard !rect.isNull, !rect.isEmpty else { continue }
+            // An area-average blur across the entire sensitive region discards
+            // letter shapes, even for large digits. Keep the surrounding UI sharp.
+            let average = source.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: rect)])
+            protected = average.clampedToExtent().cropped(to: rect).composited(over: protected)
+            count += 1
+        }
+        try Task.checkCancellation()
+        let scale = min(1, CGFloat(maxDimension) / max(bounds.width, bounds.height))
+        let output = protected.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale, kCIInputAspectRatioKey: 1])
+        let rect = CGRect(x: 0, y: 0, width: max(1, floor(bounds.width * scale)), height: max(1, floor(bounds.height * scale)))
+        let bytes = NSMutableData()
+        guard let rendered = context.createCGImage(output, from: rect),
+              let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw CocoaError(.coderInvalidValue) }
+        CGImageDestinationAddImage(destination, rendered, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.coderInvalidValue) }
+        return ShieldedJPEG(data: bytes as Data, width: rendered.width, height: rendered.height, regionCount: count)
+    }
+}

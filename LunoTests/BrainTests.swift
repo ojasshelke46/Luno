@@ -65,9 +65,13 @@ struct BrainTests {
 
     @Test func streamedRequestRefreshesOnceAndReadsBedrockText() async throws {
         let client = workerClient(host: "refresh")
-        let router = LunoBrainRouter(providersInPriorityOrder: [BedrockClaudeProvider(client: client)])
+        var dispatched: [String] = []
+        let router = LunoBrainRouter(providersInPriorityOrder: [BedrockClaudeProvider(client: client, onSend: { provider, request in
+            dispatched.append(provider + " " + request.question)
+        })])
         let answer = try await router.streamReply(for: .init(userTranscript: "hello", screenCaptures: [], conversationHistory: [])) { _ in }
         #expect(answer.fullReplyText == "Use Share.")
+        #expect(dispatched == Array(repeating: "Claude on Bedrock hello", count: 2))
     }
 
     @Test(arguments: ["quota", "partial", "truncated", "output-limit"])
@@ -87,14 +91,14 @@ struct BrainTests {
 
     @Test func providersSendLabeledImagesAndQuestion() throws {
         let client = workerClient(host: "images")
-        let screen = CompanionScreenCapture(imageData: Data([1, 2, 3]), label: "screen2 · 1280×720 pixels", isCursorScreen: false,
+        let screen = CompanionScreenCapture(protectedImage: try privacyFixtureImage(), label: "screen2 · 1280×720 pixels", isCursorScreen: false,
             displayWidthInPoints: 1920, displayHeightInPoints: 1080, displayFrame: .zero, screenshotWidthInPixels: 1280, screenshotHeightInPixels: 720)
         let request = LunoBrainRequest(userTranscript: "export?", screenCaptures: [screen], conversationHistory: [("Hi","Hello.")], replyLanguageCode: "hi-IN")
         let claude = BedrockClaudeProvider(client: client).body(for: request)
         let gemini = GeminiProvider(client: client).body(for: request)
         for payload in [claude, gemini] {
-            let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
-            for field in ["screen2", "AQID", "hi-IN", "export?", "Hello."] { #expect(json.contains(field)) }
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes), as: UTF8.self)
+            for field in ["screen2", screen.imageData.base64EncodedString().prefix(8).description, "hi-IN", "export?", "Hello."] { #expect(json.contains(field)) }
         }
     }
 

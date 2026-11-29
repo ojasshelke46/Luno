@@ -121,6 +121,12 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - The deterministic and live ChatGPT settings fixtures each drew two arrows for the dark-mode question. Both exercised the actual Pin, Unpin and Close buttons, previous pins across a new turn, hand input, local PDF reopening and click-through after drawing. Run `scripts/test-brain-pipeline.sh --drawing` with optional `--live`.
 - Cross-agent ownership and handoffs now have a shared home in [AI_DISCUSSION.md](../AI_DISCUSSION.md).
 
+### Dictation and privacy shield
+
+- Control + Shift + Space shares the Sarvam/Apple listening path and pastes at the focused caret. Optional fast-lane grammar cleanup sends masked text alone. Failed cleanup falls back to the original words. Paste preserves rich and multi-item clipboard data and respects a newer copy.
+- All provider-bound images now require a shielded JPEG. Native-resolution Vision and secure-field AX geometry run on-device. The sent log records the exact protected images and request text and retains the latest 20 attempts locally, including retries. Individual and bulk deletion survive reopening.
+- `scripts/test-brain-pipeline.sh --privacy` opens a local login page, enters a fixture password, checks the secure field and OTP pixels against the readable heading, and compares the logged JPEG checksum and question with the provider’s receipt. It also pastes a cleaned transcript into a focused web editor. The fixture uses WebKit’s page snapshot. Full-display capture through ScreenCaptureKit still needs a run with Screen Recording granted to a signed build.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

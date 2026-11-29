@@ -169,11 +169,11 @@ final class BackendClient {
 
     /// Streams a POST route that answers with Server-Sent Events
     /// (/bedrock/chat, /gemini/chat).
-    func streamServerSentEvents(path: String, jsonBody: Data) -> AsyncThrowingStream<ServerSentEvent, Error> {
+    func streamServerSentEvents(path: String, jsonBody: Data, onSend: @escaping () -> Void = {}) -> AsyncThrowingStream<ServerSentEvent, Error> {
         AsyncThrowingStream { continuation in
             let streamingTask = Task {
                 do {
-                    let (bytes, response) = try await authorizedEventStream(path: path, jsonBody: jsonBody)
+                    let (bytes, response) = try await authorizedEventStream(path: path, jsonBody: jsonBody, onSend: onSend)
                     guard let httpResponse = response as? HTTPURLResponse else { throw BackendError.invalidResponse }
                     guard (200..<300).contains(httpResponse.statusCode) else {
                         var errorBody = Data()
@@ -222,10 +222,12 @@ final class BackendClient {
         }
     }
 
-    private func authorizedEventStream(path: String, jsonBody: Data) async throws -> (URLSession.AsyncBytes, URLResponse) {
+    private func authorizedEventStream(path: String, jsonBody: Data, onSend: () -> Void) async throws -> (URLSession.AsyncBytes, URLResponse) {
         for attempt in 0..<2 {
             let request = try await authorizedRequest(url: endpointURL(path: path), method: "POST", jsonBody: jsonBody,
                                                       extraHeaders: ["Accept": "text/event-stream"], forceTokenRefresh: attempt == 1)
+            try Task.checkCancellation()
+            onSend()
             let (bytes, response) = try await urlSession.bytes(for: request)
             if attempt == 0, (response as? HTTPURLResponse)?.statusCode == 401 {
                 bytes.task.cancel()

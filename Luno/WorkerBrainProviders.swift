@@ -4,6 +4,7 @@ import Foundation
 protocol WorkerBrainProvider: LLMProvider {
     var client: BackendClient { get }
     var route: String { get }
+    var onSend: (String, LunoBrainRequest) -> Void { get }
     func body(for request: LunoBrainRequest) -> [String: Any]
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool)
 }
@@ -21,7 +22,7 @@ extension WorkerBrainProvider {
             let task = Task {
                 do {
                     let data = try JSONSerialization.data(withJSONObject: body(for: request))
-                    for try await event in client.streamServerSentEvents(path: route, jsonBody: data) {
+                    for try await event in client.streamServerSentEvents(path: route, jsonBody: data, onSend: { onSend(displayName, request) }) {
                         try Task.checkCancellation()
                         guard let json = try JSONSerialization.jsonObject(with: Data(event.data.utf8)) as? [String: Any],
                               json["error"] == nil, event.eventName != "error" else { throw BrainFailure("Provider stream error") }
@@ -39,6 +40,7 @@ extension WorkerBrainProvider {
 
 struct BedrockClaudeProvider: WorkerBrainProvider {
     let client: BackendClient
+    var onSend: (String, LunoBrainRequest) -> Void = { _, _ in }
     let displayName = BrainProviderID.bedrock.rawValue
     let route = "/bedrock/chat"
 
@@ -55,7 +57,7 @@ struct BedrockClaudeProvider: WorkerBrainProvider {
         }
         content.append(["type": "text", "text": request.question])
         messages.append(["role": "user", "content": content])
-        return ["system": LunoBrainRequest.voiceInstructions, "messages": messages, "max_tokens": 1536, "effort": "low", "lane": "voice"]
+        return ["system": request.instructions, "messages": messages, "max_tokens": 1536, "effort": "low", "lane": "voice"]
     }
 
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool) {
@@ -73,6 +75,7 @@ struct BedrockClaudeProvider: WorkerBrainProvider {
 
 struct GeminiProvider: WorkerBrainProvider {
     let client: BackendClient
+    var onSend: (String, LunoBrainRequest) -> Void = { _, _ in }
     let displayName = BrainProviderID.gemini.rawValue
     let route = "/gemini/chat"
 
@@ -89,7 +92,7 @@ struct GeminiProvider: WorkerBrainProvider {
         }
         parts.append(["text": request.question])
         contents.append(["role": "user", "parts": parts])
-        return ["systemInstruction": ["parts": [["text": LunoBrainRequest.voiceInstructions]]], "contents": contents,
+        return ["systemInstruction": ["parts": [["text": request.instructions]]], "contents": contents,
                 "generationConfig": ["maxOutputTokens": 1536, "thinkingConfig": ["thinkingLevel": "LOW"]]]
     }
 

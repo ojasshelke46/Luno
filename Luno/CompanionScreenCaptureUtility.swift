@@ -8,10 +8,12 @@
 //
 
 import AppKit
+import ApplicationServices
 import ScreenCaptureKit
 
 struct CompanionScreenCapture {
-    let imageData: Data
+    let protectedImage: ShieldedJPEG
+    var imageData: Data { protectedImage.data }
     let label: String
     let isCursorScreen: Bool
     let displayWidthInPoints: Int
@@ -28,7 +30,8 @@ enum CompanionScreenCaptureUtility {
     /// whether the user's cursor is on that screen. This gives the AI
     /// full context across multiple monitors.
     static func captureAllScreensAsJPEG() async throws -> [CompanionScreenCapture] {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard AXIsProcessTrusted() else { throw BrainFailure("Accessibility access is required to inspect secure fields.") }
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
 
         guard !content.displays.isEmpty else {
             throw NSError(domain: "CompanionScreenCapture", code: -1,
@@ -39,9 +42,15 @@ enum CompanionScreenCaptureUtility {
 
         // Exclude all windows belonging to this app so the AI sees
         // only the user's content, not our overlays or panels.
-        let ownBundleIdentifier = Bundle.main.bundleIdentifier
         let ownAppWindows = content.windows.filter { window in
-            window.owningApplication?.bundleIdentifier == ownBundleIdentifier
+            window.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier
+        }
+
+        let visibleWindows = content.windows.filter { $0.isOnScreen && !ownAppWindows.contains($0) }
+        let secureRegions = Task {
+            await SecureFieldLocator.regions(in: visibleWindows.map {
+                SecureFieldLocator.Window(pid: $0.owningApplication?.processID ?? -1, frame: $0.frame)
+            })
         }
 
         // Build a lookup from display ID to NSScreen so we can use AppKit-coordinate
@@ -73,7 +82,7 @@ enum CompanionScreenCaptureUtility {
             let frame = nsScreenByDisplayID[display.displayID]?.frame ?? display.frame
             return Task {
                 try await captureDisplay(display, number: index + 1, displayFrame: frame,
-                                         isCursorScreen: frame.contains(mouseLocation), ownAppWindows: ownAppWindows)
+                                         isCursorScreen: frame.contains(mouseLocation), ownAppWindows: ownAppWindows, secureRegions: secureRegions)
             }
         }
         return try await withTaskCancellationHandler {
@@ -82,47 +91,46 @@ enum CompanionScreenCaptureUtility {
             for capture in captures { screens.append(try await capture.value) }
             return screens
         } onCancel: {
+            secureRegions.cancel()
             captures.forEach { $0.cancel() }
         }
     }
 
     private static func captureDisplay(_ display: SCDisplay, number: Int, displayFrame: CGRect,
-                                       isCursorScreen: Bool, ownAppWindows: [SCWindow]) async throws -> CompanionScreenCapture {
+                                       isCursorScreen: Bool, ownAppWindows: [SCWindow], secureRegions: Task<[CGRect], Never>) async throws -> CompanionScreenCapture {
         try Task.checkCancellation()
         let filter = SCContentFilter(display: display, excludingWindows: ownAppWindows)
 
         let configuration = SCStreamConfiguration()
-        let maxDimension = min(1280, max(display.width, display.height))
-        let aspectRatio = CGFloat(display.width) / CGFloat(display.height)
-        if display.width >= display.height {
-            configuration.width = maxDimension
-            configuration.height = Int(CGFloat(maxDimension) / aspectRatio)
-        } else {
-            configuration.height = maxDimension
-            configuration.width = Int(CGFloat(maxDimension) * aspectRatio)
-        }
+        // Inspect native pixels first so reducing a Retina screenshot to 1280
+        // pixels cannot make small secrets unreadable to local recognition.
+        configuration.width = max(1, Int(filter.contentRect.width * CGFloat(filter.pointPixelScale)))
+        configuration.height = max(1, Int(filter.contentRect.height * CGFloat(filter.pointPixelScale)))
 
         let cgImage = try await SCScreenshotManager.captureImage(
             contentFilter: filter,
             configuration: configuration
         )
 
-        guard let jpegData = NSBitmapImageRep(cgImage: cgImage)
-                .representation(using: .jpeg, properties: [.compressionFactor: 0.8]) else {
-            throw BrainFailure("Could not encode display as JPEG")
+        let regions = await secureRegions.value
+        try Task.checkCancellation()
+        let displayBounds = display.frame
+        let protection = Task.detached(priority: .userInitiated) {
+            try PrivacyShield.protect(cgImage, display: displayBounds, secureFields: regions)
         }
+        let protected = try await withTaskCancellationHandler { try await protection.value } onCancel: { protection.cancel() }
 
-        let screenLabel = "screen\(number) · \(cgImage.width)×\(cgImage.height) pixels" + (isCursorScreen ? " · cursor here" : "")
+        let screenLabel = "screen\(number) · \(protected.width)×\(protected.height) pixels" + (isCursorScreen ? " · cursor here" : "")
 
         return CompanionScreenCapture(
-            imageData: jpegData,
+            protectedImage: protected,
             label: screenLabel,
             isCursorScreen: isCursorScreen,
             displayWidthInPoints: Int(displayFrame.width),
             displayHeightInPoints: Int(displayFrame.height),
             displayFrame: displayFrame,
-            screenshotWidthInPixels: cgImage.width,
-            screenshotHeightInPixels: cgImage.height
+            screenshotWidthInPixels: protected.width,
+            screenshotHeightInPixels: protected.height
         )
     }
 }

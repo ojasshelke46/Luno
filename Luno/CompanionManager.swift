@@ -6,8 +6,8 @@
 //  pipeline (dictation manager + global shortcut monitor + overlay) and
 //  exposes observable voice state for the panel UI.
 //
-//  One push-to-talk turn runs: hotkey down → record → hotkey up → final
-//  transcript → screenshots → brain (streamed) → speech → optional pointing.
+//  The question shortcut captures and shields displays while the user speaks.
+//  The dictation shortcut sends the final transcript to the focused editor.
 //  Every stage is timed by a LunoTurnTimer.
 //
 
@@ -57,6 +57,15 @@ final class CompanionManager: ObservableObject {
     let overlayWindowManager = OverlayWindowManager()
     let screenDrawings = ScreenDrawingController()
     let responseCards = ResponseCardController()
+    let sentRequests: SentRequestLog
+    private let dictationHotkey = DictationHotkey()
+    @Published var cleanupDictation = UserDefaults.standard.bool(forKey: "cleanupDictation") {
+        didSet { UserDefaults.standard.set(cleanupDictation, forKey: "cleanupDictation") }
+    }
+    @Published private(set) var dictationMessage = ""
+    private var activeShortcutIsDictation: Bool?
+    private var pasteQueue: Task<Void, Never>?
+    private var insertionGeneration = UUID()
 
     /// Every network call goes through this client to Luno's Worker.
     let backendClient: BackendClient
@@ -94,8 +103,10 @@ final class CompanionManager: ObservableObject {
         speechOutput.sarvam.voiceSettingsDidChange(settings)
     }
 
-    init(codexProvider: CodexProvider = CodexProvider()) {
+    init(codexProvider: CodexProvider = CodexProvider(), sentRequests: SentRequestLog = SentRequestLog()) {
+        self.sentRequests = sentRequests
         self.codexProvider = codexProvider
+        codexProvider.onSend = sentRequests.record
         let backendClient = BackendClient()
         let authManager = AuthManager(backendClient: backendClient)
         let speechTranscriptionProvider = FallbackTranscriptionProvider(
@@ -111,6 +122,9 @@ final class CompanionManager: ObservableObject {
         self.authManager = authManager
         self.speechTranscriptionProvider = speechTranscriptionProvider
         self.buddyDictationManager = BuddyDictationManager(transcriptionProvider: speechTranscriptionProvider)
+        dictationHotkey.changed = { [weak self] pressed in
+            self?.handleShortcutTransition(pressed ? .pressed : .released, dictating: true)
+        }
         globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
         globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
@@ -130,8 +144,8 @@ final class CompanionManager: ObservableObject {
         providerOrder.map { provider in
             switch provider {
             case .codex: return codexProvider
-            case .bedrock: return BedrockClaudeProvider(client: backendClient)
-            case .gemini: return GeminiProvider(client: backendClient)
+            case .bedrock: return BedrockClaudeProvider(client: backendClient, onSend: sentRequests.record)
+            case .gemini: return GeminiProvider(client: backendClient, onSend: sentRequests.record)
             }
         }
     }
@@ -266,6 +280,10 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
+        dictationHotkey.stop()
+        insertionGeneration = UUID()
+        pasteQueue?.cancel()
+        activeShortcutIsDictation = nil
         globalPushToTalkShortcutMonitor.stop()
         screenDrawings.clear()
         responseCards.closeAll()
@@ -299,8 +317,11 @@ final class CompanionManager: ObservableObject {
 
         if currentlyHasAccessibility {
             globalPushToTalkShortcutMonitor.start()
+            if !dictationHotkey.start() { dictationMessage = "Control + Shift + Space is in use by another app." }
         } else {
             globalPushToTalkShortcutMonitor.stop()
+            dictationHotkey.stop()
+            if let dictating = activeShortcutIsDictation { handleShortcutTransition(.released, dictating: dictating) }
         }
 
         hasScreenRecordingPermission = WindowPositionManager.hasScreenRecordingPermission()
@@ -467,17 +488,30 @@ final class CompanionManager: ObservableObject {
             }
     }
 
-    private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition) {
+    private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition, dictating: Bool = false) {
         switch transition {
         case .pressed:
-            guard !buddyDictationManager.isDictationInProgress else { return }
+            guard activeShortcutIsDictation == nil, !buddyDictationManager.isDictationInProgress else { return }
+            activeShortcutIsDictation = dictating
+            let destination = dictating ? DictationDestination() : nil
+            let shouldClean = dictating && cleanupDictation
             currentResponseTask?.cancel()
             currentResponseTask = nil
             speechOutput.stopSpeaking()
             speechOutput.sarvam.stopGotItSound()
             voiceState = .idle
 
-            let (turnTimer, screens) = prepareBrainTurn()
+            let turnTimer: LunoTurnTimer
+            let screens: Task<[CompanionScreenCapture], Error>?
+            if dictating {
+                turnTimer = LunoTurnTimer()
+                currentTurnTimer = turnTimer
+                turnTimer.mark(.hotkeyPressed, detail: "dictation")
+                screens = nil
+                dictationMessage = ""
+            } else {
+                (turnTimer, screens) = prepareBrainTurn()
+            }
             hasMarkedFirstPartialForCurrentTurn = false
             liveTranscriptText = ""
 
@@ -495,7 +529,7 @@ final class CompanionManager: ObservableObject {
             // Dismiss the menu bar panel so it doesn't cover the screen
             NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
 
-            speechOutput.sarvam.warmUp()
+            if !dictating { speechOutput.sarvam.warmUp() }
             clearDetectedElementLocation()
 
             dismissOnboardingPromptIfShowing()
@@ -521,12 +555,19 @@ final class CompanionManager: ObservableObject {
                             "\(finalTranscript.count) chars",
                         ].compactMap { $0 }.joined(separator: " · ")
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
-                        print("🗣️ Companion received transcript: \(finalTranscript)")
-                        self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
+                        if let screens {
+                            self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
+                        } else if let destination {
+                            queueDictation(finalTranscript, destination: destination, clean: shouldClean, timer: turnTimer)
+                        } else {
+                            dictationMessage = "No focused app was available for dictation."
+                        }
                     }
                 )
             }
         case .released:
+            guard activeShortcutIsDictation == dictating else { return }
+            activeShortcutIsDictation = nil
             // Cancel the pending start task in case the user released the shortcut
             // before the async startPushToTalk had a chance to begin recording.
             // Without this, a quick press-and-release drops the release event and
@@ -539,10 +580,45 @@ final class CompanionManager: ObservableObject {
             // the manager’s reference so an empty press leaves no stored image.
             captureTask = nil
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
-            speechOutput.sarvam.playGotItSound()
-            currentTurnTimer?.mark(.releaseChime)
+            if !dictating {
+                speechOutput.sarvam.playGotItSound()
+                currentTurnTimer?.mark(.releaseChime)
+            }
         case .none:
             break
+        }
+    }
+
+    func queueDictation(_ text: String, destination: DictationDestination, clean: Bool, timer: LunoTurnTimer) {
+        let previous = pasteQueue
+        let generation = insertionGeneration
+        pasteQueue = Task {
+            await previous?.value
+            guard generation == insertionGeneration, !Task.isCancelled else { return }
+            do {
+                guard destination.stillFocused else { throw BrainFailure("The focused app or field changed before pasting.") }
+                var final = text
+                if clean {
+                    let transcript = CleanupTranscript(text)
+                    let request = LunoBrainRequest(userTranscript: transcript.masked, screenCaptures: [], conversationHistory: [],
+                                                   isDictationCleanup: true)
+                    do {
+                        let answer = try await brainRouter.streamReply(for: request,
+                            onFirstToken: { timer.mark(.brainFirstToken, detail: $0) }, onTextChunk: { _ in })
+                        final = transcript.restore(answer.fullReplyText)
+                        timer.mark(.brainComplete, detail: answer.answeringProviderName)
+                    } catch {
+                        try Task.checkCancellation()
+                        dictationMessage = "Cleanup was unavailable. Using the original words."
+                    }
+                }
+                guard generation == insertionGeneration else { return }
+                try await DictationInsertion.insert(final, paste: destination.paste)
+                timer.mark(.dictationPasted)
+            } catch {
+                dictationMessage = error.localizedDescription
+                timer.mark(.turnFailed, detail: dictationMessage)
+            }
         }
     }
 
@@ -558,8 +634,15 @@ final class CompanionManager: ObservableObject {
         screenDrawings.beginQuestion()
         responseCards.beginQuestion()
         captureTask?.cancel()
-        let screens = Task {
-            let captures = try await capture()
+        let screens = Task<[CompanionScreenCapture], Error> {
+            let captures: [CompanionScreenCapture]
+            do { captures = try await capture() }
+            catch {
+                try Task.checkCancellation()
+                turnTimer.mark(.screenWithheld, detail: "Screenshot inspection or capture unavailable")
+                return []
+            }
+            turnTimer.mark(.privacyShieldComplete, detail: "\(captures.reduce(0) { $0 + $1.protectedImage.regionCount }) blurred regions")
             try Task.checkCancellation()
             turnTimer.mark(.screenshotsCaptured, detail: "\(captures.count) screen(s)")
             return captures

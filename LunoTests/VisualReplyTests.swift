@@ -53,7 +53,7 @@ struct VisualReplyTests {
     }
 
     @Test func scalesOnlyValidDrawingPixelsOnOffsetRetinaDisplay() throws {
-        let capture = CompanionScreenCapture(imageData: Data(), label: "screen2", isCursorScreen: false,
+        let capture = CompanionScreenCapture(protectedImage: try privacyFixtureImage(), label: "screen2", isCursorScreen: false,
             displayWidthInPoints: 640, displayHeightInPoints: 400, displayFrame: CGRect(x: -640, y: -100, width: 640, height: 400),
             screenshotWidthInPixels: 1280, screenshotHeightInPixels: 800)
         let drawing = try #require(DrawingInstruction("arrow:screen2:60,40:1260,700"))
