@@ -230,8 +230,8 @@ struct LunoChip: View {
         .foregroundStyle(fill == nil ? palette.text : LunoDS.Colors.onAccent)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
-        .background(Capsule().fill(fill ?? palette.surface))
-        .overlay(Capsule().strokeBorder(palette.line, lineWidth: 2))
+        .background(Capsule(style: .circular).fill(fill ?? palette.surface))
+        .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: 2))
         .fixedSize()
     }
 }
@@ -297,16 +297,16 @@ private struct LunoToggleBody: View {
                 configuration.label.lunoText(.callout).foregroundStyle(palette.text)
                 Spacer(minLength: LunoDS.Spacing.xs)
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                    Capsule()
+                    Capsule(style: .circular)
                         .fill(configuration.isOn ? onFill : palette.mutedFill)
-                        .overlay(Capsule().strokeBorder(palette.line, lineWidth: LunoDS.Border.small))
+                        .overlay(Capsule(style: .circular).strokeBorder(palette.line, lineWidth: LunoDS.Border.small))
                         .frame(width: 46, height: 26)
                     Circle()
                         .fill(palette.surface)
                         .overlay(Circle().strokeBorder(palette.line, lineWidth: LunoDS.Border.small))
                         .frame(width: 26, height: 26)
                 }
-                .background(Capsule().fill(palette.shadow).offset(x: 2, y: 3))
+                .background(Capsule(style: .circular).fill(palette.shadow).offset(x: 2, y: 3))
                 .animation(LunoDS.Motion.stateChange, value: configuration.isOn)
             }
             .contentShape(Rectangle())
@@ -551,14 +551,14 @@ struct LunoProgressBar: View {
         GeometryReader { geometry in
             let clamped = min(max(value, 0), 1)
             ZStack(alignment: .leading) {
-                Capsule().fill(palette.surface)
-                Capsule()
+                Capsule(style: .circular).fill(palette.surface)
+                Capsule(style: .circular)
                     .fill(fill)
                     .frame(width: max(height, geometry.size.width * clamped))
                     .opacity(clamped > 0 ? 1 : 0)
-                Capsule().strokeBorder(palette.line, lineWidth: LunoDS.Border.small)
+                Capsule(style: .circular).strokeBorder(palette.line, lineWidth: LunoDS.Border.small)
             }
-            .background(Capsule().fill(palette.shadow).offset(x: 3, y: 4))
+            .background(Capsule(style: .circular).fill(palette.shadow).offset(x: 3, y: 4))
             .animation(LunoDS.Motion.valueChange, value: clamped)
         }
         .frame(height: height)

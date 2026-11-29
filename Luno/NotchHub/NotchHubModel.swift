@@ -1,0 +1,114 @@
+//
+//  NotchHubModel.swift
+//  Luno
+//
+//  Everything the Notch Hub's views show, with no AppKit window logic, so the
+//  views can be previewed and snapshotted with sample state.
+//
+
+import Combine
+import SwiftUI
+
+@MainActor
+final class NotchHubModel: ObservableObject {
+    enum Mode: Equatable {
+        /// A black pill the size of the notch, with status on its wings.
+        case collapsed
+        /// Hotkey held: a small cream panel with the live transcript.
+        case peek
+        /// The full hub.
+        case expanded
+    }
+
+    enum Tab: Hashable { case home, chat }
+
+    enum VoiceStatus: Equatable { case idle, listening, thinking, answering }
+
+    struct JobSummary: Identifiable, Equatable {
+        struct Question: Equatable {
+            let title: String
+            let detail: String
+            let isApproval: Bool
+            let options: [String]
+        }
+        let id: String
+        let title: String
+        var activity: String
+        var isRunning: Bool
+        var stepsDone: Int
+        var stepsTotal: Int
+        var question: Question?
+        var summary: String
+        var failure: String?
+        var finishedAt: Date?
+    }
+
+    @Published var mode: Mode = .collapsed
+    @Published var tab: Tab = .home
+    @Published var isPinned = false
+    @Published var isPoppedOut = false
+
+    @Published var voiceStatus: VoiceStatus = .idle
+    @Published var liveTranscript = ""
+    @Published var audioLevel: CGFloat = 0
+
+    @Published var jobs: [JobSummary] = []
+    /// A job just finished: the collapsed pill flashes a green check.
+    @Published var showsFinishedFlash = false
+
+    @Published var notchSize = CGSize(width: 185, height: 32)
+    @Published var hasNotch = true
+    @Published var hubSize = NotchGeometry.defaultHubSize
+
+    var firstName: String = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+    var lessons: [(id: String, title: String)] = []
+
+    // What the views ask for; the controller fills these in.
+    var onHoverPill: (Bool) -> Void = { _ in }
+    var onClickPill: () -> Void = {}
+    var onHoverPanel: (Bool) -> Void = { _ in }
+    var onInteraction: () -> Void = {}
+    var onTogglePopOut: () -> Void = {}
+    var onTogglePin: () -> Void = {}
+    var onOpenSettings: () -> Void = {}
+    var onNewChat: () -> Void = {}
+    var onSearchChats: () -> Void = {}
+    var onAsk: () -> Void = {}
+    var onStartLesson: (String) -> Void = { _ in }
+    var onDictate: () -> Void = {}
+    var onDraw: () -> Void = {}
+    var onAnswer: (String, AgentCenter.Answer) -> Void = { _, _ in }
+    var onOpenJob: (String) -> Void = { _ in }
+    var onResize: (CGSize) -> Void = { _ in }
+    var onResizeEnded: () -> Void = {}
+
+    var runningJobs: [JobSummary] { jobs.filter { $0.isRunning && $0.question == nil } }
+    var jobsNeedingYou: [JobSummary] { jobs.filter { $0.question != nil } }
+    var finishedJobs: [JobSummary] {
+        jobs.filter { !$0.isRunning }.sorted { ($0.finishedAt ?? .distantPast) > ($1.finishedAt ?? .distantPast) }
+    }
+
+    /// "Morning", "Afternoon" or "Evening", from the hour.
+    static func greeting(at date: Date = Date(), calendar: Calendar = .current) -> String {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: "Morning"
+        case 12..<17: "Afternoon"
+        default: "Evening"
+        }
+    }
+
+    /// The collapsed pill grows status wings while something is happening.
+    var showsStatusWings: Bool {
+        voiceStatus != .idle || !runningJobs.isEmpty || !jobsNeedingYou.isEmpty || showsFinishedFlash
+    }
+}
+
+extension AgentCenter.Job {
+    var notchSummary: NotchHubModel.JobSummary {
+        NotchHubModel.JobSummary(
+            id: id, title: title, activity: activity, isRunning: isRunning,
+            stepsDone: plan.filter { $0.status == .completed }.count, stepsTotal: plan.count,
+            question: needsYou.map { .init(title: $0.title, detail: $0.detail, isApproval: $0.kind == .approval, options: $0.options) },
+            summary: summary, failure: failure, finishedAt: finishedAt)
+    }
+}

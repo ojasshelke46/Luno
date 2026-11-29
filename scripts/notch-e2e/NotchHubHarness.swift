@@ -1,0 +1,215 @@
+//
+//  NotchHubHarness.swift
+//  1. Renders every Notch Hub state with sample state (light), recording into
+//     or comparing with docs/design/snapshots/notch-*.png.
+//  2. Drives the real NotchHubController and window: hover to open after
+//     300 ms, idle collapse, pin, needs-you opening, the finished flash, the
+//     hotkey peek, pop-out and dock, and resizing.
+//
+//    notch-hub-harness <repo> record|verify <output dir>
+//
+
+import AppKit
+import SwiftUI
+
+@main
+struct NotchHubHarness {
+    static func main() async {
+        let arguments = CommandLine.arguments
+        let repo = URL(fileURLWithPath: arguments[1])
+        let mode = arguments[2]
+        let output = URL(fileURLWithPath: arguments[3])
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        LunoDS.FontFace.registerBundledFonts(in: repo.appendingPathComponent("Luno/Fonts"))
+        do {
+            try snapshots(repo: repo, mode: mode, output: output)
+            try await behaviour()
+        } catch {
+            print("FAIL  \(error)")
+            exit(1)
+        }
+    }
+
+    // MARK: Snapshots
+
+    static func sampleModel(_ configure: (NotchHubModel) -> Void) -> NotchHubModel {
+        let model = NotchHubModel()
+        model.firstName = "Ojas"
+        model.notchSize = CGSize(width: 185, height: 32)
+        model.hubSize = CGSize(width: 760, height: 560)
+        model.lessons = [("git-basics", "Git basics")]
+        configure(model)
+        return model
+    }
+
+    static let sampleJobs: [NotchHubModel.JobSummary] = [
+        .init(id: "a", title: "Delete files older than a year", activity: "Waiting for you", isRunning: true, stepsDone: 1, stepsTotal: 4,
+              question: .init(title: "Delete 14 files from Downloads?", detail: "They're all older than a year. Nothing else is touched.", isApproval: true, options: []),
+              summary: "", failure: nil, finishedAt: nil),
+        .init(id: "b", title: "Compare 3 laptops under 80k", activity: "Searching the web: laptop 16GB RAM under 80000", isRunning: true,
+              stepsDone: 2, stepsTotal: 5, question: nil, summary: "", failure: nil, finishedAt: nil),
+        .init(id: "c", title: "Summarise my unread Gmail", activity: "", isRunning: false, stepsDone: 3, stepsTotal: 3, question: nil,
+              summary: "3 unread: an invoice from Acme, standup moved to 10:30, and your PR was approved.", failure: nil, finishedAt: Date()),
+        .init(id: "d", title: "One page PDF of laptops", activity: "", isRunning: false, stepsDone: 4, stepsTotal: 4, question: nil,
+              summary: "Three laptops under ₹80,000, with cited prices.", failure: nil, finishedAt: Date().addingTimeInterval(-3600)),
+    ]
+
+    static func snapshots(repo: URL, mode: String, output: URL) throws {
+        let states: [(String, NotchHubModel, CGSize)] = [
+            ("notch-collapsed-status", sampleModel { $0.voiceStatus = .listening; $0.jobs = Array(sampleJobs[1...2]) }, CGSize(width: 320, height: 60)),
+            ("notch-peek", sampleModel { $0.mode = .peek; $0.voiceStatus = .listening; $0.audioLevel = 0.5
+                $0.liveTranscript = "Settings mein jaake dark mode on karo" }, CGSize(width: 520, height: 150)),
+            ("notch-home", sampleModel { $0.mode = .expanded; $0.jobs = sampleJobs }, CGSize(width: 800, height: 600)),
+            ("notch-chat-empty", sampleModel { $0.mode = .expanded; $0.tab = .chat }, CGSize(width: 800, height: 600)),
+        ]
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        var failures = 0
+        for (name, model, size) in states {
+            let png = render(NotchHubRootView(model: model).lunoPalette(.light).frame(width: size.width, height: size.height)
+                .background(LunoDS.Colors.cream), size: size)
+            try png.write(to: output.appendingPathComponent("\(name).png"))
+            let reference = repo.appendingPathComponent("docs/design/snapshots/\(name).png")
+            if mode == "record" {
+                try png.write(to: reference)
+                print("REC   \(name).png")
+            } else if let expected = try? Data(contentsOf: reference) {
+                let fraction = difference(png, expected)
+                if fraction > 0.003 { print(String(format: "FAIL  %@ differs from its snapshot (%.2f%%)", name, fraction * 100)); failures += 1 }
+                else { print("PASS  \(name) matches its snapshot") }
+            } else {
+                print("FAIL  \(name): no recorded snapshot (run with --record)"); failures += 1
+            }
+        }
+        if failures > 0 { throw Failure("snapshots differ") }
+    }
+
+    static func render<V: View>(_ view: V, size: CGSize) -> Data {
+        let host = NSHostingView(rootView: view.transaction { $0.disablesAnimations = true })
+        host.frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: CGRect(x: -30_000, y: -30_000, width: size.width, height: size.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderBack(nil)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        host.needsDisplay = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        window.orderOut(nil)
+        return bitmap.representation(using: .png, properties: [:])!
+    }
+
+    static func difference(_ first: Data, _ second: Data) -> Double {
+        guard let a = NSBitmapImageRep(data: first), let b = NSBitmapImageRep(data: second),
+              a.pixelsWide == b.pixelsWide, a.pixelsHigh == b.pixelsHigh else { return 1 }
+        var different = 0, sampled = 0
+        for y in stride(from: 0, to: a.pixelsHigh, by: 2) {
+            for x in stride(from: 0, to: a.pixelsWide, by: 2) {
+                sampled += 1
+                guard let p = a.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), let q = b.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if max(abs(p.redComponent - q.redComponent), abs(p.greenComponent - q.greenComponent), abs(p.blueComponent - q.blueComponent)) > 0.1 { different += 1 }
+            }
+        }
+        return Double(different) / Double(max(sampled, 1))
+    }
+
+    // MARK: Behaviour
+
+    static func behaviour() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-notch-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = CompanionManager(codexProvider: CodexProvider(), sentRequests: SentRequestLog(directory: root.appendingPathComponent("sent")),
+                                       agents: AgentCenter(workspace: AgentWorkspace(root: root.appendingPathComponent("jobs"))))
+        UserDefaults.standard.removeObject(forKey: "notchHubSize")
+        let hub = NotchHubController(companionManager: manager)
+        hub.idleCollapseDelay = .milliseconds(800)
+        hub.start()
+        let model = hub.model
+        guard let window = hub.window else { throw Failure("no hub window") }
+        let collapsedFrame = window.frame
+        try check(model.mode == .collapsed && window.isVisible, "starts collapsed and visible")
+        try check(window.frame.width < 400 && window.frame.height < 80, "collapsed window is only pill-sized (\(window.frame.size))")
+        try check(abs(window.frame.maxY - (NSScreen.screens.first { $0.frame.intersects(window.frame) }?.frame.maxY ?? 0)) < 0.5, "pill hangs from the top edge")
+        print("PASS  collapsed: a pill-sized window at the top of the \(model.hasNotch ? "notch" : "screen (no notch)")")
+
+        model.onHoverPill(true)
+        try await Task.sleep(for: .milliseconds(150))
+        try check(model.mode == .collapsed, "doesn't open before 300 ms of hover")
+        // Opens soon after 300 ms (poll, so a busy machine doesn't flake).
+        let hoverDeadline = ContinuousClock.now + .seconds(2)
+        while model.mode != .expanded && ContinuousClock.now < hoverDeadline { try await Task.sleep(for: .milliseconds(25)) }
+        try check(model.mode == .expanded, "opens after hovering 300 ms")
+        try check(abs(window.frame.width - (model.hubSize.width + 2 * NotchGeometry.windowMargin)) < 1, "window grows to the hub size")
+        model.onHoverPill(false)
+        model.onHoverPill(true); model.onHoverPill(false)
+        print("PASS  hover: opens after 300 ms (not before) to \(Int(model.hubSize.width))×\(Int(model.hubSize.height))")
+
+        model.onHoverPanel(false)
+        try await Task.sleep(for: .milliseconds(1300))
+        try check(model.mode == .collapsed, "collapses when idle")
+        try await Task.sleep(for: .milliseconds(500))
+        try check(window.frame == collapsedFrame, "window shrinks back to the pill after collapsing")
+        print("PASS  idle: collapses when the pointer stays away, and the window shrinks back")
+
+        model.onClickPill()
+        model.onTogglePin()
+        model.onHoverPanel(false)
+        try await Task.sleep(for: .milliseconds(1300))
+        try check(model.mode == .expanded, "pinned hub stays open")
+        model.onTogglePin()
+        hub.collapse()
+        print("PASS  pin: a pinned hub stays open")
+
+        hub.voiceStateChanged(.listening)
+        try check(model.mode == .peek && window.frame.height < 160, "hotkey shows the small peek panel")
+        hub.voiceStateChanged(.processing)
+        try check(model.voiceStatus == .thinking, "peek shows thinking")
+        hub.voiceStateChanged(.idle)
+        try await Task.sleep(for: .milliseconds(1500))
+        try check(model.mode == .collapsed && window.frame == collapsedFrame, "peek folds back after the answer")
+        print("PASS  hotkey: peek with the live transcript, then folds back")
+
+        let folder = root.appendingPathComponent("jobs/x")
+        var asking = AgentCenter.Job(id: "x", title: "Delete old downloads", task: "delete", folder: folder, startedAt: Date())
+        asking.status = .needsYou
+        asking.needsYou = .init(requestID: .number(1), method: "item/fileChange/requestApproval", kind: .approval, title: "Delete 14 files?",
+                                detail: "From Downloads", options: [], questionIDs: [], requestedPermissionsJSON: nil, spokenSummary: "")
+        hub.jobsChanged([asking])
+        try check(model.mode == .expanded && model.tab == .home && model.jobsNeedingYou.count == 1, "a job needing you opens the hub on Home")
+        model.onHoverPanel(false)
+        try await Task.sleep(for: .milliseconds(1300))
+        try check(model.mode == .expanded, "doesn't idle-collapse while a job needs you")
+        var finished = asking
+        finished.status = .finished; finished.needsYou = nil; finished.finishedAt = Date()
+        hub.jobsChanged([finished])
+        try check(model.showsFinishedFlash, "a finished job flashes the check")
+        hub.collapse()
+        print("PASS  jobs: needs-you opens the hub and holds it open; finishing flashes a green check")
+
+        model.onClickPill()
+        model.onTogglePopOut()
+        try check(model.isPoppedOut && window.isMovableByWindowBackground, "pops out into a movable window")
+        let screen = NSScreen.screens.first { $0.frame.intersects(window.frame) }!
+        try check(abs(window.frame.midX - screen.visibleFrame.midX) < 2, "popped-out window is centred")
+        hub.collapse()
+        try check(model.mode == .expanded, "a popped-out hub ignores collapse")
+        model.onTogglePopOut()
+        try check(!model.isPoppedOut && abs(window.frame.maxY - screen.frame.maxY) < 0.5, "docks back under the notch")
+        print("PASS  pop-out: floats centred and movable, ignores collapse, docks back")
+
+        let before = model.hubSize
+        model.onResize(CGSize(width: 40, height: 30))
+        model.onResizeEnded()
+        try check(model.hubSize == CGSize(width: before.width + 80, height: before.height + 30), "resize grows the hub (got \(model.hubSize))")
+        try check((UserDefaults.standard.array(forKey: "notchHubSize") as? [Double]) == [model.hubSize.width, model.hubSize.height], "size is remembered")
+        model.onResize(CGSize(width: -5000, height: -5000))
+        model.onResizeEnded()
+        try check(model.hubSize == NotchGeometry.minimumHubSize, "never smaller than the minimum")
+        print("PASS  resize: drag grows it, it's remembered, and it stops at 600×440")
+        UserDefaults.standard.removeObject(forKey: "notchHubSize")
+        hub.stop()
+    }
+
+    struct Failure: Error, CustomStringConvertible { let description: String; init(_ text: String) { description = text } }
+    static func check(_ condition: Bool, _ what: String) throws { if !condition { throw Failure(what) } }
+}

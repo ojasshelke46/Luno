@@ -1,0 +1,356 @@
+//
+//  NotchHubController.swift
+//  Luno
+//
+//  Owns the Notch Hub window and decides when it opens and closes.
+//
+//  Opens: hovering the notch for 300 ms, clicking it, or a job needing the
+//  user. Holding the talk hotkey shows the smaller peek panel with the live
+//  transcript. Closes: Escape, a click outside, or 8 s without the pointer
+//  on it (unless pinned or popped out). The window is only as big as the
+//  current state needs, so the empty area around the pill never takes clicks.
+//
+
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor
+final class NotchHubController {
+    let model = NotchHubModel()
+    private let companionManager: CompanionManager
+    private(set) var window: NotchHubWindow?
+    private var cancellables: Set<AnyCancellable> = []
+    private var monitors: [Any] = []
+    private var hoverTask: Task<Void, Never>?
+    private var idleTask: Task<Void, Never>?
+    private var shrinkTask: Task<Void, Never>?
+    private var flashTask: Task<Void, Never>?
+    private var isPointerInside = false
+    private var resizeStartSize: CGSize?
+    private var knownRunningJobIDs: Set<String> = []
+    private var knownQuestionJobIDs: Set<String> = []
+
+    static let hoverDelay: Duration = .milliseconds(300)
+    /// Collapses after this long without the pointer on it (tests shorten it).
+    var idleCollapseDelay: Duration = .seconds(8)
+    private static let hubSizeKey = "notchHubSize"
+
+    init(companionManager: CompanionManager) {
+        self.companionManager = companionManager
+        if let saved = UserDefaults.standard.array(forKey: Self.hubSizeKey) as? [Double], saved.count == 2 {
+            model.hubSize = CGSize(width: saved[0], height: saved[1])
+        }
+        wireModel()
+    }
+
+    func start() {
+        let window = NotchHubWindow()
+        window.contentView = NSHostingView(rootView: NotchHubRootView(model: model).lunoPalette(.light))
+        self.window = window
+        updateGeometry()
+        window.orderFrontRegardless()
+        observeCompanion()
+        installMonitors()
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { [weak self] _ in self?.updateGeometry() }
+            .store(in: &cancellables)
+    }
+
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+        cancellables.removeAll()
+        window?.orderOut(nil)
+        window = nil
+    }
+
+    // MARK: Opening and closing
+
+    enum ExpandReason { case hover, click, needsYou, request }
+
+    func expand(_ reason: ExpandReason) {
+        hoverTask?.cancel()
+        shrinkTask?.cancel()
+        if model.mode != .expanded {
+            setWindowFrame(for: .expanded)
+            model.mode = .expanded
+        }
+        if reason == .click || reason == .request { window?.makeKey() }
+        scheduleIdleCollapse()
+    }
+
+    func collapse() {
+        guard !model.isPoppedOut, model.mode != .collapsed else { return }
+        idleTask?.cancel()
+        model.mode = .collapsed
+        shrinkWindowAfterAnimation()
+    }
+
+    private func peek() {
+        guard model.mode == .collapsed, !model.isPoppedOut else { return }
+        shrinkTask?.cancel()
+        setWindowFrame(for: .peek)
+        model.mode = .peek
+    }
+
+    private func endPeek() {
+        guard model.mode == .peek else { return }
+        model.mode = .collapsed
+        shrinkWindowAfterAnimation()
+    }
+
+    private func shrinkWindowAfterAnimation() {
+        shrinkTask?.cancel()
+        shrinkTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, !Task.isCancelled, self.model.mode == .collapsed, !self.model.isPoppedOut else { return }
+            self.setWindowFrame(for: .collapsed)
+        }
+    }
+
+    private func scheduleIdleCollapse() {
+        idleTask?.cancel()
+        guard model.mode == .expanded, !model.isPinned, !model.isPoppedOut, !isPointerInside else { return }
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(for: self?.idleCollapseDelay ?? .seconds(8))
+            guard let self, !Task.isCancelled, !self.isPointerInside, self.model.jobsNeedingYou.isEmpty else { return }
+            self.collapse()
+        }
+    }
+
+    private func togglePopOut() {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) { model.isPoppedOut.toggle() }
+        window?.isMovableByWindowBackground = model.isPoppedOut
+        if model.isPoppedOut {
+            idleTask?.cancel()
+            model.mode = .expanded
+            guard let screen = currentScreen else { return }
+            let size = CGSize(width: model.hubSize.width + 2 * NotchGeometry.windowMargin, height: model.hubSize.height + 2 * NotchGeometry.windowMargin)
+            let visible = screen.visibleFrame
+            window?.setFrame(CGRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height),
+                             display: true, animate: false)
+            window?.makeKey()
+        } else {
+            setWindowFrame(for: .expanded)
+            scheduleIdleCollapse()
+        }
+    }
+
+    // MARK: Geometry
+
+    private var currentScreen: NSScreen? {
+        let screens = NSScreen.screens
+        let infos = screens.map(NotchScreenInfo.init)
+        guard let index = NotchGeometry.preferredScreenIndex(infos, pointer: NSEvent.mouseLocation) else { return nil }
+        return screens[index]
+    }
+
+    private func updateGeometry() {
+        guard let screen = currentScreen else { return }
+        let info = NotchScreenInfo(screen)
+        let notch = NotchGeometry.notchRect(on: info)
+        model.notchSize = notch.size
+        model.hasNotch = info.hasNotch
+        model.hubSize = NotchGeometry.clampedHubSize(model.hubSize, on: info)
+        if !model.isPoppedOut { setWindowFrame(for: model.mode) }
+    }
+
+    private func setWindowFrame(for mode: NotchHubModel.Mode) {
+        guard let window, let screen = currentScreen, !model.isPoppedOut else { return }
+        let info = NotchScreenInfo(screen)
+        let notch = NotchGeometry.notchRect(on: info)
+        let frame: CGRect
+        switch mode {
+        case .collapsed: frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info)
+        case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
+        case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
+        }
+        window.setFrame(frame, display: true, animate: false)
+    }
+
+    // MARK: Wiring
+
+    private func wireModel() {
+        model.onHoverPill = { [weak self] hovering in
+            guard let self else { return }
+            self.hoverTask?.cancel()
+            guard hovering else { return }
+            self.hoverTask = Task { [weak self] in
+                try? await Task.sleep(for: Self.hoverDelay)
+                guard let self, !Task.isCancelled, self.model.mode == .collapsed else { return }
+                self.expand(.hover)
+            }
+        }
+        model.onClickPill = { [weak self] in self?.expand(.click) }
+        model.onHoverPanel = { [weak self] inside in
+            guard let self else { return }
+            self.isPointerInside = inside
+            if inside { self.idleTask?.cancel() } else { self.scheduleIdleCollapse() }
+        }
+        model.onInteraction = { [weak self] in self?.scheduleIdleCollapse() }
+        model.onTogglePin = { [weak self] in
+            guard let self else { return }
+            self.model.isPinned.toggle()
+            self.scheduleIdleCollapse()
+        }
+        model.onTogglePopOut = { [weak self] in self?.togglePopOut() }
+        model.onOpenSettings = { [weak self] in
+            self?.collapse()
+            self?.companionManager.showSettings(tab: .connections)
+        }
+        model.onNewChat = { [weak self] in self?.model.tab = .chat }
+        model.onSearchChats = { [weak self] in self?.model.tab = .chat }
+        model.onAsk = { [weak self] in
+            self?.collapse()
+            self?.companionManager.showAskHint()
+        }
+        model.onStartLesson = { [weak self] id in
+            guard let self, let pack = self.companionManager.lessonLibrary.packs.first(where: { $0.id == id }) else { return }
+            self.collapse()
+            self.companionManager.startLesson(pack)
+        }
+        model.onDictate = { [weak self] in
+            self?.collapse()
+            self?.companionManager.showDictationHint()
+        }
+        model.onDraw = { [weak self] in
+            self?.collapse()
+            self?.companionManager.screenDrawings.toggleInk()
+        }
+        model.onAnswer = { [weak self] jobID, answer in self?.companionManager.agents.answer(jobID, answer) }
+        model.onOpenJob = { [weak self] jobID in
+            guard let job = self?.companionManager.agents.jobs.first(where: { $0.id == jobID }) else { return }
+            let output = job.outputs.first ?? job.report
+            NSWorkspace.shared.open(output)
+        }
+        model.onResize = { [weak self] translation in
+            guard let self, let screen = self.currentScreen else { return }
+            if self.resizeStartSize == nil { self.resizeStartSize = self.model.hubSize }
+            let start = self.resizeStartSize ?? self.model.hubSize
+            // Docked, the hub grows from its centre, so a drag of x widens it by 2x.
+            let widthChange = self.model.isPoppedOut ? translation.width : translation.width * 2
+            let proposed = CGSize(width: start.width + widthChange, height: start.height + translation.height)
+            self.model.hubSize = NotchGeometry.clampedHubSize(proposed, on: NotchScreenInfo(screen))
+            if self.model.isPoppedOut, let window = self.window {
+                var frame = window.frame
+                let newSize = CGSize(width: self.model.hubSize.width + 2 * NotchGeometry.windowMargin, height: self.model.hubSize.height + 2 * NotchGeometry.windowMargin)
+                frame.origin.y += frame.height - newSize.height
+                frame.size = newSize
+                window.setFrame(frame, display: true)
+            } else {
+                self.setWindowFrame(for: .expanded)
+            }
+        }
+        model.onResizeEnded = { [weak self] in
+            guard let self else { return }
+            self.resizeStartSize = nil
+            UserDefaults.standard.set([self.model.hubSize.width, self.model.hubSize.height], forKey: Self.hubSizeKey)
+        }
+    }
+
+    private func observeCompanion() {
+        companionManager.$voiceState
+            .removeDuplicates()
+            .sink { [weak self] state in self?.voiceStateChanged(state) }
+            .store(in: &cancellables)
+        companionManager.$liveTranscriptText
+            .sink { [weak self] text in self?.model.liveTranscript = text }
+            .store(in: &cancellables)
+        companionManager.$currentAudioPowerLevel
+            .throttle(for: .milliseconds(50), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] level in
+                guard let self, self.model.mode == .peek else { return }
+                self.model.audioLevel = level
+            }
+            .store(in: &cancellables)
+        companionManager.agents.$jobs
+            .sink { [weak self] jobs in self?.jobsChanged(jobs) }
+            .store(in: &cancellables)
+        companionManager.lessonLibrary.$packs
+            .sink { [weak self] packs in self?.model.lessons = packs.map { ($0.id, $0.title) } }
+            .store(in: &cancellables)
+    }
+
+    func voiceStateChanged(_ state: CompanionVoiceState) {
+        switch state {
+        case .listening:
+            model.voiceStatus = .listening
+            peek()
+        case .processing:
+            model.voiceStatus = .thinking
+        case .responding:
+            model.voiceStatus = .answering
+        case .idle:
+            model.voiceStatus = .idle
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(900))
+                guard let self, self.model.voiceStatus == .idle else { return }
+                self.endPeek()
+            }
+        }
+    }
+
+    func jobsChanged(_ jobs: [AgentCenter.Job]) {
+        model.jobs = jobs.map(\.notchSummary)
+        // Flash only for jobs seen running, not ones that were already done.
+        let finished = Set(jobs.filter { !$0.isRunning }.map(\.id))
+        if !finished.intersection(knownRunningJobIDs).isEmpty { flashFinished() }
+        knownRunningJobIDs = Set(jobs.filter(\.isRunning).map(\.id))
+        let asking = Set(jobs.filter { $0.needsYou != nil }.map(\.id))
+        if !asking.subtracting(knownQuestionJobIDs).isEmpty {
+            model.tab = .home
+            expand(.needsYou)
+        }
+        knownQuestionJobIDs = asking
+    }
+
+    private func flashFinished() {
+        flashTask?.cancel()
+        withAnimation(LunoDS.Motion.stateChange) { model.showsFinishedFlash = true }
+        flashTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard let self, !Task.isCancelled else { return }
+            withAnimation(LunoDS.Motion.stateChange) { self.model.showsFinishedFlash = false }
+        }
+    }
+
+    private func installMonitors() {
+        // A click anywhere else closes the hub (global monitors only see other apps' events).
+        if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.model.mode == .expanded, !self.model.isPinned, !self.model.isPoppedOut else { return }
+                self.collapse()
+            }
+        }) { monitors.append(outside) }
+        let escapeHandler: @Sendable (NSEvent) -> Void = { [weak self] event in
+            guard event.keyCode == 53 else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.model.mode == .expanded, !self.model.isPoppedOut else { return }
+                self.collapse()
+            }
+        }
+        if let globalEscape = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: escapeHandler) { monitors.append(globalEscape) }
+        if let localEscape = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { event in
+            escapeHandler(event)
+            return event
+        }) { monitors.append(localEscape) }
+    }
+}
+
+/// Borderless, clear, above the menu bar, on every Space and over full-screen apps.
+final class NotchHubWindow: NSPanel {
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}

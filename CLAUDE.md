@@ -167,6 +167,18 @@ These rules apply to every change, by every agent, in every session.
   `DesignSystem.swift` goes once every surface is restyled. Decisions are in
   [DESIGN.md](DESIGN.md); the **Luno Gallery** (Option + Shift + click the
   menu bar icon) shows every component in light and dark.
+- **Notch Hub** (`Luno/NotchHub/`, Prompt 12C): a borderless panel above
+  the menu bar on the notched display (else the one with the pointer). The
+  collapsed state is a black pill the size of the notch, with status wings
+  for listening, thinking, running jobs, a finished check and needs-you.
+  Holding the talk hotkey shows a small cream "peek" with the live
+  transcript and mic level. Hovering the notch for 300 ms, clicking it, or a
+  job needing the user morphs it into the cream hub (760×560, resizable,
+  remembered), with Home and Chat tabs, pin, pop-out and settings. It
+  collapses on Escape, a click outside, or 8 s idle unless pinned or popped
+  out. The window is only as big as the current state, so the area around
+  the pill never takes clicks. `NotchHubModel` holds view state with no
+  window logic; `NotchHubController` owns the window and the triggers.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -288,6 +300,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/LunoDS/LunoControls.swift` | ~560 | Buttons, cards, chips, input, toggle and checkbox, tabs, menu, tooltip, progress, counting numbers, icon tile, avatar stack, sparkle. |
 | `Luno/LunoDS/LunoToastAndPanel.swift` | ~180 | Toasts with their center and stack, and `LunoPanel` (floating NSPanel with the panel chrome). |
 | `Luno/LunoDS/LunoGallery.swift` | ~330 | The Luno Gallery window. |
+| `Luno/NotchHub/NotchGeometry.swift` | ~95 | Notch rect from the menu bar halves, display choice, hub sizing and window frames (pure, tested). |
+| `Luno/NotchHub/NotchHubModel.swift` | ~120 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
+| `Luno/NotchHub/NotchHubView.swift` | ~470 | The morphing shape, collapsed status wings, peek, the hub's top bar, Home and Chat tabs, resize grip. |
+| `Luno/NotchHub/NotchHubController.swift` | ~330 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
+| `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
 | `Luno/BrowserBridge.swift` | ~185 | App-side socket server and `send(command, params)` with ids and timeouts. |
@@ -400,6 +417,7 @@ open Luno.xcodeproj
   `scripts/test-walkthrough.sh` (scripted brain) or `--live` (ChatGPT judges each rendered screen).
 - Background agents: `scripts/test-agents.sh` (scripted app-server) or `--live` (your ChatGPT plan makes the laptop PDF).
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
+- Notch Hub: `scripts/test-notch.sh` (`--record` after an intended visual change).
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.

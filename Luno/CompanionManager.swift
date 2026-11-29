@@ -962,7 +962,22 @@ final class CompanionManager: ObservableObject {
     /// Called by BlueCursorView once the welcome message has faded out.
     /// Streams a one-line hint next to the cursor telling the user how to talk.
     func startOnboardingPromptAfterWelcome() {
-        let message = "hold control + option and say hi"
+        streamCursorHint("hold control + option and say hi")
+    }
+
+    /// The Notch Hub's Ask button: how to ask, next to the cursor.
+    func showAskHint() { streamCursorHint("hold control + option and ask anything") }
+
+    /// The Notch Hub's Dictate button: how to dictate, next to the cursor.
+    func showDictationHint() { streamCursorHint("click where to type, then hold control + shift + space") }
+
+    /// Streams a one-line hint next to the cursor, then fades it after 10 s.
+    private func streamCursorHint(_ message: String) {
+        if !isOverlayVisible {
+            overlayWindowManager.hasShownOverlayBefore = true
+            overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
+            isOverlayVisible = true
+        }
         onboardingPromptText = ""
         showOnboardingPrompt = true
         onboardingPromptOpacity = 0.0

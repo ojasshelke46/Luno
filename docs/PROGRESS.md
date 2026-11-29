@@ -261,6 +261,31 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Next steps (12B):** 2 mascot and its states · 3 subagent animations · 4 restyle every surface · 5 motion polish, Reduce Motion and the performance check.
 - **Restyle checklist (step 4):** menu bar icon · menu bar panel · notch UI · cursor bubble · response and pinned cards · drawing overlay · walkthrough step card · Agent HUD · dictation pill · toasts · onboarding · Settings · lesson pack picker · What Luno sent, connections, routines and tutorial export · error and empty states.
 
+### Prompt 12C, step 1: the Notch Hub window
+
+- **Collapsed:** a black pill exactly the size of the notch. It grows small wings while something happens:
+  - Luno's eyes while listening or answering
+  - dots while thinking
+  - coloured dots for running jobs
+  - a red "!" when a job needs you
+  - a green check for 2.5 s when a job finishes
+  - On Macs without a notch, a pill drops from the top centre.
+- **Peek** (holding Control + Option): the notch grows into a small cream panel with the live transcript and chunky mic bars, then folds back after the answer.
+- **Expanded:** opens when you hover the notch for 300 ms, click it, or a job needs you.
+  - The black pill springs into a cream panel with a 3 pt outline and a hard shadow (760×560). Drag the corner to resize; the size is remembered.
+  - The top bar has Home and Chat tabs on the left, and pin, pop-out (a floating, movable window that docks back) and Settings on the right.
+  - Shortcuts: ⌘1 and ⌘2 for the tabs, ⌘N and ⌘K open Chat, ⌘, opens Settings.
+  - It closes on Escape, a click outside, or 8 s without the pointer on it, unless it's pinned, popped out, or a job is waiting for you.
+- **Home for now:** the greeting ("Afternoon, Ojas."), quick actions (Ask, Start lesson, Dictate and Draw on screen all work), needs-you cards with Approve/Decline or answers, running jobs with progress bars, and recent results as tilted sticker cards that open the deliverable. The Chat tab shows its empty state until step 2.
+- **Multiple displays:** the hub uses the display with the notch, otherwise the one with the pointer, and follows screen changes. Screenshots already leave out Luno's own windows, so the hub never appears in what Luno sends.
+- **Tested:**
+  - 14 geometry checks.
+  - `scripts/test-notch.sh`: snapshots of the collapsed, peek, Home and empty Chat states, plus the real window: hover opens after 300 ms and not before, idle collapse, pin, peek, needs-you opens and holds, finish flash, pop-out and dock, resize with minimum and memory. Passed three runs in a row.
+  - Design snapshots and lint, the Xcode build-for-testing, and the agent and voice regressions pass.
+  - Fixed while testing: continuous capsules made chip ends look flat (now circular); the pop-out icon rendered blank.
+- **Not done in step 1:** Settings opens the existing window (moves into the hub in step 5); hover-to-open and the idle time aren't settings yet (step 5); Focus mode (step 6). Not yet checked on your MacBook's real notch: please look.
+- **Next (12C):** 2 database, chat history and the Chat tab · 3 memory · 4 Home ideas · 5 all settings pages · 6 notch notifications and polish.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -34,6 +34,9 @@ enum LunoDS {
         static let errorRed = Color(hex: 0xFF5A5F)
         static let mutedGray = Color(hex: 0x9A968F)
 
+        /// The notch's own black, so the collapsed hub disappears into it.
+        static let notchBlack = Color(hex: 0x000000)
+
         static let darkBackground = Color(hex: 0x151515)
         static let darkSurface = Color(hex: 0x232323)
 
