@@ -50,7 +50,7 @@ final class AgentHUDController {
     /// The content's natural height, laid out off screen at the HUD's width.
     private func measuredHeight() -> CGFloat {
         let measuring = NSHostingView(rootView: AgentHUDContent(center: center)
-            .frame(width: AgentHUDView.width - LunoDS.Shadow.large.width).lunoPalette(.light))
+            .frame(width: AgentHUDView.width - LunoDS.Shadow.large.width).lunoThemed())
         // Room for the outline and the hard shadow under the cards.
         return measuring.fittingSize.height + LunoDS.Shadow.large.height + 2 * LunoDS.Border.large
     }
@@ -104,7 +104,7 @@ struct AgentHUDView: View {
             .padding(.trailing, LunoDS.Shadow.large.width)
             .padding(.bottom, LunoDS.Shadow.large.height)
             .frame(width: Self.width)
-            .lunoPalette(.light)
+            .lunoThemed()
     }
 }
 

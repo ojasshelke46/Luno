@@ -1,10 +1,11 @@
 //
-//  SettingsWindow.swift
+//  SettingsPages.swift
 //  Luno
 //
-//  Luno's Settings window: Connections (apps through Composio, and Chrome)
-//  and Routines (scheduled agent jobs: list, add, edit, pause, run now).
-//  Opened from the panel's Settings button or a luno://connections link.
+//  Settings pages shown inside the notch hub's Settings (HubSettingsView):
+//  Integrations (apps through Composio, and Chrome), Routines (list, add,
+//  edit, pause, run now) and Memory. `SettingsTab` names the sections that
+//  luno:// links and other parts of Luno can open.
 //
 
 import AppKit
@@ -18,107 +19,13 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-@MainActor
-final class SettingsWindowController {
-    private var window: NSWindow?
-    private let selection = SettingsSelection()
-    private let manager: CompanionManager
-
-    init(manager: CompanionManager) {
-        self.manager = manager
-    }
-
-    func show(tab: SettingsTab) {
-        selection.tab = tab
-        if window == nil {
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 760, height: 600), styleMask: [.titled, .closable, .resizable, .miniaturizable],
-                                  backing: .buffered, defer: false)
-            window.title = "Luno Settings"
-            window.isReleasedWhenClosed = false
-            window.backgroundColor = NSColor(LunoPalette.light.background)
-            window.contentView = NSHostingView(rootView: SettingsView(selection: selection, manager: manager, connections: manager.connections,
-                                                                      browser: manager.browserBridge, browserSetup: manager.browserSetup, routines: manager.routines))
-            window.center()
-            self.window = window
-        }
-        NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-    }
-}
-
-@MainActor
-final class SettingsSelection: ObservableObject {
-    @Published var tab: SettingsTab = .connections
-}
-
-struct SettingsView: View {
-    @ObservedObject var selection: SettingsSelection
-    let manager: CompanionManager
-    @ObservedObject var connections: AppConnections
-    @ObservedObject var browser: BrowserBridge
-    @ObservedObject var browserSetup: BrowserExtensionSetup
-    @ObservedObject var routines: RoutineStore
-    private let palette = LunoPalette.light
-
-    var body: some View {
-        HStack(alignment: .top, spacing: LunoDS.Spacing.lg) {
-            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
-                LunoMascotView(state: .idle, size: 56)
-                Text("Settings").lunoText(.title).foregroundStyle(palette.text).padding(.bottom, LunoDS.Spacing.xs)
-                ForEach(SettingsTab.allCases) { tab in
-                    SettingsSidebarButton(title: tab.rawValue, systemImage: tab == .connections ? "link" : (tab == .routines ? "alarm" : "brain.head.profile"),
-                                          isSelected: selection.tab == tab) {
-                        withAnimation(LunoDS.Motion.stateChange) { selection.tab = tab }
-                    }
-                }
-                Spacer()
-            }
-            .frame(width: 170)
-            Group {
-                switch selection.tab {
-                case .connections: ConnectionsSettingsView(connections: connections, browser: browser, browserSetup: browserSetup)
-                case .routines: RoutinesSettingsView(manager: manager, routines: routines)
-                case .memory:
-                    if let memories = manager.memoryStore {
-                        MemorySettingsView(memories: memories, chats: manager.chatStore)
-                    } else {
-                        Text("Memory isn't available: Luno couldn't open its database.").lunoText(.body).foregroundStyle(palette.secondaryText)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .padding(LunoDS.Spacing.lg)
-        .frame(minWidth: 680, minHeight: 520)
-        .background(palette.background)
-        .lunoPalette(.light)
-    }
-}
-
-/// A sidebar tab: yellow when selected, with the shared press feel.
-struct SettingsSidebarButton: View {
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(.luno(isSelected ? .primary : .secondary))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
 // MARK: - Connections
 
-private struct ConnectionsSettingsView: View {
+struct ConnectionsSettingsView: View {
     @ObservedObject var connections: AppConnections
     @ObservedObject var browser: BrowserBridge
     @ObservedObject var browserSetup: BrowserExtensionSetup
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     private static let icons = ["gmail": "envelope", "googlecalendar": "calendar", "notion": "doc.text", "github": "chevron.left.forwardslash.chevron.right", "linear": "checklist"]
     private static let colors = ["gmail": LunoDS.Colors.errorRed, "googlecalendar": LunoDS.Colors.coderCyan, "notion": LunoDS.Colors.white,
@@ -204,13 +111,13 @@ private struct ConnectionsSettingsView: View {
 
 // MARK: - Routines
 
-private struct RoutinesSettingsView: View {
+struct RoutinesSettingsView: View {
     let manager: CompanionManager
     @ObservedObject var routines: RoutineStore
     @State private var quickAdd = ""
     @State private var quickAddMessage = ""
     @State private var editing: Routine?
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
@@ -247,7 +154,7 @@ private struct RoutinesSettingsView: View {
             Text(routines.syncStatus).lunoText(.caption).foregroundStyle(palette.secondaryText)
         }
         .sheet(item: $editing) { routine in
-            RoutineEditor(routine: routine, routines: routines) { editing = nil }.lunoPalette(.light)
+            RoutineEditor(routine: routine, routines: routines) { editing = nil }.lunoThemed()
         }
         .onAppear { Task { await routines.refresh() } }
     }
@@ -274,7 +181,7 @@ private struct RoutineRow: View {
     @ObservedObject var routines: RoutineStore
     let runNow: () -> Void
     let edit: () -> Void
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         LunoCard(tab: routine.enabled ? LunoDS.Colors.workflowOrange : LunoDS.Colors.mutedGray, padding: LunoDS.Spacing.sm) {
@@ -315,7 +222,7 @@ private struct RoutineEditor: View {
     @ObservedObject var routines: RoutineStore
     let close: () -> Void
     @State private var preset = ""
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     private var schedule: CronSchedule? { CronSchedule(routine.scheduleCron) }
 
@@ -372,7 +279,7 @@ struct MemorySettingsView: View {
     @State private var editing: Memory?
     @State private var editText = ""
     @State private var confirmingDeleteAll = false
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
@@ -427,7 +334,7 @@ struct MemorySettingsView: View {
             .padding(LunoDS.Spacing.lg)
             .frame(width: 420)
             .background(palette.background)
-            .lunoPalette(.light)
+            .lunoThemed()
         }
         .alert("Delete everything Luno remembers?", isPresented: $confirmingDeleteAll) {
             Button("Delete all memories", role: .destructive) { memories.deleteAll() }

@@ -143,6 +143,8 @@ final class CompanionManager: ObservableObject {
             self?.handleShortcutTransition(pressed ? .pressed : .released, dictating: true)
         }
         globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
+        globalPushToTalkShortcutMonitor.onOpenHub = { NotificationCenter.default.post(name: .lunoOpenHub, object: nil) }
+        observeSettings()
         globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
@@ -258,7 +260,6 @@ final class CompanionManager: ObservableObject {
     let browserSetup = BrowserExtensionSetup()
     private(set) var routines: RoutineStore!
     private var routineScheduler: RoutineScheduler?
-    private lazy var settingsWindow = SettingsWindowController(manager: self)
     let lessonLibrary = LessonPackLibrary()
     let usageCounter = UsageCounter()
     /// Chat history in luno.db; nil if the database can't open (Luno still works).
@@ -650,6 +651,26 @@ final class CompanionManager: ObservableObject {
                                             source: .typed, speaks: speak, chatID: chatID)
     }
 
+    private var settingsCancellables: Set<AnyCancellable> = []
+
+    /// Applies settings that live outside the views.
+    private func observeSettings() {
+        let settings = LunoSettings.shared
+        // Only a user's change applies (tests turn sounds off on their own).
+        if !settings.soundsOn { agents.playsSounds = false }
+        settings.$soundsOn.dropFirst().sink { [weak self] on in self?.agents.playsSounds = on }.store(in: &settingsCancellables)
+        settings.$dictateShortcut.dropFirst().sink { [weak self] _ in
+            guard let self else { return }
+            // Re-register on the next run loop turn, once the new value is stored.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.dictationHotkey.stop()
+                    if !self.dictationHotkey.start() { self.dictationMessage = "That dictation shortcut is in use by another app." }
+                }
+            }
+        }.store(in: &settingsCancellables)
+    }
+
     /// "Do it" on one of today's ideas.
     func doIdea(_ idea: Idea) {
         ideaStore?.done(idea.id)
@@ -669,6 +690,11 @@ final class CompanionManager: ObservableObject {
         switch transition {
         case .pressed:
             guard activeShortcutIsDictation == nil, !buddyDictationManager.isDictationInProgress else { return }
+            // Settings → Dictation: apps where the dictation shortcut stays off.
+            if dictating, let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, LunoSettings.shared.dictationBlockedApps.contains(app) {
+                toasts.show(.info, "Dictation is off here", detail: "You turned it off for this app in Settings → Dictation.")
+                return
+            }
             activeShortcutIsDictation = dictating
             let destination = dictating ? DictationDestination() : nil
             let shouldClean = dictating && cleanupDictation
@@ -761,7 +787,7 @@ final class CompanionManager: ObservableObject {
             // the manager’s reference so an empty press leaves no stored image.
             captureTask = nil
             buddyDictationManager.stopPushToTalkFromKeyboardShortcut()
-            if !dictating {
+            if !dictating && LunoSettings.shared.soundsOn {
                 speechOutput.sarvam.playGotItSound()
                 currentTurnTimer?.mark(.releaseChime)
             }
@@ -955,6 +981,7 @@ final class CompanionManager: ObservableObject {
                     }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
+                usageCounter.countBrain(answeringProviderName)
                 try Task.checkCancellation()
 
                 if let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
@@ -1325,9 +1352,20 @@ extension CompanionManager {
 // MARK: - Routines, connections and settings
 
 extension CompanionManager {
+    /// Settings live in the notch hub; this opens it at the right section.
     func showSettings(tab: SettingsTab) {
+        showSettings(section: HubSettingsSection(tab))
+    }
+
+    func showSettings(section: HubSettingsSection) {
         NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
-        settingsWindow.show(tab: tab)
+        NotificationCenter.default.post(name: .lunoOpenSettings, object: section.rawValue)
+    }
+
+    /// Settings → Voice: a short sample in the chosen voice.
+    func previewVoice() {
+        speechOutput.stopSpeaking()
+        speakWhenFree("Hi, I'm Luno. This is how I sound.")
     }
 
     /// Starts services that live for the whole session (called from start()).

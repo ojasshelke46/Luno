@@ -164,7 +164,7 @@ private struct DrawingSurfaceView: View {
                 }
                 .padding(LunoDS.Spacing.xs)
                 .lunoSurface(fill: LunoDS.Colors.cream, radius: LunoDS.Radius.card, border: LunoDS.Border.large, shadow: LunoDS.Shadow.small)
-                .lunoPalette(.light)
+                .lunoThemed()
                 .padding(.top, toolbarInset + 10)
             }
         }

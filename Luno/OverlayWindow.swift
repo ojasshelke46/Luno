@@ -109,7 +109,8 @@ struct BlueCursorView: View {
         let mouseLocation = NSEvent.mouseLocation
         let localX = mouseLocation.x - screenFrame.origin.x
         let localY = screenFrame.height - (mouseLocation.y - screenFrame.origin.y)
-        _cursorPosition = State(initialValue: CGPoint(x: localX + 35, y: localY + 25))
+        let side = LunoSettings.shared.cursorSide.offset
+        _cursorPosition = State(initialValue: CGPoint(x: localX + side.width, y: localY + side.height))
         _isCursorOnThisScreen = State(initialValue: screenFrame.contains(mouseLocation))
     }
     @State private var timer: Timer?
@@ -175,6 +176,7 @@ struct BlueCursorView: View {
     /// The mascot naps after this long with no voice turn and no pointer movement.
     static let sleepAfter: TimeInterval = 10 * 60
     @State private var lastActivityAt = Date()
+    @ObservedObject private var settings = LunoSettings.shared
     @State private var isAsleep = false
 
     /// What the mascot by the cursor is doing.
@@ -282,7 +284,7 @@ struct BlueCursorView: View {
             // During cursor following: fast spring animation for snappy tracking.
             // During navigation: NO implicit animation — the frame-by-frame bezier
             // timer controls position directly at 60fps for a smooth arc flight.
-            LunoMascotView(state: mascotState, size: 28, audioLevel: companionManager.currentAudioPowerLevel,
+            LunoMascotView(state: mascotState, size: CGFloat(settings.mascotSize), audioLevel: companionManager.currentAudioPowerLevel,
                            direction: CGFloat((triangleRotationDegrees - 90) * .pi / 180))
                 .scaleEffect(buddyFlightScale)
                 .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
@@ -293,7 +295,7 @@ struct BlueCursorView: View {
                         : nil,
                     value: cursorPosition
                 )
-                .lunoPalette(.light)
+                .lunoThemed()
 
             // Live transcript — partials while the hotkey is held, then the
             // final text while the brain thinks. Shows a small "Apple Speech"
@@ -334,7 +336,8 @@ struct BlueCursorView: View {
             isCursorOnThisScreen = screenFrame.contains(mouseLocation)
 
             let swiftUIPosition = convertScreenPointToSwiftUICoordinates(mouseLocation)
-            self.cursorPosition = CGPoint(x: swiftUIPosition.x + 35, y: swiftUIPosition.y + 25)
+            let side = LunoSettings.shared.cursorSide.offset
+            self.cursorPosition = CGPoint(x: swiftUIPosition.x + side.width, y: swiftUIPosition.y + side.height)
 
             startTrackingCursor()
 
@@ -437,8 +440,9 @@ struct BlueCursorView: View {
 
                 // Normal cursor following
                 let swiftUIPosition = self.convertScreenPointToSwiftUICoordinates(mouseLocation)
-                let buddyX = swiftUIPosition.x + 35
-                let buddyY = swiftUIPosition.y + 25
+                let side = LunoSettings.shared.cursorSide.offset
+                let buddyX = swiftUIPosition.x + side.width
+                let buddyY = swiftUIPosition.y + side.height
                 self.cursorPosition = CGPoint(x: buddyX, y: buddyY)
             }
         }
@@ -544,7 +548,8 @@ struct BlueCursorView: View {
 
         // Flight duration scales with distance: short hops are quick, long
         // flights are more dramatic. Clamped to 0.6s–1.4s.
-        let flightDurationSeconds = min(max(distance / 800.0, 0.6), 1.4)
+        // Settings → Cursor → Flight speed (0.6 slow … 1.6 fast).
+        let flightDurationSeconds = min(max(distance / 800.0, 0.6), 1.4) / max(0.5, LunoSettings.shared.flightSpeed)
         let frameInterval: Double = 1.0 / 60.0
         let totalFrames = Int(flightDurationSeconds / frameInterval)
         var currentFrame = 0
@@ -687,7 +692,8 @@ struct BlueCursorView: View {
     private func startFlyingBackToCursor() {
         let mouseLocation = NSEvent.mouseLocation
         let cursorInSwiftUI = convertScreenPointToSwiftUICoordinates(mouseLocation)
-        let cursorWithTrackingOffset = CGPoint(x: cursorInSwiftUI.x + 35, y: cursorInSwiftUI.y + 25)
+        let side = LunoSettings.shared.cursorSide.offset
+        let cursorWithTrackingOffset = CGPoint(x: cursorInSwiftUI.x + side.width, y: cursorInSwiftUI.y + side.height)
 
         cursorPositionWhenNavigationStarted = cursorInSwiftUI
 
@@ -849,7 +855,7 @@ private struct LiveTranscriptBubble: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .lunoBubble()
-        .lunoPalette(.light)
+        .lunoThemed()
     }
 }
 

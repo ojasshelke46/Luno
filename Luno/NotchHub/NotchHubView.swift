@@ -210,6 +210,12 @@ struct NotchHubPanelContent: View {
             Group {
                 switch model.tab {
                 case .home: NotchHomeTab(model: model)
+                case .settings:
+                    if let manager = model.companionManager {
+                        HubSettingsView(model: model, manager: manager)
+                    } else {
+                        NotchChatTab(model: model)
+                    }
                 case .chat:
                     if let store = model.chatStore {
                         ChatTabView(store: store, actions: model.chatActions)
@@ -236,7 +242,10 @@ struct NotchHubPanelContent: View {
             } else {
                 LunoIconButton(systemImage: "macwindow.badge.plus", help: "Pop out", size: .small) { model.onTogglePopOut() }
             }
-            LunoIconButton(systemImage: "gearshape", help: "Settings (⌘,)", size: .small) { model.onOpenSettings() }
+            Button { model.onOpenSettings() } label: { Image(systemName: "gearshape") }
+                .buttonStyle(.luno(model.tab == .settings ? .primary : .icon, size: .small))
+                .accessibilityLabel("Settings")
+                .lunoTooltip("Settings (⌘,)")
         }
         .padding(.horizontal, LunoDS.Spacing.lg)
         // The top bar sits beside the camera when docked under a real notch.
@@ -253,10 +262,25 @@ struct NotchHubPanelContent: View {
             .lunoTooltip(help)
     }
 
-    /// ⌘N new chat, ⌘K search chats, ⌘, settings, ⌘1 / ⌘2 tabs.
+    static func keyEquivalent(_ binding: ShortcutBinding) -> KeyEquivalent {
+        if binding.keyCode == 49 { return .space }
+        if binding.keyCode == 36 { return .return }
+        return KeyEquivalent(Character(ShortcutBinding.keyName(binding.keyCode).lowercased().prefix(1).description))
+    }
+
+    static func modifiers(_ binding: ShortcutBinding) -> EventModifiers {
+        var modifiers: EventModifiers = []
+        if binding.command { modifiers.insert(.command) }
+        if binding.option { modifiers.insert(.option) }
+        if binding.control { modifiers.insert(.control) }
+        if binding.shift { modifiers.insert(.shift) }
+        return modifiers
+    }
+
+    /// New chat (rebindable), ⌘K search chats, ⌘, settings, ⌘1 / ⌘2 tabs.
     private var keyboardShortcuts: some View {
         ZStack {
-            Button("") { model.onNewChat() }.keyboardShortcut("n")
+            Button("") { model.onNewChat() }.keyboardShortcut(Self.keyEquivalent(LunoSettings.shared.newChatShortcut), modifiers: Self.modifiers(LunoSettings.shared.newChatShortcut))
             Button("") { model.onSearchChats() }.keyboardShortcut("k")
             Button("") { model.onOpenSettings() }.keyboardShortcut(",")
             Button("") { model.tab = .home }.keyboardShortcut("1")

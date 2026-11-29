@@ -439,6 +439,28 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Home now:** greeting with a hello hop, quick actions, today's ideas, needs you, running now, and recent results.
 - **Tests:** 14 ideas checks (parsing a reply with prose around the JSON, starters without apps, not before 6 am, once a day, a read-only prompt with memory facts, ignoring other jobs' replies, falling back to the report, dismiss, never-this-kind persisting across days). The new Home-with-ideas snapshot and the agent end-to-end test pass, and the Xcode build passes.
 
+### Prompt 12C, step 5: all settings pages in the notch
+
+- **Settings moved into the hub:** the gear, ⌘, and every "Settings" link open a sidebar of Account, Luno and Work pages. The footer shows the version and a **Check for updates** button that opens the releases page (no auto-updater, by the project's rules). The old standalone window is gone; its Integrations, Routines and Memory pages are reused.
+- **Account:** sign in or out, Check backend, Copy token (Debug builds), and ChatGPT plan status with Connect.
+- **Usage:** counted on this Mac. Questions today and this month, helper jobs this month, a 14-day bar chart, and which brain answered how often. Sarvam credits link to Sarvam's dashboard, because the balance isn't available to Luno.
+- **General:** open at login (SMAppService), show in the menu bar, play sounds, hover-to-open for the notch, close the hub after 5/8/15/30 s or never, and a theme (Light, Dark, System). The hub, panel, cards, HUD and settings follow the theme.
+- **Language:** the language you speak in (detect automatically, or one of 11 Sarvam languages), sent to speech recognition. Menus stay in English for now, as the page says.
+- **Invite friends:** a share link (the `LunoShareURL` Info.plist key, otherwise the GitHub repo) with Copy and Share.
+- **Voice:** a voice grid with a preview button for each, speed 0.75–1.5× (sent to Sarvam as pace), model (v4 Flash or v3), and "speak answers to typed questions".
+- **Microphone:** device picker (Core Audio), live level meter, a 3-second test recording with playback, and noise suppression (voice processing).
+- **Dictation:** a rebindable shortcut, grammar clean-up, and the apps where dictation stays off (with "Turn off in <app in front>"; a toast explains when it's blocked).
+- **Shortcuts:** talk (5 hold presets, all supported by the event tap), plus dictate, draw, open hub (new, default ⌃⇧H) and new chat, each recorded by pressing keys. Clashes with Luno's own shortcuts are refused; macOS ones get a warning.
+- **Cursor:** show the mascot, its size (22/28/36), which side of the pointer, and flight speed.
+- **Brain:** provider order, Connect ChatGPT, and a connection check for Claude and Gemini. The voice model is chosen automatically, as the page explains.
+- **Memory:** from step 3.
+- **Privacy:** password fields are always blurred; OCR blurring of codes and numbers can be turned off; What Luno sent; and Clear history (chats and the sent log) with a confirmation.
+- **Integrations and Routines:** existing pages. **Lessons:** the packs with Start, Import pack (JSON), and Open folder.
+- **Fixed while testing:**
+  - The Swift compiler crashed generating code for a method reference used as a binding setter; it's now a closure.
+  - The auto-collapse setting overwrote the test's shorter delay at start-up; only changes apply now.
+- **Tests:** 21 settings checks (every setting survives a restart, defaults match the old behaviour, shortcut clashes, event and Carbon matching). There are new General and Shortcuts snapshots, and every suite passes: notch, voice, drawing, agents, walkthrough, routines, browser and design. The Xcode build passes.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

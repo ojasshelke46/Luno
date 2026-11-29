@@ -210,6 +210,11 @@ These rules apply to every change, by every agent, in every session.
   stated (through the brain, then `MemoryFilter`); "remember / forget / what
   do you remember" are handled locally. Settings → Memory edits, deletes,
   pauses and wipes.
+- **Settings** live in the notch hub (gear or ⌘,; `showSettings(section:)`
+  posts `.lunoOpenSettings`). `LunoSettings.shared` holds every preference;
+  low-level code that can't reach it (event tap, audio, Sarvam params, the
+  privacy shield) reads the same UserDefaults keys. Theme roots use
+  `.lunoThemed()`.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -352,6 +357,10 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Hub/MemoryService.swift` | ~200 | Request context (recent turns, rolling summary, recalled facts, "yesterday"), fact extraction from quiet chats, voice commands. |
 | `Luno/Hub/Ideas.swift` | ~200 | Today's ideas: store (dismiss, never this kind), the morning quiet-job generator, starter ideas, reply parsing. |
 | `Luno/Hub/IdeaDeck.swift` | ~140 | The swipeable deck of idea cards on Home. |
+| `Luno/Hub/LunoSettings.swift` | ~270 | Every preference (UserDefaults, published), shortcut bindings with conflict checks, the theme modifier. |
+| `Luno/Hub/HubSettingsView.swift` | ~640 | Settings inside the notch: sidebar (Account, Luno, Work), 16 pages, version footer. |
+| `Luno/Hub/MicrophoneDevices.swift` | ~75 | Core Audio input list; points the mic engine at the chosen device, noise suppression. |
+| `Luno/SettingsPages.swift` | ~420 | Integrations, Routines and Memory pages (shown in the hub's Settings); `SettingsTab`. |
 | `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you, finish flash, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |

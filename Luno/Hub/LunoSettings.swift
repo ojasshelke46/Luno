@@ -1,0 +1,237 @@
+//
+//  LunoSettings.swift
+//  Luno
+//
+//  Every user preference in one place, saved in UserDefaults and published
+//  so the hub's Settings and the parts of Luno that use them stay in step.
+//
+
+import AppKit
+import Carbon.HIToolbox
+import Combine
+import Foundation
+import SwiftUI
+
+/// A key combination, stored as a key code plus modifiers.
+nonisolated struct ShortcutBinding: Codable, Equatable, Hashable, Sendable {
+    var keyCode: UInt16
+    var command = false
+    var option = false
+    var control = false
+    var shift = false
+
+    var hasModifier: Bool { command || option || control || shift }
+
+    var display: String {
+        var text = ""
+        if control { text += "⌃" }
+        if option { text += "⌥" }
+        if shift { text += "⇧" }
+        if command { text += "⌘" }
+        return text + Self.keyName(keyCode)
+    }
+
+    var carbonModifiers: UInt32 {
+        UInt32((command ? cmdKey : 0) | (option ? optionKey : 0) | (control ? controlKey : 0) | (shift ? shiftKey : 0))
+    }
+
+    func matches(keyCode: UInt16, flags: CGEventFlags) -> Bool {
+        keyCode == self.keyCode && flags.contains(.maskCommand) == command && flags.contains(.maskAlternate) == option
+            && flags.contains(.maskControl) == control && flags.contains(.maskShift) == shift
+    }
+
+    init(keyCode: UInt16, command: Bool = false, option: Bool = false, control: Bool = false, shift: Bool = false) {
+        self.keyCode = keyCode; self.command = command; self.option = option; self.control = control; self.shift = shift
+    }
+
+    init(event: NSEvent) {
+        keyCode = event.keyCode
+        let flags = event.modifierFlags
+        command = flags.contains(.command); option = flags.contains(.option); control = flags.contains(.control); shift = flags.contains(.shift)
+    }
+
+    static func keyName(_ code: UInt16) -> String {
+        let names: [UInt16: String] = [49: "Space", 36: "↩", 53: "Esc", 48: "⇥", 51: "⌫", 123: "←", 124: "→", 125: "↓", 126: "↑"]
+        if let name = names[code] { return name }
+        if let character = KeyCombo.currentLayoutMap().first(where: { $0.value == CGKeyCode(code) })?.key {
+            return String(character).uppercased()
+        }
+        return "Key \(code)"
+    }
+
+    /// Shortcuts macOS or common apps already use.
+    static let systemShortcuts: [ShortcutBinding: String] = [
+        ShortcutBinding(keyCode: 49, command: true): "Spotlight",
+        ShortcutBinding(keyCode: 49, control: true): "switching input sources",
+        ShortcutBinding(keyCode: 48, command: true): "switching apps",
+        ShortcutBinding(keyCode: 12, command: true): "Quit",
+        ShortcutBinding(keyCode: 13, command: true): "Close window",
+        ShortcutBinding(keyCode: 20, command: true, shift: true): "Screenshot",
+        ShortcutBinding(keyCode: 21, command: true, shift: true): "Screenshot",
+        ShortcutBinding(keyCode: 23, command: true, shift: true): "Screenshot",
+        ShortcutBinding(keyCode: 8, command: true): "Copy",
+        ShortcutBinding(keyCode: 9, command: true): "Paste",
+        ShortcutBinding(keyCode: 6, command: true): "Undo",
+    ]
+}
+
+enum LunoTheme: String, CaseIterable, Identifiable, Codable {
+    case light, dark, system
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+enum CursorSide: String, CaseIterable, Identifiable, Codable {
+    case bottomRight, bottomLeft, topRight
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bottomRight: "Bottom right"
+        case .bottomLeft: "Bottom left"
+        case .topRight: "Top right"
+        }
+    }
+    /// Offset from the pointer to the mascot's centre, in points.
+    var offset: CGSize {
+        switch self {
+        case .bottomRight: CGSize(width: 35, height: 25)
+        case .bottomLeft: CGSize(width: -35, height: 25)
+        case .topRight: CGSize(width: 35, height: -28)
+        }
+    }
+}
+
+@MainActor
+final class LunoSettings: ObservableObject {
+    static let shared = LunoSettings()
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        theme = LunoTheme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .light
+        soundsOn = defaults.object(forKey: "soundsOn") as? Bool ?? true
+        showInMenuBar = defaults.object(forKey: "showInMenuBar") as? Bool ?? true
+        hoverToExpandNotch = defaults.object(forKey: "hoverToExpandNotch") as? Bool ?? true
+        notchAutoCollapseSeconds = defaults.object(forKey: "notchAutoCollapseSeconds") as? Double ?? 8
+        spokenLanguage = defaults.string(forKey: "spokenLanguage") ?? "auto"
+        voicePace = defaults.object(forKey: "voicePace") as? Double ?? 1.0
+        speakTypedAnswers = defaults.object(forKey: "hubSpeakAnswers") as? Bool ?? false
+        microphoneDeviceUID = defaults.string(forKey: "microphoneDeviceUID")
+        noiseSuppression = defaults.bool(forKey: "noiseSuppression")
+        dictationBlockedApps = defaults.stringArray(forKey: "dictationBlockedApps") ?? []
+        mascotSize = defaults.object(forKey: "mascotSize") as? Double ?? 28
+        flightSpeed = defaults.object(forKey: "flightSpeed") as? Double ?? 1
+        cursorSide = CursorSide(rawValue: defaults.string(forKey: "cursorSide") ?? "") ?? .bottomRight
+        blurCodesAndNumbers = defaults.object(forKey: "blurCodesAndNumbers") as? Bool ?? true
+        func binding(_ key: String, _ fallback: ShortcutBinding) -> ShortcutBinding {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ShortcutBinding.self, from: $0) } ?? fallback
+        }
+        dictateShortcut = binding("dictateShortcut", Self.defaultDictate)
+        drawShortcut = binding("drawShortcut", Self.defaultDraw)
+        openHubShortcut = binding("openHubShortcut", Self.defaultOpenHub)
+        newChatShortcut = binding("newChatShortcut", Self.defaultNewChat)
+        talkShortcut = defaults.string(forKey: "talkShortcut").flatMap(TalkShortcut.init(rawValue:)) ?? .controlOption
+    }
+
+    // MARK: General
+    @Published var theme: LunoTheme { didSet { defaults.set(theme.rawValue, forKey: "theme") } }
+    @Published var soundsOn: Bool { didSet { defaults.set(soundsOn, forKey: "soundsOn") } }
+    @Published var showInMenuBar: Bool { didSet { defaults.set(showInMenuBar, forKey: "showInMenuBar") } }
+    @Published var hoverToExpandNotch: Bool { didSet { defaults.set(hoverToExpandNotch, forKey: "hoverToExpandNotch") } }
+    @Published var notchAutoCollapseSeconds: Double { didSet { defaults.set(notchAutoCollapseSeconds, forKey: "notchAutoCollapseSeconds") } }
+
+    /// The palette for the current theme (System follows macOS).
+    var palette: LunoPalette {
+        switch theme {
+        case .light: .light
+        case .dark: .dark
+        case .system: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+        }
+    }
+
+    // MARK: Language and voice
+    /// "auto" or a Sarvam language code such as "hi-IN".
+    @Published var spokenLanguage: String { didSet { defaults.set(spokenLanguage, forKey: "spokenLanguage") } }
+    @Published var voicePace: Double { didSet { defaults.set(voicePace, forKey: "voicePace") } }
+    @Published var speakTypedAnswers: Bool { didSet { defaults.set(speakTypedAnswers, forKey: "hubSpeakAnswers") } }
+
+    static let spokenLanguages: [(code: String, name: String)] = [
+        ("auto", "Detect automatically"), ("en-IN", "English"), ("hi-IN", "Hindi"), ("mr-IN", "Marathi"), ("bn-IN", "Bengali"),
+        ("gu-IN", "Gujarati"), ("kn-IN", "Kannada"), ("ml-IN", "Malayalam"), ("od-IN", "Odia"), ("pa-IN", "Punjabi"),
+        ("ta-IN", "Tamil"), ("te-IN", "Telugu"),
+    ]
+
+    // MARK: Microphone and dictation
+    /// nil: the system default input.
+    @Published var microphoneDeviceUID: String? { didSet { defaults.set(microphoneDeviceUID, forKey: "microphoneDeviceUID") } }
+    @Published var noiseSuppression: Bool { didSet { defaults.set(noiseSuppression, forKey: "noiseSuppression") } }
+    /// Bundle ids where the dictation shortcut does nothing.
+    @Published var dictationBlockedApps: [String] { didSet { defaults.set(dictationBlockedApps, forKey: "dictationBlockedApps") } }
+
+    // MARK: Shortcuts
+    enum TalkShortcut: String, CaseIterable, Identifiable {
+        case controlOption, shiftControl, shiftFunction, controlOptionSpace, shiftControlSpace
+        var id: String { rawValue }
+        var display: String {
+            switch self {
+            case .controlOption: "⌃⌥ (hold)"
+            case .shiftControl: "⇧⌃ (hold)"
+            case .shiftFunction: "⇧ fn (hold)"
+            case .controlOptionSpace: "⌃⌥ Space (hold)"
+            case .shiftControlSpace: "⇧⌃ Space (hold)"
+            }
+        }
+    }
+
+    static let defaultDictate = ShortcutBinding(keyCode: UInt16(kVK_Space), control: true, shift: true)
+    static let defaultDraw = ShortcutBinding(keyCode: UInt16(kVK_ANSI_D), control: true, shift: true)
+    static let defaultOpenHub = ShortcutBinding(keyCode: UInt16(kVK_ANSI_H), control: true, shift: true)
+    static let defaultNewChat = ShortcutBinding(keyCode: UInt16(kVK_ANSI_N), command: true)
+
+    @Published var talkShortcut: TalkShortcut { didSet { defaults.set(talkShortcut.rawValue, forKey: "talkShortcut") } }
+    @Published var dictateShortcut: ShortcutBinding { didSet { save(dictateShortcut, "dictateShortcut") } }
+    @Published var drawShortcut: ShortcutBinding { didSet { save(drawShortcut, "drawShortcut") } }
+    @Published var openHubShortcut: ShortcutBinding { didSet { save(openHubShortcut, "openHubShortcut") } }
+    @Published var newChatShortcut: ShortcutBinding { didSet { save(newChatShortcut, "newChatShortcut") } }
+
+    private func save(_ binding: ShortcutBinding, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(binding), forKey: key)
+    }
+
+    /// Why `binding` would clash, if it would: another Luno shortcut or a
+    /// well-known system one.
+    func conflict(for binding: ShortcutBinding, replacing name: String) -> String? {
+        if !binding.hasModifier { return "Add ⌘, ⌥, ⌃ or ⇧ so normal typing still works." }
+        let ours: [(String, ShortcutBinding)] = [("Dictate", dictateShortcut), ("Draw", drawShortcut), ("Open hub", openHubShortcut), ("New chat", newChatShortcut)]
+        if let clash = ours.first(where: { $0.0 != name && $0.1 == binding }) { return "Already used for \(clash.0)." }
+        if let system = ShortcutBinding.systemShortcuts[binding] { return "macOS uses this for \(system)." }
+        return nil
+    }
+
+    // MARK: Cursor
+    @Published var mascotSize: Double { didSet { defaults.set(mascotSize, forKey: "mascotSize") } }
+    /// 0.6 (slow) to 1.6 (fast).
+    @Published var flightSpeed: Double { didSet { defaults.set(flightSpeed, forKey: "flightSpeed") } }
+    @Published var cursorSide: CursorSide { didSet { defaults.set(cursorSide.rawValue, forKey: "cursorSide") } }
+
+    // MARK: Privacy
+    /// OCR blurring of codes, card and account numbers (secure fields are always blurred).
+    @Published var blurCodesAndNumbers: Bool { didSet { defaults.set(blurCodesAndNumbers, forKey: "blurCodesAndNumbers") } }
+}
+
+extension Notification.Name {
+    /// Opens the notch hub (Settings → Shortcuts → Open hub).
+    static let lunoOpenHub = Notification.Name("lunoOpenHub")
+    /// Opens the hub's Settings (object: the section's raw value).
+    static let lunoOpenSettings = Notification.Name("lunoOpenSettings")
+}
+
+/// Applies the chosen theme (Settings → General) and follows changes.
+struct LunoThemedModifier: ViewModifier {
+    @ObservedObject private var settings = LunoSettings.shared
+    func body(content: Content) -> some View { content.lunoPalette(settings.palette) }
+}
+
+extension View {
+    func lunoThemed() -> some View { modifier(LunoThemedModifier()) }
+}

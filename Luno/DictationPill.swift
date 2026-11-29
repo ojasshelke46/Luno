@@ -38,7 +38,7 @@ final class DictationPillController {
     }
 
     private func makePanel() -> NSPanel {
-        let view = DictationPillView(level: level).lunoPalette(.light)
+        let view = DictationPillView(level: level).lunoThemed()
         let host = NSHostingView(rootView: view)
         let size = host.fittingSize
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

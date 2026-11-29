@@ -58,7 +58,7 @@ final class LatencyDebugPanelController {
 private struct LatencyDebugView: View {
     @ObservedObject var latencyLog: LatencyLog
     @ObservedObject var listeningStatus: ListeningStatus
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
@@ -93,13 +93,13 @@ private struct LatencyDebugView: View {
         .padding(LunoDS.Spacing.md)
         .frame(minWidth: 400, minHeight: 280)
         .background(palette.background)
-        .lunoPalette(.light)
+        .lunoThemed()
     }
 }
 
 private struct LatencyTurnRow: View {
     let turn: LatencyLog.TurnRecord
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         LunoCard(padding: LunoDS.Spacing.sm) {

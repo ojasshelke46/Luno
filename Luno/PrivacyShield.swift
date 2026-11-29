@@ -84,8 +84,13 @@ nonisolated enum PrivacyShield {
         recognition.usesLanguageCorrection = false
         recognition.automaticallyDetectsLanguage = true
         recognition.minimumTextHeight = 0.002
-        try VNImageRequestHandler(cgImage: image).perform([recognition])
         var regions = secureFields.map { imageRect(for: $0, display: display, pixels: bounds.size) }
+        // Settings → Privacy can turn off OCR blurring of codes and numbers;
+        // password fields are always blurred.
+        if UserDefaults.standard.object(forKey: "blurCodesAndNumbers") as? Bool == false {
+            return try encode(source: source, regions: regions, maxDimension: maxDimension)
+        }
+        try VNImageRequestHandler(cgImage: image).perform([recognition])
         guard let observations = recognition.results else { throw CocoaError(.coderInvalidValue) }
         for observation in observations {
             let candidates = observation.topCandidates(3)
@@ -112,6 +117,12 @@ nonisolated enum PrivacyShield {
                                       width: max(box.width, 28 * box.height), height: 5.5 * box.height))
             }
         }
+        return try encode(source: source, regions: regions, maxDimension: maxDimension)
+    }
+
+    /// Blurs `regions` and encodes the shielded JPEG.
+    private static func encode(source: CIImage, regions: [CGRect], maxDimension: Int) throws -> ShieldedJPEG {
+        let bounds = source.extent
         var protected = source
         var count = 0
         for region in regions where !region.isNull && !region.isEmpty {

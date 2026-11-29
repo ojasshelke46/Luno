@@ -93,6 +93,10 @@ final class MenuBarPanelManager: NSObject {
 
         button.image = makeLunoMenuBarIcon()
         observeActivityForIcon()
+        // Settings → General → Show in menu bar (the notch hub still opens Luno).
+        LunoSettings.shared.$showInMenuBar
+            .sink { [weak self] visible in self?.statusItem?.isVisible = visible }
+            .store(in: &iconCancellables)
         button.toolTip = "Luno"
         button.action = #selector(statusItemClicked)
         button.target = self

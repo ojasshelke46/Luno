@@ -167,6 +167,8 @@ nonisolated enum SarvamTTSWireFormat {
                 "output_audio_codec": "linear16",
                 "speech_sample_rate": sampleRate,
                 "min_buffer_size": 30,
+                // Settings → Voice speed (Sarvam accepts 0.5–2.0).
+                "pace": min(2.0, max(0.5, UserDefaults.standard.object(forKey: "voicePace") as? Double ?? 1.0)),
                 // Normalizes numbers, dates and English words for speech.
                 "enable_preprocessing": true,
             ] as [String: Any],

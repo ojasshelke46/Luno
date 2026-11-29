@@ -184,7 +184,7 @@ private struct CardContent: View {
         }
         .padding(.trailing, LunoDS.Shadow.small.width + 2)
         .padding(.bottom, LunoDS.Shadow.small.height + 2)
-        .lunoPalette(.light)
+        .lunoThemed()
     }
 }
 

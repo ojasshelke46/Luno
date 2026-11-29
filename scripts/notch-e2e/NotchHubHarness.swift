@@ -78,6 +78,9 @@ struct NotchHubHarness {
         return store
     }()
 
+    /// A CompanionManager for the Settings pages (throwaway database, no network use).
+    static let snapshotManager = CompanionManager(codexProvider: CodexProvider())
+
     static let sampleIdeas = [
         Idea(app: "gmail", kind: "gmail-reply", text: "Draft a reply to Priya about moving standup to 10:30", task: "Draft a reply to Priya"),
         Idea(app: "googlecalendar", kind: "calendar-prep", text: "Prepare notes for your 4 pm OJT review", task: "Prepare notes"),
@@ -93,6 +96,10 @@ struct NotchHubHarness {
             ("notch-home-ideas", sampleModel { $0.mode = .expanded; $0.ideas = sampleIdeas }, CGSize(width: 800, height: 600)),
             ("notch-chat-empty", sampleModel { $0.mode = .expanded; $0.tab = .chat }, CGSize(width: 800, height: 600)),
             ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
+            ("notch-settings-general", sampleModel { $0.mode = .expanded; $0.tab = .settings; $0.settingsSection = .general; $0.companionManager = snapshotManager },
+             CGSize(width: 800, height: 600)),
+            ("notch-settings-shortcuts", sampleModel { $0.mode = .expanded; $0.tab = .settings; $0.settingsSection = .shortcuts; $0.companionManager = snapshotManager },
+             CGSize(width: 800, height: 600)),
         ]
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         var failures = 0

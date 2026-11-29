@@ -58,7 +58,7 @@ struct ChatTabView: View {
             .padding(LunoDS.Spacing.lg)
             .frame(width: 360)
             .background(palette.background)
-            .lunoPalette(.light)
+            .lunoThemed()
         }
     }
 

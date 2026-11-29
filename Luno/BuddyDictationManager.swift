@@ -92,10 +92,19 @@ enum BuddyPushToTalkShortcut {
         case keyUp
     }
 
-    static let currentShortcutOption: ShortcutOption = .controlOption
+    /// The talk shortcut chosen in Settings → Shortcuts.
+    static var currentShortcutOption: ShortcutOption {
+        switch UserDefaults.standard.string(forKey: "talkShortcut") {
+        case "shiftControl": .shiftControl
+        case "shiftFunction": .shiftFunction
+        case "controlOptionSpace": .controlOptionSpace
+        case "shiftControlSpace": .shiftControlSpace
+        default: .controlOption
+        }
+    }
     static let pushToTalkKeyCode: UInt16 = 49 // Space
-    static let pushToTalkDisplayText = currentShortcutOption.displayText
-    static let pushToTalkTooltipText = "push to talk (\(pushToTalkDisplayText))"
+    static var pushToTalkDisplayText: String { currentShortcutOption.displayText }
+    static var pushToTalkTooltipText: String { "push to talk (\(pushToTalkDisplayText))" }
 
     static func shortcutTransition(
         for event: NSEvent,
@@ -549,6 +558,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         self.activeTranscriptionSession = activeTranscriptionSession
         print("🎙️ BuddyDictationManager: provider ready, starting audio engine")
 
+        // Settings → Microphone: the chosen input and noise suppression.
+        MicrophoneDevices.configure(audioEngine, uid: UserDefaults.standard.string(forKey: "microphoneDeviceUID"),
+                                    noiseSuppression: UserDefaults.standard.bool(forKey: "noiseSuppression"))
         let inputNode = audioEngine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
 

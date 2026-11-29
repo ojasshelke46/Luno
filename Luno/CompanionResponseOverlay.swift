@@ -214,7 +214,7 @@ private struct CompanionResponseOverlayView: View {
             .padding(.trailing, LunoDS.Shadow.small.width)
             .padding(.bottom, LunoDS.Shadow.small.height)
             .lunoPopInOnAppear(anchor: .topLeading)
-            .lunoPalette(.light)
+            .lunoThemed()
         }
     }
 }

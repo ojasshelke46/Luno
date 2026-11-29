@@ -20,7 +20,7 @@ final class NotchHubModel: ObservableObject {
         case expanded
     }
 
-    enum Tab: Hashable { case home, chat }
+    enum Tab: Hashable { case home, chat, settings }
 
     enum VoiceStatus: Equatable { case idle, listening, thinking, answering }
 
@@ -47,6 +47,9 @@ final class NotchHubModel: ObservableObject {
 
     @Published var mode: Mode = .collapsed
     @Published var tab: Tab = .home
+    @Published var settingsSection: HubSettingsSection = .account
+    /// Set by the controller so Settings can reach the rest of Luno.
+    weak var companionManager: CompanionManager?
     @Published var isPinned = false
     @Published var isPoppedOut = false
 

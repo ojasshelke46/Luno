@@ -14,6 +14,7 @@ import Foundation
 
 final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     var onToggleInk: (() -> Void)?
+    var onOpenHub: (() -> Void)?
     var onEscape: (() -> Void)?
     let shortcutTransitionPublisher = PassthroughSubject<BuddyPushToTalkShortcut.ShortcutTransition, Never>()
 
@@ -112,7 +113,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
     func handleDrawingShortcut(keyCode: UInt16, flags: CGEventFlags) {
         let modifiers = flags.intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
-        if keyCode == 2, modifiers == [.maskControl, .maskShift] { onToggleInk?() }
+        if LunoSettings.shared.drawShortcut.matches(keyCode: keyCode, flags: modifiers) { onToggleInk?() }
+        if LunoSettings.shared.openHubShortcut.matches(keyCode: keyCode, flags: modifiers) { onOpenHub?() }
         if keyCode == 53, modifiers.isEmpty { onEscape?() }
     }
 

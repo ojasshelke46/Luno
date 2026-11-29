@@ -32,8 +32,8 @@ final class NotchHubController {
     private var knownQuestionJobIDs: Set<String> = []
 
     static let hoverDelay: Duration = .milliseconds(300)
-    /// Collapses after this long without the pointer on it (tests shorten it).
-    var idleCollapseDelay: Duration = .seconds(8)
+    /// Collapses after this long without the pointer on it (Settings → General; tests shorten it).
+    var idleCollapseDelay: Duration = .seconds(LunoSettings.shared.notchAutoCollapseSeconds)
     private static let hubSizeKey = "notchHubSize"
 
     init(companionManager: CompanionManager) {
@@ -46,12 +46,31 @@ final class NotchHubController {
 
     func start() {
         let window = NotchHubWindow()
-        window.contentView = NSHostingView(rootView: NotchHubRootView(model: model).lunoPalette(.light))
+        window.contentView = NSHostingView(rootView: NotchHubRootView(model: model).lunoThemed())
         self.window = window
         updateGeometry()
         window.orderFrontRegardless()
         observeCompanion()
         installMonitors()
+        NotificationCenter.default.publisher(for: .lunoOpenHub)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.model.mode == .expanded { self.collapse() } else { self.expand(.request) }
+            }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .lunoOpenSettings)
+            .sink { [weak self] notification in
+                guard let self else { return }
+                if let section = (notification.object as? String).flatMap(HubSettingsSection.init(rawValue:)) { self.model.settingsSection = section }
+                self.model.tab = .settings
+                self.expand(.request)
+            }
+            .store(in: &cancellables)
+        // Only changes apply: the starting value is already in idleCollapseDelay.
+        LunoSettings.shared.$notchAutoCollapseSeconds
+            .dropFirst()
+            .sink { [weak self] seconds in self?.idleCollapseDelay = .seconds(seconds) }
+            .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .lunoOpenChat)
             .sink { [weak self] notification in
                 guard let self, let chatID = notification.object as? String else { return }
@@ -183,7 +202,7 @@ final class NotchHubController {
         model.onHoverPill = { [weak self] hovering in
             guard let self else { return }
             self.hoverTask?.cancel()
-            guard hovering else { return }
+            guard hovering, LunoSettings.shared.hoverToExpandNotch else { return }
             self.hoverTask = Task { [weak self] in
                 try? await Task.sleep(for: Self.hoverDelay)
                 guard let self, !Task.isCancelled, self.model.mode == .collapsed else { return }
@@ -204,8 +223,9 @@ final class NotchHubController {
         }
         model.onTogglePopOut = { [weak self] in self?.togglePopOut() }
         model.onOpenSettings = { [weak self] in
-            self?.collapse()
-            self?.companionManager.showSettings(tab: .connections)
+            guard let self else { return }
+            self.model.tab = self.model.tab == .settings ? .home : .settings
+            self.window?.makeKey()
         }
         model.onNewChat = { [weak self] in
             self?.model.chatStore?.newChat()
@@ -216,6 +236,7 @@ final class NotchHubController {
             self?.model.chatActions.focusSearchRequest += 1
         }
         model.chatStore = companionManager.chatStore
+        model.companionManager = companionManager
         model.onDoIdea = { [weak self] idea in
             self?.collapse()
             self?.companionManager.doIdea(idea)

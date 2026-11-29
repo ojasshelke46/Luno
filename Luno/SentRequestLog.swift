@@ -98,7 +98,7 @@ struct SentRequestsView: View {
     @State private var selection: UUID?
     @State private var showsHistory = false
     @State private var showsInstructions = false
-    private let palette = LunoPalette.light
+    @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         HStack(alignment: .top, spacing: LunoDS.Spacing.lg) {
@@ -145,7 +145,7 @@ struct SentRequestsView: View {
                 LunoChip(title: message, systemImage: "exclamationmark", fill: LunoDS.Colors.errorRed).padding()
             }
         }
-        .lunoPalette(.light)
+        .lunoThemed()
     }
 
     private func isSelected(_ entry: SentRequest) -> Bool {

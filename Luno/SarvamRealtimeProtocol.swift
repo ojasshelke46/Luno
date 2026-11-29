@@ -62,7 +62,8 @@ nonisolated enum SarvamRealtimeConnectionParameters {
 
     static func queryItems(for speechInputMode: SpeechInputMode) -> [URLQueryItem] {
         [
-            URLQueryItem(name: "language_code", value: "auto"),
+            // Settings → Language: "auto" or a fixed Sarvam language.
+            URLQueryItem(name: "language_code", value: UserDefaults.standard.string(forKey: "spokenLanguage") ?? "auto"),
             URLQueryItem(name: "mode", value: speechInputMode.rawValue),
             URLQueryItem(name: "endpointing", value: "manual"),
             URLQueryItem(name: "encoding", value: "linear16"),

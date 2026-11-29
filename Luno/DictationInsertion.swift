@@ -27,7 +27,8 @@ final class DictationHotkey {
             return noErr
         }, types.count, types, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard status == noErr else { return false }
-        let result = RegisterEventHotKey(UInt32(kVK_Space), UInt32(controlKey | shiftKey),
+        let binding = LunoSettings.shared.dictateShortcut
+        let result = RegisterEventHotKey(UInt32(binding.keyCode), binding.carbonModifiers,
             EventHotKeyID(signature: 0x4c554e4f, id: 1), GetApplicationEventTarget(), 0, &registration)
         if result != noErr { stop() }
         return result == noErr

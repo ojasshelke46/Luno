@@ -320,7 +320,7 @@ private struct PanelTodayCard: View {
     }
 }
 
-private struct BrainSettingsView: View {
+struct BrainSettingsView: View {
     @ObservedObject var manager: CompanionManager
     @ObservedObject var codex: CodexProvider
     @State private var expanded = false
