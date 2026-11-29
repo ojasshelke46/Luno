@@ -178,16 +178,68 @@ final class ScreenDrawingController {
     private var acceptsModelDrawings = true
     var marks: [ScreenMark] { displays.flatMap { $0.surface.marks } }
 
+    /// Luno's arrows and boxes describe the screen at the moment it answered.
+    /// Once the user moves to another app, or after this long, they point at
+    /// the wrong things, so they go away. Walkthrough steps keep theirs until
+    /// the next step.
+    static let modelDrawingLifetime: Duration = .seconds(45)
+    private var modelDrawingsExpire = true
+    private var expiryTask: Task<Void, Never>?
+    private var appSwitchObserver: NSObjectProtocol?
+
+    init() {
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let bundleIdentifier = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+            MainActor.assumeIsolated { self?.otherAppActivated(bundleIdentifier) }
+        }
+    }
+
     func beginQuestion() {
         clear()
         acceptsModelDrawings = true
+        modelDrawingsExpire = true
+    }
+
+    /// For walkthrough steps: the marks stay until the next step.
+    func keepModelDrawingsUntilNextQuestion() {
+        modelDrawingsExpire = false
+        expiryTask?.cancel()
     }
 
     func clear() {
+        expiryTask?.cancel()
         acceptsModelDrawings = false
         isInking = false
         for display in displays { display.window.close() }
         displays.removeAll()
+    }
+
+    private func otherAppActivated(_ bundleIdentifier: String?) {
+        // Luno's own Settings window activating Luno isn't a change of screen.
+        guard bundleIdentifier != Bundle.main.bundleIdentifier, !marks.isEmpty else { return }
+        removeModelDrawings()
+    }
+
+    private func scheduleExpiry() {
+        guard modelDrawingsExpire else { return }
+        expiryTask?.cancel()
+        expiryTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.modelDrawingLifetime)
+            guard !Task.isCancelled else { return }
+            self?.removeModelDrawings()
+        }
+    }
+
+    /// Hand ink stays (the user drew it); Luno's own marks go.
+    private func removeModelDrawings() {
+        expiryTask?.cancel()
+        if isInking || displays.contains(where: { !$0.surface.strokes.isEmpty }) {
+            discardModelDrawings()
+        } else {
+            clear()
+        }
     }
 
     func discardModelDrawings() {
@@ -201,6 +253,7 @@ final class ScreenDrawingController {
         guard let mark = ScreenMark(instruction, capture: capture),
               let screen = NSScreen.screens.first(where: { $0.frame == capture.displayFrame }) else { return false }
         display(for: screen).surface.marks.append(mark)
+        scheduleExpiry()
         return true
     }
 

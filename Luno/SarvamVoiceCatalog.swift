@@ -14,9 +14,11 @@ import Foundation
 nonisolated enum SarvamTTSModel: String, Sendable {
     case bulbulV2 = "bulbul:v2"
     case bulbulV3 = "bulbul:v3"
+    case bulbulV4Flash = "bulbul:v4-flash"
 
     var displayName: String {
         switch self {
+        case .bulbulV4Flash: return "Bulbul v4 Flash"
         case .bulbulV3: return "Bulbul v3"
         case .bulbulV2: return "Bulbul v2"
         }
@@ -33,7 +35,27 @@ nonisolated enum SarvamVoiceCatalog {
         "aayan", "shubh", "advait", "anand", "tanya", "tarun", "sunny", "mani", "gokul", "vijay",
         "shruti", "suhani", "mohit", "kavitha", "rehan", "soham", "rupali",
     ]
-    static let defaultBulbulV3Speaker = "shubh"
+    /// Female and fluent in every language Bulbul speaks; used when a reply
+    /// isn't in Hindi or English.
+    static let defaultBulbulV3Speaker = "ishita"
+
+    /// bulbul:v4-flash personas made for English + Hindi code-mixed speech.
+    /// "companion" is the warm, conversational style that suits Luno.
+    static let bulbulV4FlashSpeakers = [
+        "ishita_enhi_companion", "simran_enhi_companion", "shalini_enhi_companion", "sanchita_enhi_companion",
+        "ishita_enhi_customer", "simran_enhi_customer", "shalini_enhi_customer", "shubh_enhi_companion",
+    ]
+    static let defaultBulbulV4FlashSpeaker = "ishita_enhi_companion"
+
+    /// "ishita_enhi_companion" → "Ishita · companion"; "priya" → "Priya".
+    static func displayName(forSpeaker speaker: String) -> String {
+        let parts = speaker.split(separator: "_").map(String.init)
+        guard let name = parts.first?.capitalized else { return speaker }
+        return parts.count >= 3 ? "\(name) · \(parts[2])" : name
+    }
+    /// The v4 Flash personas above are built for these languages; other
+    /// replies use Bulbul v3, whose voices speak every supported language.
+    static let bulbulV4FlashLanguageCodes: Set<String> = ["hi-IN", "en-IN"]
 
     static let bulbulV2Speakers = ["anushka", "abhilash", "manisha", "vidya", "arya", "karun", "hitesh"]
 
@@ -60,6 +82,7 @@ nonisolated struct SarvamVoiceSettings: Equatable, Sendable {
     var model: SarvamTTSModel
     var bulbulV2Speaker: String
     var bulbulV3Speaker: String
+    var bulbulV4FlashSpeaker: String = SarvamVoiceCatalog.defaultBulbulV4FlashSpeaker
 
     static var saved: SarvamVoiceSettings {
         let defaults = UserDefaults.standard
@@ -68,11 +91,13 @@ nonisolated struct SarvamVoiceSettings: Equatable, Sendable {
             return stored
         }
         return SarvamVoiceSettings(
-            // Luno speaks with Bulbul v3: Sarvam rejects v2 as deprecated, and an
-            // earlier saved v2 choice would only drop the reply to the macOS voice.
-            model: .bulbulV3,
+            // Luno speaks with Bulbul v4 Flash (Sarvam rejects v2 as deprecated, and
+            // an earlier saved v2 or v3 choice would only sound less natural).
+            model: .bulbulV4Flash,
             bulbulV2Speaker: speaker("sarvamTTSBulbulV2Speaker", allowed: SarvamVoiceCatalog.bulbulV2Speakers, defaultSpeaker: "anushka"),
-            bulbulV3Speaker: speaker("sarvamTTSBulbulV3Speaker", allowed: SarvamVoiceCatalog.bulbulV3Speakers, defaultSpeaker: SarvamVoiceCatalog.defaultBulbulV3Speaker)
+            bulbulV3Speaker: speaker("sarvamTTSBulbulV3Speaker", allowed: SarvamVoiceCatalog.bulbulV3Speakers, defaultSpeaker: SarvamVoiceCatalog.defaultBulbulV3Speaker),
+            bulbulV4FlashSpeaker: speaker("sarvamTTSBulbulV4FlashSpeaker", allowed: SarvamVoiceCatalog.bulbulV4FlashSpeakers,
+                                          defaultSpeaker: SarvamVoiceCatalog.defaultBulbulV4FlashSpeaker)
         )
     }
 
@@ -81,17 +106,41 @@ nonisolated struct SarvamVoiceSettings: Equatable, Sendable {
         defaults.set(model.rawValue, forKey: "sarvamTTSModel")
         defaults.set(bulbulV2Speaker, forKey: "sarvamTTSBulbulV2Speaker")
         defaults.set(bulbulV3Speaker, forKey: "sarvamTTSBulbulV3Speaker")
+        defaults.set(bulbulV4FlashSpeaker, forKey: "sarvamTTSBulbulV4FlashSpeaker")
     }
 
     var selectedVoiceName: String {
-        get { model == .bulbulV2 ? bulbulV2Speaker : bulbulV3Speaker }
+        get {
+            switch model {
+            case .bulbulV2: return bulbulV2Speaker
+            case .bulbulV3: return bulbulV3Speaker
+            case .bulbulV4Flash: return bulbulV4FlashSpeaker
+            }
+        }
         set {
-            if model == .bulbulV2 { bulbulV2Speaker = newValue } else { bulbulV3Speaker = newValue }
+            switch model {
+            case .bulbulV2: bulbulV2Speaker = newValue
+            case .bulbulV3: bulbulV3Speaker = newValue
+            case .bulbulV4Flash: bulbulV4FlashSpeaker = newValue
+            }
         }
     }
 
     var availableVoiceNames: [String] {
-        (model == .bulbulV2 ? SarvamVoiceCatalog.bulbulV2Speakers : SarvamVoiceCatalog.bulbulV3Speakers).sorted()
+        switch model {
+        case .bulbulV2: return SarvamVoiceCatalog.bulbulV2Speakers.sorted()
+        case .bulbulV3: return SarvamVoiceCatalog.bulbulV3Speakers.sorted()
+        case .bulbulV4Flash: return SarvamVoiceCatalog.bulbulV4FlashSpeakers
+        }
+    }
+
+    /// The model and speaker for one reply. v4 Flash personas speak Hindi and
+    /// English; replies in other languages use the v3 voice.
+    func voice(forTTSLanguageCode ttsLanguageCode: String) -> (model: SarvamTTSModel, speaker: String) {
+        if model == .bulbulV4Flash && !SarvamVoiceCatalog.bulbulV4FlashLanguageCodes.contains(ttsLanguageCode) {
+            return (.bulbulV3, bulbulV3Speaker)
+        }
+        return (model, selectedVoiceName)
     }
 }
 

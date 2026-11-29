@@ -9,7 +9,7 @@ compatibility_flags = ["nodejs_compat"]
 #   BEDROCK_API_KEY, GEMINI_API_KEY, COMPOSIO_API_KEY
 [vars]
 SARVAM_STT_DEFAULT_MODEL = "saaras:v3-realtime"
-SARVAM_TTS_DEFAULT_MODEL = "bulbul:v3"
+SARVAM_TTS_DEFAULT_MODEL = "bulbul:v4-flash"
 BEDROCK_REGION = "ap-south-1"
 BEDROCK_VOICE_MODEL = "in.anthropic.claude-haiku-4-5-20251001-v1:0"
 BEDROCK_MODEL = "anthropic.claude-opus-5-5"

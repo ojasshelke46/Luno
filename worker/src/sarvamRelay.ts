@@ -52,7 +52,7 @@ export function textToSpeechTarget(env: Env): RelayTarget {
   return {
     upstreamUrl: env.SARVAM_TTS_UPSTREAM_URL ?? "https://api.sarvam.ai/text-to-speech/ws",
     allowedQueryParameters: new Set(["model", "send_completion_event"]),
-    allowedModels: new Set(["bulbul:v2", "bulbul:v3"]),
+    allowedModels: new Set(["bulbul:v2", "bulbul:v3", "bulbul:v4-flash"]),
     defaultModel: env.SARVAM_TTS_DEFAULT_MODEL,
     requiredDefaults: {},
   };

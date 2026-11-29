@@ -1063,6 +1063,7 @@ extension CompanionManager: WalkthroughHost {
         transientHideTask?.cancel()
         clearDetectedElementLocation()
         screenDrawings.beginQuestion()
+        screenDrawings.keepModelDrawingsUntilNextQuestion()
         responseCards.beginQuestion()
         let turnTimer = LunoTurnTimer()
         currentTurnTimer = turnTimer

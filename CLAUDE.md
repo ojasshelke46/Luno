@@ -74,7 +74,9 @@ These rules apply to every change, by every agent, in every session.
 - **Drawing and ink** use a second transparent window on each annotated display
   so marks outlive transient cursor animations. Control + Shift + D toggles
   hand ink. Save ink note exports a vector PDF with one page per inked display.
-  Escape and the next question clear freehand and model drawings.
+  Escape and the next question clear freehand and model drawings. Luno's own
+  marks also go when another app becomes active or 45 s after the last mark
+  (walkthrough steps keep theirs until the next step); hand ink stays.
 - **Cards** appear near the cursor for long or structured answers. Pin moves a
   card to that display’s scrollable stack for the current app session. Short
   spoken summaries and detailed card contents both enter turn history.
@@ -178,8 +180,10 @@ These rules apply to every change, by every agent, in every session.
 - **Speaking** (`LunoSpeechOutput`): each complete sentence from the brain goes
   straight to `SarvamTTSPlayer` on the warm authenticated `/tts` socket.
   It queues 24 kHz PCM in sentence order and caches short phrases by model,
-  speaker, language and text. Luno speaks with Bulbul v3 (Sarvam rejects v2
-  as deprecated); the panel's **Sarvam voice** picker chooses the v3 speaker. Unsupported languages, rejected models and mid-reply failures
+  speaker, language and text. Luno speaks with Bulbul v4 Flash using a female
+  English + Hindi "companion" persona (default `ishita_enhi_companion`, picked
+  in the panel's **Sarvam voice** menu). Replies in other Indian languages use
+  Bulbul v3 `ishita`. Sarvam rejects v2 as deprecated. Unsupported languages, rejected models and mid-reply failures
   switch to the system voice. Key down cancels queued speech and starts a new
   press. Key up plays an original synthesized two-note acknowledgment.
 - **Latency log**: `LunoTurnTimer` records every stage into `LatencyLog`;
@@ -252,7 +256,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/CodexProvider.swift` | ~240 | ChatGPT sign-in, ephemeral thread prewarming, model selection, multimodal turns and interruption. |
 | `Luno/WorkerBrainProviders.swift` | ~105 | Bedrock and Gemini message formats, authenticated warm-up and streaming text decoders. |
 | `Luno/VisualReplyParser.swift` | ~110 | Streamed drawing records and the boundary between speech and Markdown. |
-| `Luno/ScreenDrawing.swift` | ~270 | Screen mapping, animated strokes, hand ink and vector PDF saving. |
+| `Luno/ScreenDrawing.swift` | ~330 | Screen mapping, animated strokes, hand ink and vector PDF saving. |
 | `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
 | `Luno/WalkthroughSession.swift` | ~470 | Step loop, completion checks, rephrasing, commands, prompts, plan parsing, change detection, input monitor. |

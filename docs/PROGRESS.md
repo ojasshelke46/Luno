@@ -238,7 +238,8 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - Checked live: `scripts/smoke-test-backend.sh` passes without a token, the routines, connections and MCP routes answer 401, Supabase signs tokens with ES256, and the Google provider is on.
 - Not yet working: Google sign-in answers "missing OAuth secret" until the Client secret is saved in Supabase. Authenticated and `--live` checks are still to run.
 - Rotate the Sarvam key: it was pasted into a chat.
-- Luno now always speaks with Bulbul v3, the Worker default is `bulbul:v3`, and the panel toggle is gone (Sarvam rejects v2).
+- Luno now speaks with **Bulbul v4 Flash** using a female English + Hindi "companion" voice (`ishita_enhi_companion` by default; Simran, Shalini and Sanchita are in the panel's Sarvam voice menu). Replies in other Indian languages use Bulbul v3 `ishita`. The Worker allows `bulbul:v4-flash` and defaults to it. A direct streaming probe with Luno's settings got first audio in 431 ms.
+- Luno's own arrows and boxes now disappear when you switch to another app or 45 s after the last one. Walkthrough steps keep theirs until the next step, and hand ink is never removed automatically.
 
 ## Next
 

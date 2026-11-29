@@ -236,10 +236,11 @@ final class SarvamTTSPlayer {
     func beginReply(ttsLanguageCode: String, callbacks: ReplyCallbacks) {
         stopImmediately()
         warmUp()
+        let voice = voiceSettings.voice(forTTSLanguageCode: ttsLanguageCode)
         activeReply = Reply(
             ttsLanguageCode: ttsLanguageCode,
-            speaker: voiceSettings.selectedVoiceName,
-            model: voiceSettings.model,
+            speaker: voice.speaker,
+            model: voice.model,
             callbacks: callbacks
         )
     }

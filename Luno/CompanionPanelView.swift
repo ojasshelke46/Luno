@@ -578,7 +578,7 @@ struct CompanionPanelView: View {
                 }
             )) {
                 ForEach(companionManager.voiceSettings.availableVoiceNames, id: \.self) { speaker in
-                    Text(speaker.capitalized).tag(speaker)
+                    Text(SarvamVoiceCatalog.displayName(forSpeaker: speaker)).tag(speaker)
                 }
             }
             .pickerStyle(.menu)
