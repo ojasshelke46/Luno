@@ -33,10 +33,20 @@ struct ChatMessage: Identifiable, Equatable {
         /// Files a helper made.
         var files: [String] = []
         var report: String?
+        /// Actions Luno took on the Mac, in order (thumbnails are `.step` attachments).
+        var steps: [StepLog]?
+    }
+
+    struct StepLog: Codable, Equatable {
+        let number: Int
+        /// "clicked Send", "typed 24 characters".
+        let summary: String
+        let succeeded: Bool
     }
 
     struct Attachment: Identifiable, Equatable {
-        enum Kind: String { case screenshot, image, file }
+        /// `step`: a computer-control thumbnail; `path` is "3:before" or "3:after".
+        enum Kind: String { case screenshot, image, file, step }
         let id: String
         let kind: Kind
         let path: String?
@@ -203,6 +213,26 @@ final class ChatStore: ObservableObject {
                       attachments: screenshots.map { (.screenshot, nil, $0) }, at: time)
         insertMessage(chatID: chatID, role: .assistant, source: source, text: answer,
                       extras: .init(chips: chips, card: card), attachments: [], at: time.addingTimeInterval(0.001))
+        touch(chatID, at: time)
+    }
+
+    /// A task Luno did on the Mac: the request, what it said, and each action
+    /// as a chip with small before/after screenshots (already shielded).
+    func recordComputerTask(goal: String, source: ChatMessage.Source, answer: String, steps: [ComputerStepRecord],
+                            thumbnails: [Int: (before: Data?, after: Data?)], into requestedChatID: String? = nil) {
+        let kind: ChatSummary.Kind = source == .typed ? .typed : .voice
+        let chatID = requestedChatID ?? activeChatID(kind: kind, firstText: goal)
+        let time = now()
+        insertMessage(chatID: chatID, role: .user, source: source, text: goal, extras: .init(), attachments: [], at: time)
+        var attachments: [(ChatMessage.Attachment.Kind, String?, Data?)] = []
+        for step in steps {
+            if let before = thumbnails[step.number]?.before { attachments.append((.step, "\(step.number):before", before)) }
+            if let after = thumbnails[step.number]?.after { attachments.append((.step, "\(step.number):after", after)) }
+        }
+        let logs = steps.map { ChatMessage.StepLog(number: $0.number, summary: $0.summary, succeeded: $0.succeeded) }
+        insertMessage(chatID: chatID, role: .assistant, source: source, text: answer,
+                      extras: .init(chips: ["did \(steps.count) step\(steps.count == 1 ? "" : "s")"], steps: logs),
+                      attachments: attachments, at: time.addingTimeInterval(0.001))
         touch(chatID, at: time)
     }
 

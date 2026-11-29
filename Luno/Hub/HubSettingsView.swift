@@ -14,7 +14,7 @@ import SwiftUI
 
 enum HubSettingsSection: String, CaseIterable, Identifiable {
     case account, usage, general, language, invite
-    case voice, microphone, dictation, shortcuts, cursor, brain, memory, privacy
+    case voice, microphone, dictation, shortcuts, cursor, computer, brain, memory, privacy
     case integrations, routines, lessons
 
     var id: String { rawValue }
@@ -31,6 +31,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .dictation: "Dictation"
         case .shortcuts: "Shortcuts"
         case .cursor: "Cursor"
+        case .computer: "Computer Control"
         case .brain: "Brain"
         case .memory: "Memory"
         case .privacy: "Privacy"
@@ -52,6 +53,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .dictation: "text.cursor"
         case .shortcuts: "command"
         case .cursor: "cursorarrow"
+        case .computer: "cursorarrow.motionlines"
         case .brain: "brain"
         case .memory: "brain.head.profile"
         case .privacy: "eye.slash"
@@ -63,7 +65,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
 
     static let groups: [(String, [HubSettingsSection])] = [
         ("Account", [.account, .usage, .general, .language, .invite]),
-        ("Luno", [.voice, .microphone, .dictation, .shortcuts, .cursor, .brain, .memory, .privacy]),
+        ("Luno", [.voice, .microphone, .dictation, .shortcuts, .cursor, .computer, .brain, .memory, .privacy]),
         ("Work", [.integrations, .routines, .lessons]),
     ]
 
@@ -160,6 +162,7 @@ struct HubSettingsView: View {
         case .dictation: DictationSettingsPage(manager: manager)
         case .shortcuts: ShortcutsSettingsPage()
         case .cursor: CursorSettingsPage(manager: manager)
+        case .computer: ComputerControlSettingsPage()
         case .brain: BrainSettingsPage(manager: manager)
         case .memory:
             if let memories = manager.memoryStore { MemorySettingsView(memories: memories, chats: manager.chatStore) }
@@ -695,6 +698,45 @@ private struct CursorSettingsPage: View {
                 Spacer()
                 LunoMascotView(state: .idle, size: CGFloat(settings.mascotSize) * 2)
                 Spacer()
+            }
+        }
+    }
+}
+
+// MARK: - Computer control
+
+private struct ComputerControlSettingsPage: View {
+    @ObservedObject private var settings = LunoSettings.shared
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        SettingsPage(title: "Computer Control",
+                     subtitle: "Ask Luno to do things on your Mac (\u{201C}open WhatsApp and send Rahul I'm on my way\u{201D}) and it works step by step while you watch.") {
+            LunoCard {
+                VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                    SettingRow(title: "Most steps per task", detail: "Luno stops and tells you how far it got.") {
+                        Stepper("\(settings.computerMaxSteps) steps", value: $settings.computerMaxSteps, in: 5...100, step: 5)
+                            .lunoText(.callout).foregroundStyle(palette.text)
+                    }
+                    SettingRow(title: "Longest a task may run") {
+                        Stepper("\(Int(settings.computerTimeLimitMinutes)) min", value: $settings.computerTimeLimitMinutes, in: 1...15, step: 1)
+                            .lunoText(.callout).foregroundStyle(palette.text)
+                    }
+                }
+            }
+            LunoCard {
+                VStack(alignment: .leading, spacing: LunoDS.Spacing.xs) {
+                    HStack(spacing: LunoDS.Spacing.sm) {
+                        SubagentMascotView(kind: .operator, size: 40, frozenTime: 0.5)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("You're always in charge").lunoText(.headline).foregroundStyle(palette.text)
+                            Text("A red border shows while Luno is driving. Press Escape, press the talk shortcut, or just move your mouse and Luno stops at once, then tells you what it finished.")
+                                .lunoText(.callout).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Text("Luno asks before it sends, submits, deletes, buys, shares or runs commands. It never types passwords or codes and never uses banking or payment apps.")
+                        .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

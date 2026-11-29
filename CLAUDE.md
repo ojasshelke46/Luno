@@ -223,6 +223,43 @@ These rules apply to every change, by every agent, in every session.
   speaks a one-line result and records it in the chat. Questions ("how do
   I…"), long requests and anything that sends or shares go to the brain
   instead.
+- **Agent loop** (`ComputerTaskRunner`): `ComputerTaskTrigger` recognises
+  imperative requests ("open WhatsApp and send…", "click Export…"). It runs
+  after the walkthrough route and also for typed hub questions. When the hub
+  is in front, Luno folds it and deactivates first, so the planner never
+  reads Luno. Each step:
+  - shielded screenshots plus the AX summary go to `brainRouter.complete`,
+    using `plannerInstructions` and plain-text replies with the same
+    failover. The fast lane is the Worker "voice" lane at low effort; the
+    slow lane (multi-step goals) is the default Worker model at medium effort.
+  - `ComputerPlanner.parse` turns the reply into one action and converts
+    pixel coordinates via `CaptureGeometry`. An invalid reply is sent back
+    with its error; three in a row fail the task.
+  - each failed step is counted once. After a failure the planner must try
+    another approach; after a second, Luno asks and the spoken or typed
+    answer is fed back.
+  - a `risk` other than `none` waits for `confirm` (by default, asked aloud);
+    `credentials` always fails.
+  - limits: `LunoSettings.computerMaxSteps` (40) and
+    `computerTimeLimitMinutes` (3), from Settings → Computer Control. A
+    watchdog cancels the task at the time limit.
+  - every step is marked on the turn timer (`computer_*` stages).
+  The report says what was finished and what wasn't. It lands in the chat as
+  `Extras.steps` plus `.step` attachments (before and after thumbnails).
+  `ClaudeComputerToolAdapter` and `GeminiComputerUseAdapter` map native
+  computer-use calls onto the same actions. They are tested but not live,
+  because the Worker doesn't forward tools yet.
+- **Take-over mode and kill switch:**
+  - `TakeOverOverlay` draws a red 8 pt border with a hard ink shadow on every
+    display, plus the Operator mascot on a driving cursor at the last action
+    point. The windows are click-through and left out of screenshots.
+  - the notch shows `.driving` ("Luno is driving · Step 3, typing the
+    message · esc to stop").
+  - `KillSwitchMonitor` is a listen-only tap. It stops the task on real
+    Escape, typing, clicks, scrolls or 6 pt of pointer travel within 300 ms;
+    the talk shortcut stops it too. It ignores events carrying
+    `ComputerController.eventTag` or posted by Luno's own process ID. It
+    rests while Luno waits for an answer, when global Escape still cancels.
 - **Chat history and storage** (`Luno/Hub/`): every voice turn, typed hub
   question and helper result is saved into the current chat in
   `~/Library/Application Support/Luno/luno.db` (built-in SQLite, no
@@ -385,6 +422,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/SystemControls.swift` | ~485 | Runs each command; AppleScript, process and Shortcuts runners; the Luno Helper shortcut builder. |
 | `Luno/ComputerControl/DisplayBrightness.swift` | ~275 | DisplayServices, DDC/CI packets over IOAVService, brightness and media key events. |
 | `Luno/ComputerControl/SystemVolume.swift` | ~85 | Core Audio output volume and mute. |
+| `Luno/ComputerControl/ComputerPlanner.swift` | ~330 | Planner instructions, JSON schema and parser, step input, `CaptureGeometry`, lanes, `ComputerTaskTrigger`. |
+| `Luno/ComputerControl/ComputerTaskRunner.swift` | ~400 | The observe → decide → act → check loop, limits, asking, risk gate, report and closing line. |
+| `Luno/ComputerControl/ComputerUseAdapters.swift` | ~150 | Claude computer tool and Gemini computer-use calls → `ComputerAction`s. |
+| `Luno/ComputerControl/KillSwitchMonitor.swift` | ~130 | Listen-only tap that tells the user's input from Luno's and stops a task. |
+| `Luno/ComputerControl/TakeOverOverlay.swift` | ~150 | Red border with hard shadow on every display and the Operator driving cursor. |
+| `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner, including the kill switch tripped by another process. |
 | `scripts/test-system-controls.sh` + `scripts/system-e2e/` | | Real volume, mute and brightness changes, all restored; Shortcuts signing; timeouts; Settings pane ids (`--all` flips dark mode). |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |
@@ -512,6 +555,7 @@ open Luno.xcodeproj
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
 - Computer control: `scripts/test-computer.sh` (takes focus for ~20 s; don't use the mouse meanwhile).
 - System controls: `scripts/test-system-controls.sh` (changes volume and brightness for a moment, then restores them).
+- Agent loop: `scripts/test-agent-loop.sh` (drives a bench window and posts input from a second process for ~20 s; don't touch the Mac).
 - Notch Hub: `scripts/test-notch.sh` (`--record` after an intended visual change).
 - Motion CPU budget (idle cursor mascot under 2%): `scripts/test-motion-perf.sh`.
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.

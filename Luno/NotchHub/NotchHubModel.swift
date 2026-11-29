@@ -20,6 +20,16 @@ final class NotchHubModel: ObservableObject {
         case expanded
         /// A small card under the notch: a helper finished.
         case notice
+        /// Luno is controlling the Mac: what it's doing, and how to stop it.
+        case driving
+    }
+
+    /// "Luno is driving: step 3, typing the message".
+    struct Driving: Equatable {
+        let step: Int
+        let activity: String
+        /// A risky step or a question waits for the user.
+        var isWaiting = false
     }
 
     /// "Laptop comparison is ready" (or couldn't finish).
@@ -71,6 +81,7 @@ final class NotchHubModel: ObservableObject {
     /// A job just finished: the collapsed pill flashes a green check.
     @Published var showsFinishedFlash = false
     @Published var notice: Notice?
+    @Published var driving: Driving?
     /// A macOS Focus is on: notices become a small dot on the pill.
     @Published var isFocusOn = false
     /// Bumped when a helper launches: the main Luno does a little split squish.

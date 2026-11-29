@@ -69,6 +69,8 @@ nonisolated enum ComputerAction: Equatable, Sendable {
     case readScreen
     /// Brightness, volume, dark mode, Wi‑Fi and the rest, by direct API.
     case system(SystemCommand)
+    /// Waits a fixed time (a page loading with nothing specific to wait for).
+    case pause(seconds: Double)
 
     /// Short name used in logs and the action schema.
     var name: String {
@@ -89,6 +91,7 @@ nonisolated enum ComputerAction: Equatable, Sendable {
         case .waitFor: "wait_for"
         case .readScreen: "read_screen"
         case .system(let command): command.name
+        case .pause: "wait"
         }
     }
 }

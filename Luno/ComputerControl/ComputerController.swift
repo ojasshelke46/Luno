@@ -232,7 +232,7 @@ actor ComputerController {
         case .readScreen:
             let summary = try await readScreen()
             return ComputerActionResult(succeeded: true, summary: "read \(summary.appName)", detail: summary.text, route: .none)
-        case .openApp, .quitApp, .focusApp, .openURL, .system:
+        case .openApp, .quitApp, .focusApp, .openURL, .system, .pause:
             return .failed("\(action.name) runs in ComputerSession")
         }
     }

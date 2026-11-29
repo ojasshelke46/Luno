@@ -98,6 +98,7 @@ struct NotchHubHarness {
             ("notch-notice", sampleModel { $0.mode = .notice; $0.notice = .init(jobID: "c", title: "Three laptops under 80k", helper: .research, succeeded: true) },
              CGSize(width: 480, height: 150)),
             ("notch-needs-you", sampleModel { $0.jobs = [sampleJobs[0]] }, CGSize(width: 320, height: 60)),
+            ("notch-driving", sampleModel { $0.mode = .driving; $0.driving = .init(step: 3, activity: "typing the message") }, CGSize(width: 480, height: 130)),
             ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
             ("notch-settings-general", sampleModel { $0.mode = .expanded; $0.tab = .settings; $0.settingsSection = .general; $0.companionManager = snapshotManager },
              CGSize(width: 800, height: 600)),

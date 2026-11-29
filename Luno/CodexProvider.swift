@@ -140,7 +140,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
             let task = Task {
                 do {
                     let thread: String
-                    if request.isDictationCleanup {
+                    if request.usesCustomInstructions {
                         thread = try await prepareThread(instructions: request.instructions)
                     } else {
                         let preparation = preparation()
@@ -167,7 +167,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
                     // cleanup has a turn ID to interrupt on the server.
                     let start = Task {
                         onSend(displayName, request)
-                        let result = try await server.request("turn/start", ["threadId": thread, "effort": "low", "input": input(for: request)])
+                        let result = try await server.request("turn/start", ["threadId": thread, "effort": request.effort, "input": input(for: request)])
                         return (result["turn"] as? [String: Any])?["id"] as? String
                     }
                     let startedTurn = try await start.value

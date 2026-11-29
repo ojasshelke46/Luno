@@ -43,6 +43,10 @@ final class LunoTurnTimer {
         case agentLaunched = "agent_launched"
         case systemCommand = "system_command"
         case systemCommandDone = "system_command_done"
+        case computerTaskStarted = "computer_task_started"
+        case computerStepPlanned = "computer_step_planned"
+        case computerStepActed = "computer_step_acted"
+        case computerTaskFinished = "computer_task_finished"
         case turnCancelled = "turn_cancelled"
         case turnFailed = "turn_failed"
     }

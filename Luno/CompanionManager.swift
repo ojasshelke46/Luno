@@ -145,7 +145,11 @@ final class CompanionManager: ObservableObject {
         globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
         globalPushToTalkShortcutMonitor.onOpenHub = { NotificationCenter.default.post(name: .lunoOpenHub, object: nil) }
         observeSettings()
-        globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.screenDrawings.clear() }
+        globalPushToTalkShortcutMonitor.onEscape = { [weak self] in
+            self?.screenDrawings.clear()
+            // While Luno waits for an answer the kill switch rests; Escape still cancels.
+            if self?.computerTasks.isActive == true { self?.computerTasks.stop(.escape) }
+        }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
         _ = walkthroughStepCard
@@ -262,8 +266,14 @@ final class CompanionManager: ObservableObject {
     private var routineScheduler: RoutineScheduler?
     let lessonLibrary = LessonPackLibrary()
     let usageCounter = UsageCounter()
+    /// Controls the Mac: actions, system controls, the agent loop and take-over mode.
+    let computerSession = ComputerSession()
     /// Brightness, volume, dark mode and the other direct controls (no brain call).
-    let systemControls = SystemControls()
+    var systemControls: SystemControls { computerSession.systemControls }
+    lazy var computerTasks: ComputerTaskRunner = makeComputerTaskRunner()
+    private let takeOverOverlay = TakeOverOverlay()
+    /// The request that started the running computer task, for the chat.
+    private var computerTaskOrigin: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)?
     /// Chat history in luno.db; nil if the database can't open (Luno still works).
     lazy var chatStore: ChatStore? = {
         // Only the real app uses the Keychain key and Application Support.
@@ -640,7 +650,9 @@ final class CompanionManager: ObservableObject {
     func askTyped(_ text: String, speak: Bool, attachment: TypedAttachment = .none, chatID: String? = nil) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
+        if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
         if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { return }
+        if attachment == .none, routeComputerTask(question, source: .typed, chatID: chatID) { return }
         var prompt = question
         if case .file(let url) = attachment {
             let contents = (try? String(contentsOf: url, encoding: .utf8)).map { String($0.prefix(20_000)) }
@@ -692,6 +704,8 @@ final class CompanionManager: ObservableObject {
     private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition, dictating: Bool = false) {
         switch transition {
         case .pressed:
+            // The talk shortcut is a kill switch while Luno drives (not while it waits for an answer).
+            if computerTasks.status.isDriving { computerTasks.stop(.hotkey) }
             guard activeShortcutIsDictation == nil, !buddyDictationManager.isDictationInProgress else { return }
             // Settings → Dictation: apps where the dictation shortcut stays off.
             if dictating, let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, LunoSettings.shared.dictationBlockedApps.contains(app) {
@@ -763,10 +777,17 @@ final class CompanionManager: ObservableObject {
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
                         if let screens {
                             // Questions only: dictation never becomes a lesson command or a job.
+                            // Luno asked something mid-task: this is the answer.
+                            if self.computerTasks.isWaitingForUser, self.computerTasks.answer(finalTranscript) {
+                                self.captureTask = nil
+                                self.voiceState = .idle
+                                return
+                            }
                             if self.routeMemoryCommand(finalTranscript) { return }
                             if self.routeSystemCommand(finalTranscript, source: .voice) { return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { return }
                             if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
+                            if self.routeComputerTask(finalTranscript, source: .voice) { return }
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                         } else if let destination {
                             queueDictation(finalTranscript, destination: destination, clean: shouldClean, timer: turnTimer)
@@ -1451,5 +1472,66 @@ extension CompanionManager {
     static func sentenceCase(_ text: String) -> String {
         guard let first = text.first else { return text }
         return first.uppercased() + text.dropFirst()
+    }
+}
+
+// MARK: - Computer control
+
+extension CompanionManager {
+    func makeComputerTaskRunner() -> ComputerTaskRunner {
+        let runner = ComputerTaskRunner(session: computerSession) { [weak self] request in
+            guard let self else { throw CancellationError() }
+            return try await self.brainRouter.complete(request)
+        }
+        runner.onSpeak = { [weak self] line in self?.speakWhenFree(line) }
+        runner.onMark = { [weak self] stage, detail in self?.computerTaskOrigin?.timer?.mark(stage, detail: detail) }
+        runner.onFinish = { [weak self] report in self?.computerTaskFinished(report) }
+        takeOverOverlay.follow(runner)
+        return runner
+    }
+
+    /// "Open WhatsApp and send Rahul …", "scroll to the bottom", "click Export":
+    /// Luno does it, step by step, while the user can stop it any time.
+    func routeComputerTask(_ transcript: String, source: ChatMessage.Source, chatID: String? = nil) -> Bool {
+        guard ComputerTaskTrigger.isTask(transcript) else { return false }
+        captureTask?.cancel()
+        captureTask = nil
+        voiceState = .idle
+        guard AXIsProcessTrusted() else {
+            speakWhenFree("To do that I need Accessibility access. Turn on Luno in System Settings, Privacy and Security, Accessibility.")
+            return true
+        }
+        guard !computerTasks.isActive else {
+            speakWhenFree("I'm still working on the last task. Press Escape to stop it.")
+            return true
+        }
+        computerTaskOrigin = (transcript, source, chatID, currentTurnTimer)
+        guard NSRunningApplication.current.isActive else {
+            computerTasks.start(goal: transcript)
+            return true
+        }
+        // Typed in the hub: Luno's own window is in front. Fold it away and
+        // give focus back to the user's app before the first look.
+        NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        NSApp.deactivate()
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            computerTasks.start(goal: transcript)
+        }
+        return true
+    }
+
+    private func computerTaskFinished(_ report: ComputerTaskRunner.Report) {
+        let origin = computerTaskOrigin
+        computerTaskOrigin = nil
+        speakWhenFree(report.spoken)
+        chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
+                                      steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID)
+        switch report.outcome {
+        case .done: break
+        case .stopped: toasts.show(.info, "Stopped", detail: report.spoken)
+        default: toasts.show(.error, "Couldn't finish", detail: report.spoken)
+        }
     }
 }

@@ -34,6 +34,14 @@ final class ComputerSession {
         case .focusApp(let name): result = await focusApp(name)
         case .openURL(let text): result = await openURL(text)
         case .system(let command): result = await systemControls.perform(command)
+        case .pause(let seconds):
+            let clamped = min(max(seconds, 0.1), 10)
+            do {
+                try await Task.sleep(for: .milliseconds(Int(clamped * 1000)))
+                result = ComputerActionResult(succeeded: true, summary: "waited \(clamped < 1 ? "a moment" : "\(Int(clamped.rounded())) s")")
+            } catch {
+                result = .failed("stopped")
+            }
         default: result = await controller.perform(action)
         }
         var screenshots: [CompanionScreenCapture] = []

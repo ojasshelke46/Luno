@@ -330,6 +330,9 @@ private struct ChatMessageView: View {
                                 }
                             }
                         }
+                        if let steps = message.extras.steps, !steps.isEmpty {
+                            ChatStepList(steps: steps, attachments: message.attachments.filter { $0.kind == .step })
+                        }
                         if let card = message.extras.card {
                             CardBlocksView(blocks: CardBlock.parse(card))
                         }
@@ -343,6 +346,46 @@ private struct ChatMessageView: View {
                     Spacer(minLength: 40)
                 }
             }
+        }
+    }
+}
+
+/// Each action Luno took on the Mac, with before/after thumbnails (hover to enlarge).
+private struct ChatStepList: View {
+    let steps: [ChatMessage.StepLog]
+    let attachments: [ChatMessage.Attachment]
+    @State private var expanded = false
+    @Environment(\.lunoPalette) private var palette
+
+    private var visibleSteps: [ChatMessage.StepLog] { expanded || steps.count <= 4 ? steps : Array(steps.suffix(4)) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.xxs) {
+            if steps.count > 4 {
+                Button(expanded ? "Show fewer" : "Show all \(steps.count) steps") { withAnimation(LunoDS.Motion.stateChange) { expanded.toggle() } }
+                    .buttonStyle(.plain).lunoText(.caption).foregroundStyle(palette.secondaryText).lunoPointerCursor()
+            }
+            ForEach(visibleSteps, id: \.number) { step in
+                HStack(spacing: LunoDS.Spacing.xs) {
+                    LunoChip(title: "\(step.number). \(step.summary)", systemImage: step.succeeded ? "cursorarrow.click.2" : "exclamationmark.triangle",
+                             fill: step.succeeded ? LunoDS.Colors.lime : LunoDS.Colors.errorRed)
+                    Spacer(minLength: 0)
+                    thumbnail(step.number, "before")
+                    Image(systemName: "arrow.right").font(LunoDS.bodyFont(size: 9, weight: .bold)).foregroundStyle(palette.secondaryText)
+                    thumbnail(step.number, "after")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func thumbnail(_ number: Int, _ moment: String) -> some View {
+        if let data = attachments.first(where: { $0.path == "\(number):\(moment)" })?.thumbnail, let image = NSImage(data: data) {
+            Image(nsImage: image).resizable().scaledToFill().frame(width: 54, height: 34)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(palette.line, lineWidth: 1.5))
+                .lunoTooltip(moment == "before" ? "Before step \(number)" : "After step \(number)")
+        } else {
+            RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(palette.line.opacity(0.3), lineWidth: 1.5).frame(width: 54, height: 34)
         }
     }
 }

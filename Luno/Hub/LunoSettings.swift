@@ -113,6 +113,8 @@ final class LunoSettings: ObservableObject {
         showInMenuBar = defaults.object(forKey: "showInMenuBar") as? Bool ?? true
         hoverToExpandNotch = defaults.object(forKey: "hoverToExpandNotch") as? Bool ?? true
         notchAutoCollapseSeconds = defaults.object(forKey: "notchAutoCollapseSeconds") as? Double ?? 8
+        computerMaxSteps = min(max(defaults.object(forKey: "computerMaxSteps") as? Int ?? 40, 5), 100)
+        computerTimeLimitMinutes = min(max(defaults.object(forKey: "computerTimeLimitMinutes") as? Double ?? 3, 1), 15)
         spokenLanguage = defaults.string(forKey: "spokenLanguage") ?? "auto"
         voicePace = defaults.object(forKey: "voicePace") as? Double ?? 1.0
         speakTypedAnswers = defaults.object(forKey: "hubSpeakAnswers") as? Bool ?? false
@@ -139,6 +141,12 @@ final class LunoSettings: ObservableObject {
     @Published var showInMenuBar: Bool { didSet { defaults.set(showInMenuBar, forKey: "showInMenuBar") } }
     @Published var hoverToExpandNotch: Bool { didSet { defaults.set(hoverToExpandNotch, forKey: "hoverToExpandNotch") } }
     @Published var notchAutoCollapseSeconds: Double { didSet { defaults.set(notchAutoCollapseSeconds, forKey: "notchAutoCollapseSeconds") } }
+
+    // MARK: Computer control
+    /// Most actions one task may take (5–100).
+    @Published var computerMaxSteps: Int { didSet { defaults.set(computerMaxSteps, forKey: "computerMaxSteps") } }
+    /// Longest one task may run, in minutes (1–15).
+    @Published var computerTimeLimitMinutes: Double { didSet { defaults.set(computerTimeLimitMinutes, forKey: "computerTimeLimitMinutes") } }
 
     /// The palette for the current theme (System follows macOS).
     var palette: LunoPalette {
@@ -224,6 +232,8 @@ extension Notification.Name {
     static let lunoOpenHub = Notification.Name("lunoOpenHub")
     /// Opens the hub's Settings (object: the section's raw value).
     static let lunoOpenSettings = Notification.Name("lunoOpenSettings")
+    /// Folds the hub away (Luno is about to drive the Mac).
+    static let lunoCollapseHub = Notification.Name("lunoCollapseHub")
 }
 
 /// Applies the chosen theme (Settings → General) and follows changes.

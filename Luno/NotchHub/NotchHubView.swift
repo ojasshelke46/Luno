@@ -22,6 +22,7 @@ struct NotchHubRootView: View {
             return CGSize(width: model.notchSize.width + wings, height: model.notchSize.height)
         case .peek: return NotchGeometry.peekSize
         case .notice: return NotchGeometry.noticeSize
+        case .driving: return NotchGeometry.drivingSize
         case .expanded: return model.hubSize
         }
     }
@@ -68,6 +69,10 @@ struct NotchHubRootView: View {
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.12)))
         } else if model.mode == .notice, let notice = model.notice {
             NotchNoticeContent(notice: notice, model: model)
+                .padding(.top, model.notchSize.height)
+                .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
+        } else if model.mode == .driving, let driving = model.driving {
+            NotchDrivingContent(driving: driving)
                 .padding(.top, model.notchSize.height)
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
         } else if model.mode == .peek {
@@ -542,6 +547,32 @@ private struct NotchNeedsYouPulse: View {
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { bright = true }
             }
             .allowsHitTesting(false)
+    }
+}
+
+/// "Luno is driving: step 3, typing the message", and how to stop it.
+private struct NotchDrivingContent: View {
+    let driving: NotchHubModel.Driving
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: LunoDS.Spacing.sm) {
+            SubagentMascotView(kind: .operator, phase: driving.isWaiting ? .needsYou : .working, size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(driving.isWaiting ? "Luno needs you" : "Luno is driving").lunoText(.headline).foregroundStyle(palette.text)
+                Text(driving.isWaiting ? driving.activity : "Step \(driving.step), \(driving.activity)")
+                    .lunoText(.callout).foregroundStyle(palette.secondaryText).lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(LunoDS.Motion.stateChange, value: driving)
+            }
+            Spacer(minLength: LunoDS.Spacing.xs)
+            if !driving.isWaiting {
+                LunoChip(title: "esc to stop", systemImage: "escape", fill: SubagentKind.operator.color)
+            }
+        }
+        .padding(.horizontal, LunoDS.Spacing.md)
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 

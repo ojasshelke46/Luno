@@ -57,7 +57,9 @@ struct BedrockClaudeProvider: WorkerBrainProvider {
         }
         content.append(["type": "text", "text": request.question])
         messages.append(["role": "user", "content": content])
-        return ["system": request.instructions, "messages": messages, "max_tokens": 1536, "effort": "low", "lane": "voice"]
+        var body: [String: Any] = ["system": request.instructions, "messages": messages, "max_tokens": 1536, "effort": request.effort]
+        if let lane = request.workerLane { body["lane"] = lane }
+        return body
     }
 
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool) {

@@ -63,6 +63,9 @@ final class NotchHubController {
                 if self.model.mode == .expanded { self.collapse() } else { self.expand(.request) }
             }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: .lunoCollapseHub)
+            .sink { [weak self] _ in self?.collapse() }
+            .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .lunoOpenSettings)
             .sink { [weak self] notification in
                 guard let self else { return }
@@ -146,6 +149,8 @@ final class NotchHubController {
 
     private func peek() {
         if model.mode == .notice { noticeTask?.cancel(); model.mode = .collapsed }
+        // Answering Luno's question mid-task: the transcript takes the chip's place.
+        if model.mode == .driving { model.mode = .collapsed }
         guard model.mode == .collapsed, !model.isPoppedOut else { return }
         shrinkTask?.cancel()
         setWindowFrame(for: .peek)
@@ -155,6 +160,10 @@ final class NotchHubController {
     private func endPeek() {
         guard model.mode == .peek else { return }
         model.mode = .collapsed
+        if let driving = model.driving {
+            setDriving(driving)
+            return
+        }
         shrinkWindowAfterAnimation()
     }
 
@@ -223,6 +232,7 @@ final class NotchHubController {
         case .collapsed: frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info)
         case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
         case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
+        case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize, notch: notch, screen: info)
         case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
         }
         window.setFrame(frame, display: true, animate: false)
@@ -334,7 +344,33 @@ final class NotchHubController {
         }
     }
 
+    /// Shows or clears the driving chip (the expanded or popped-out hub keeps its place).
+    func setDriving(_ driving: NotchHubModel.Driving?) {
+        model.driving = driving
+        if driving != nil {
+            if model.mode == .notice { noticeTask?.cancel() }
+            guard model.mode == .collapsed || model.mode == .notice || model.mode == .peek, !model.isPoppedOut else { return }
+            shrinkTask?.cancel()
+            setWindowFrame(for: .driving)
+            model.mode = .driving
+        } else if model.mode == .driving {
+            model.mode = .collapsed
+            shrinkWindowAfterAnimation()
+        }
+    }
+
     private func observeCompanion() {
+        companionManager.computerTasks.$status
+            .removeDuplicates()
+            .sink { [weak self] status in
+                switch status {
+                case .idle: self?.setDriving(nil)
+                case .running(let step, let activity): self?.setDriving(.init(step: step, activity: activity))
+                case .confirming(let activity): self?.setDriving(.init(step: 0, activity: "Waiting for your OK: \(activity)", isWaiting: true))
+                case .waitingForAnswer(let question): self?.setDriving(.init(step: 0, activity: question, isWaiting: true))
+                }
+            }
+            .store(in: &cancellables)
         focus.$isFocused
             .removeDuplicates()
             .sink { [weak self] focused in self?.model.isFocusOn = focused }

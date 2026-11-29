@@ -46,6 +46,7 @@ nonisolated enum NotchGeometry {
     static let minimumHubSize = CGSize(width: 600, height: 440)
     static let peekSize = CGSize(width: 460, height: 112)
     static let noticeSize = CGSize(width: 460, height: 108)
+    static let drivingSize = CGSize(width: 440, height: 84)
     /// Room for the hard shadow and the spring's overshoot around the panel.
     static let windowMargin: CGFloat = 16
 

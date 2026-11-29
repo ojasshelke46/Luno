@@ -351,6 +351,35 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   3. If you have an external monitor, try "brightness 40%".
   4. Take a screenshot from Luno (the terminal can't, because it has no Screen Recording permission).
 
+### Computer control, step 3: the agent loop, take-over mode and the kill switch
+
+- **Luno does it.** Ask "open WhatsApp and send Rahul reaching in 10 mins", "scroll to the bottom", "click Export, choose PDF and save it to Desktop", by voice or typed in the hub. Each step:
+  - the brain sees the goal, what's been done, the front window's Accessibility elements and shielded screenshots
+  - it returns one JSON action
+  - Luno does it, waits for the screen to settle, and the next look checks that it worked
+  Questions and "show me how" still go to answers and walkthroughs.
+- **Fast and slow lanes:** quick single steps use the fast model at low effort; multi-step goals use the stronger model at medium effort, with the same failover.
+- **When something fails:** Luno tries a different approach once, then asks you ("I tried twice but couldn't get past…") and continues with your answer. An invalid reply from the brain is sent back with what was wrong.
+- **Risky steps wait for you.** If the planner marks a step as sending, submitting, deleting, buying, sharing, running a command or changing security settings, Luno asks first. Passwords and codes are always refused. Step 4 adds the confirm cards and code-enforced rules on top.
+- **Limits:** 40 steps and 3 minutes by default. Change them in Settings → Computer Control.
+- **Take-over mode:** while Luno drives, a thick red border with a hard shadow wraps every screen, the red Operator mascot rides a small cursor to wherever Luno acts, and the notch says "Luno is driving · Step 3, typing the message · esc to stop".
+- **Kill switch:** Escape, typing, a click, a scroll, moving the mouse or trackpad, or the talk shortcut stops Luno at once. Luno tells its own input apart by a tag on every event it posts and by its process ID. Afterwards it says what it finished and what it didn't: "Stopped because you moved the mouse. I opened WhatsApp and searched for Rahul. I didn't finish: …".
+- **Chat log:** each task is saved with every action as a chip and small before and after screenshots.
+- **Native computer-use tools:** adapters for Claude's computer tool and Gemini's computer-use model map their calls onto Luno's actions and are tested. They go live once the Worker forwards tool definitions (a Worker change plus a deploy, which I haven't done).
+- **Tested:**
+  - 81 unit checks: every action in the schema, pixel to point mapping on two displays, bad replies, prose and fences, the step input and the injection warning, lanes, task versus question, both adapters, kill switch decisions, closing lines, yes and no.
+  - `scripts/test-agent-loop.sh` runs the real loop against a bench app with a scripted planner. All 14 checks pass:
+    - finishing a task
+    - the take-over border showing, then hiding
+    - an invalid reply corrected
+    - fail, retry, then ask, and the answer used
+    - a "send" declined (nothing sent) and approved (sent once)
+    - the step and time limits
+    - the kill switch: mouse movement from another process stopped typing after 320 of 4,250 characters in 29 ms, and Escape stopped an 8 s wait in 6 ms
+  - The notch suite has a new `notch-driving` snapshot. Action layer, voice, agents, system controls, design lint and the Xcode build all pass.
+- **Fixed while testing:** a failed step was counted twice (its result, then the planner's check), so Luno asked without trying another approach. Failures now count once, and the question comes before the next plan.
+- **Please check on your Mac:** a real task with your ChatGPT plan, such as "open Notes and make a note called OJT". Then move the mouse halfway through to see the stop.
+
 ### Prompt 12B, step 2: the mascot
 
 - `LunoMascotView` is drawn in code (`Luno/LunoDS/LunoMascot.swift`): the ref-4 blob with its curling tail, a 3 pt outline, a hard shadow, pill eyes and no mouth. It goes from 16 pt (menu bar) to 160 pt (onboarding).

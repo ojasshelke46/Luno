@@ -24,9 +24,16 @@ loop and are filled in as those steps land.
 | "Brightness kam karo" | Brightness down one step. | ☐ |
 | "How do I turn on dark mode?" | Not done instantly: Luno explains or points (brain). | ☐ |
 
-## Agent tasks *(step 3+)*
+## Agent tasks (step 3)
 
-- "Open WhatsApp and send Mom 'on my way'"
-- "Scroll to the comments on this YouTube video"
-- "Export this Canva design as PDF"
-- "Open Finder, make a folder called OJT on Desktop"
+While Luno works: red border on every screen, the Operator cursor, and "Luno is driving" in the notch.
+
+| Say | Expect | Done |
+|-----|--------|------|
+| "Scroll to the comments on this YouTube video" | Scrolls until the comments show; "Done" line. | ☐ |
+| "Open Finder, make a folder called OJT on Desktop" | New folder "OJT" on the Desktop. | ☐ |
+| "Export this Canva design as PDF" | Share → Download → PDF; asks before anything it marks risky. | ☐ |
+| "Open WhatsApp and send Mom 'on my way'" | Asks before sending (step 4 shows a card). | ☐ |
+| Any task, then move the mouse | Stops at once; "Stopped because you moved the mouse. I … I didn't finish: …" | ☐ |
+| Any task, then press Escape | Same, "you pressed Escape". | ☐ |
+| Settings → Computer Control → 5 steps, then a long task | "I reached the 5-step limit…" | ☐ |
