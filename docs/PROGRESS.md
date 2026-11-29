@@ -135,6 +135,23 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - The mock brain pointing harness passes, and the unsigned Xcode build-for-testing succeeds.
 - **Not yet measured:** real hit rates. They need the 30 screenshots (`bench/pointing/capture.sh`).
 
+### Guided walkthroughs, lesson packs and tutorial export (with Codex)
+
+- **Coordination:** Claude Code merged Codex's drawing/cards branch with the pointing snap branch, proposed a split in [AI_DISCUSSION.md](../AI_DISCUSSION.md), and built the engine. Codex was busy with dictation and privacy, so it handed tutorial export back. Its privacy shield will cover walkthrough screenshots and brain requests when merged.
+- **Walkthrough mode:** a lesson pack, or a plan the brain writes from what's on screen, is shown one step at a time. Each step points, draws, speaks and shows a card with any text to type.
+- **Step checks:** after each step, a fresh screenshot goes to the fast voice lane with a strict DONE/NOT_DONE prompt.
+  - A check runs right away (the step may already be done), about a second after any click or key, and on a slow poll if the screen changed. An unchanged screen costs nothing.
+  - Done advances. A failed attempt gets a rephrased hint, at most 3 per step.
+- **Commands:** "next", "back", "stop", "repeat" and "save guide", in English and Hinglish/Hindi. Other questions are answered with the current step as context.
+- **Lesson packs:** JSON (title, goal, keywords, steps with instruction, target hint and check) loaded from `~/Library/Application Support/Luno/lessons`; the format is in [lesson-packs.md](lesson-packs.md). Three samples ship: Set up Git (9 steps), Your first VS Code project (8), Google Sheets basics (8). The panel lists them with Start/Stop.
+- **Tutorial export:** "save guide" or the panel button writes `~/Documents/Luno Guides/<title> <date>/` with a PDF (cover with the goal and step list, then one page per step) and self-contained HTML. Each step is the screenshot with a ring and arrow on the control Luno pointed at, the brain's drawings, a numbered badge, the instruction and what Luno said.
+- **Tested:**
+  - 35 walkthrough unit checks pass.
+  - The unsigned Xcode build-for-testing succeeds.
+  - `scripts/test-walkthrough.sh` runs the real manager, session, system voice, pointing and exporter on a rendered Terminal. All 9 Git steps were confirmed by screenshot checks, a typo on step 4 was caught and rephrased, "go back" worked, and save guide produced a 10-page PDF and HTML with 9 inlined images, in 64 s.
+LIVE_RESULTS_PLACEHOLDER
+- **Not yet done:** your own run of the Git pack in the real Terminal, and the VS Code and Sheets packs on real apps.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

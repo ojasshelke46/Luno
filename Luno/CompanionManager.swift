@@ -605,6 +605,7 @@ final class CompanionManager: ObservableObject {
         screens: Task<[CompanionScreenCapture], Error>,
         brainPrompt: String? = nil,
         recordsHistory: Bool = true,
+        fallbackSpokenText: String? = nil,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
         currentResponseTask?.cancel()
@@ -728,7 +729,8 @@ final class CompanionManager: ObservableObject {
                 turnTimer.mark(.turnFailed, detail: error.localizedDescription)
                 print("⚠️ Companion response error: \(error)")
                 beginSpeech()
-                speechOutput.enqueue("Sorry, I couldn't get an answer just now.")
+                // A walkthrough step still has its written instruction to say.
+                speechOutput.enqueue(fallbackSpokenText ?? "Sorry, I couldn't get an answer just now.")
                 speechOutput.finishText()
             }
 
@@ -922,7 +924,7 @@ extension CompanionManager: WalkthroughHost {
         return (reply.fullReplyText, card)
     }
 
-    func walkthroughPresent(prompt: String, screens: [CompanionScreenCapture], stepLabel: String) async -> WalkthroughPresentation? {
+    func walkthroughPresent(prompt: String, screens: [CompanionScreenCapture], stepLabel: String, fallbackInstruction: String) async -> WalkthroughPresentation? {
         if !isLunoCursorEnabled && !isOverlayVisible {
             overlayWindowManager.hasShownOverlayBefore = true
             overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
@@ -939,7 +941,8 @@ extension CompanionManager: WalkthroughHost {
         turnTimer.mark(.screenshotsCaptured, detail: "\(screens.count) screen(s)")
         let screensTask = Task<[CompanionScreenCapture], Error> { screens }
         let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<VoiceTurnOutcome?, Never>) in
-            sendTranscriptToBrainWithScreenshot(transcript: stepLabel, screens: screensTask, brainPrompt: prompt, recordsHistory: false) { outcome in
+            sendTranscriptToBrainWithScreenshot(transcript: stepLabel, screens: screensTask, brainPrompt: prompt, recordsHistory: false,
+                                                fallbackSpokenText: fallbackInstruction) { outcome in
                 continuation.resume(returning: outcome)
             }
         }

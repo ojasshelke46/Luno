@@ -15,6 +15,7 @@
 //
 
 import AppKit
+import Combine
 import ImageIO
 import os
 
@@ -37,7 +38,8 @@ protocol WalkthroughHost: AnyObject {
     func walkthroughAskSilently(_ prompt: String, screens: [CompanionScreenCapture]) async throws -> (spoken: String, card: String?)
     /// A full voice turn (point, draw, speak). Returns when the brain has
     /// finished; speech may still be playing. nil if interrupted or failed.
-    func walkthroughPresent(prompt: String, screens: [CompanionScreenCapture], stepLabel: String) async -> WalkthroughPresentation?
+    /// If the brain fails, the host says `fallbackInstruction` (the step as written).
+    func walkthroughPresent(prompt: String, screens: [CompanionScreenCapture], stepLabel: String, fallbackInstruction: String) async -> WalkthroughPresentation?
     /// A short line that needs no screen or brain ("Okay, stopped.").
     func walkthroughSay(_ line: String)
     /// Listening, speaking or answering: don't check or rephrase now.
@@ -187,9 +189,18 @@ final class WalkthroughSession: ObservableObject {
                 let prompt = WalkthroughPrompts.step(pack: pack, stepIndex: stepIndex, acknowledgePreviousStep: acknowledgePreviousStep,
                                                      rephraseBecause: observation)
                 let presentation = await host.walkthroughPresent(prompt: prompt, screens: screens,
-                                                                 stepLabel: "step \(stepIndex + 1)/\(pack.steps.count)")
+                                                                 stepLabel: "step \(stepIndex + 1)/\(pack.steps.count)",
+                                                                 fallbackInstruction: pack.steps[stepIndex].instruction)
                 try Task.checkCancellation()
-                if let presentation { record(presentation, forStepAt: stepIndex, isRephrase: observation != nil) }
+                if let presentation {
+                    record(presentation, forStepAt: stepIndex, isRephrase: observation != nil)
+                } else if stepRecords[stepIndex] == nil, let screen = screens.first(where: \.isCursorScreen) ?? screens.first {
+                    // The brain failed and the instruction was read out as
+                    // written; keep the step (without a pointer) for the guide.
+                    record(WalkthroughPresentation(spokenText: pack.steps[stepIndex].instruction, capture: screen,
+                                                   pointedAt: nil, pointLabel: nil, annotations: []),
+                           forStepAt: stepIndex, isRephrase: false)
+                }
                 try await watchForCompletion(ofStepAt: stepIndex, lastScreens: screens)
             } catch {
                 // Cancelled by a command, a new step or stop.
@@ -210,6 +221,7 @@ final class WalkthroughSession: ObservableObject {
         var checkedSinceGuidance = false
         var rephrases = 0
         var userActedSinceGuidance = false
+        var consecutiveCheckFailures = 0
 
         while true {
             try Task.checkCancellation()
@@ -249,8 +261,17 @@ final class WalkthroughSession: ObservableObject {
             } catch {
                 Self.logger.error("step check failed: \(error.localizedDescription, privacy: .public)")
                 phase = .waiting
+                consecutiveCheckFailures += 1
+                if consecutiveCheckFailures == 2 {
+                    // The brain is unreachable (offline, signed out, plan limit).
+                    // Say so once and leave the step to the user's "next".
+                    host.walkthroughSay("I can't check your screen right now. Say next when you've done this step.")
+                    Self.logger.error("step \(stepIndex + 1): checks unavailable, waiting for a command")
+                    try await waitForCommand()
+                }
                 continue
             }
+            consecutiveCheckFailures = 0
             try Task.checkCancellation()
             let checkMilliseconds = Self.milliseconds(checkStartedAt.duration(to: .now))
             Self.logger.info("🔎 step \(stepIndex + 1) check · \(verdict.isDone ? "done" : "not done", privacy: .public) · \(checkMilliseconds)ms · \(verdict.observation, privacy: .public)")
@@ -275,7 +296,8 @@ final class WalkthroughSession: ObservableObject {
             Self.logger.info("💬 rephrasing step \(stepIndex + 1) (\(rephrases)): \(step.instruction, privacy: .public)")
             phase = .presenting
             let prompt = WalkthroughPrompts.step(pack: pack, stepIndex: stepIndex, acknowledgePreviousStep: false, rephraseBecause: verdict.observation)
-            if let presentation = await host.walkthroughPresent(prompt: prompt, screens: screens, stepLabel: "step \(stepIndex + 1)/\(pack.steps.count) again") {
+            if let presentation = await host.walkthroughPresent(prompt: prompt, screens: screens, stepLabel: "step \(stepIndex + 1)/\(pack.steps.count) again",
+                                                                fallbackInstruction: step.instruction) {
                 record(presentation, forStepAt: stepIndex, isRephrase: true)
             }
             try Task.checkCancellation()
@@ -363,6 +385,11 @@ final class WalkthroughSession: ObservableObject {
             }
             if lastCheckAt.duration(to: now) >= timing.pollInterval { return .poll }
         }
+    }
+
+    /// Parks the step until a command ("next", "back", "stop") cancels it.
+    private func waitForCommand() async throws {
+        while true { try await Task.sleep(for: .seconds(3600)) }
     }
 
     /// Lets tests and harnesses report input without real events.

@@ -3,6 +3,7 @@
 # Usage: scripts/test-walkthrough.sh [--live] [--output DIR]
 #   default  scripted brain (deterministic, ~1 min with the system voice)
 #   --live   the installed Codex app-server on your ChatGPT plan judges every screen
+#   --brain-down  every brain call fails: steps are read as written and "next" finishes the lesson
 # Speaks with the macOS system voice and writes the sample lesson packs to
 # ~/Library/Application Support/Luno/lessons (as the app does).
 set -euo pipefail
@@ -20,4 +21,4 @@ args=()
 for argument in "$@"; do
     if [[ "$argument" == "--live" ]]; then mode=(); else args+=("$argument"); fi
 done
-"$build_dir/walkthrough-harness" "${mode[@]}" "${args[@]+"${args[@]}"}"
+"$build_dir/walkthrough-harness" "${mode[@]+"${mode[@]}"}" "${args[@]+"${args[@]}"}"

@@ -19,6 +19,7 @@
 //  sample packs are written there on first use; edits are never overwritten.
 //
 
+import Combine
 import Foundation
 
 struct LessonPack: Codable, Equatable, Identifiable, Sendable {

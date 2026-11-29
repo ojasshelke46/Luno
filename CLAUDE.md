@@ -86,6 +86,20 @@ These rules apply to every change, by every agent, in every session.
   point; after landing, it makes a short hop. Raw vs snapped coordinates are
   logged as `point_snapped` and in Console category `pointing`. Accessibility
   is explained in an alert before macOS's prompt (hotkey + snapping).
+- **Guided walkthroughs** (`WalkthroughSession`): a lesson pack (JSON in
+  `~/Library/Application Support/Luno/lessons`, format in
+  `docs/lesson-packs.md`) or a brain-written plan is shown one step at a time
+  as a normal voice turn (point, draw, speak, command card). After each step a
+  fresh screenshot goes to the voice lane with a DONE/NOT_DONE check prompt:
+  immediately, ~1 s after any click/key (a global monitor that keeps only
+  timestamps), or on a slow poll if the screen changed. Done advances; a failed
+  attempt is rephrased (max 3 per step). "next/back/stop/repeat/save guide"
+  (with Hinglish forms) are routed before the brain; other questions get the
+  step as context. The session talks to the app only via `WalkthroughHost`
+  (implemented by `CompanionManager`). Each step is kept in a
+  `WalkthroughRecord`; `TutorialExporter` saves it as an annotated PDF + HTML
+  guide in `~/Documents/Luno Guides/`. Stages: `walkthrough_command`,
+  `walkthrough_step`, `walkthrough_check`.
 - **Worker networking**: every app HTTP/WebSocket call goes through `BackendClient` (one long-lived
   `URLSession`) to the Worker. `AuthManager` supplies the access token and
   refreshes it; on a 401 the client refreshes once and retries.
@@ -132,6 +146,7 @@ These rules apply to every change, by every agent, in every session.
 |-------|-----|--------|
 | Listening | Sarvam realtime STT + Apple Speech fallback, built and tested end to end against a mock Sarvam; needs the real Sarvam key | Measure real latency, tune |
 | Brain | Reorderable Codex app-server, Bedrock and Gemini with streamed pointing and automatic failover | Measure live Worker provider latency |
+| Walkthroughs | Lesson packs + planned walkthroughs, screenshot-checked steps, rephrase, commands, PDF/HTML guides | Real-app runs of all three packs |
 | Pointing | Raw point snapped to matching AX element / OCR text, flight bends to it | Real 30-case benchmark |
 | Speaking | Sarvam Bulbul sentence streaming, short-phrase cache, barge-in and macOS fallback | Measure live signed-in hotkey latency |
 | Backend | Worker routes + Supabase auth built and tested locally; not deployed yet | Deployed, rate-limited |
@@ -181,6 +196,15 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ScreenDrawing.swift` | ~270 | Screen mapping, animated strokes, hand ink and vector PDF saving. |
 | `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
+| `Luno/WalkthroughSession.swift` | ~470 | Step loop, completion checks, rephrasing, commands, prompts, plan parsing, change detection, input monitor. |
+| `Luno/WalkthroughRecord.swift` | ~65 | Per-step screenshot, pointer, drawings and guidance: the engine ↔ export contract. |
+| `Luno/LessonPack.swift` | ~115 | Lesson pack JSON model, folder loader (writes missing samples), request → pack matching. |
+| `Luno/LessonPackSamples.swift` | ~190 | The three shipped packs: Set up Git, first VS Code project, Google Sheets basics. |
+| `Luno/TutorialExporter.swift` | ~300 | Annotated step images, PDF (cover + page per step) and self-contained HTML. |
+| `Luno/LessonsSectionView.swift` | ~140 | Panel: lessons with Start/Stop, open folder, save/open the last guide. |
+| `Luno/CompanionManager+WalkthroughExport.swift` | ~45 | Save guide → export, open the PDF, confirm aloud. |
+| `scripts/walkthrough-e2e/GitPackHarness.swift` + `scripts/test-walkthrough.sh` | ~260 | Git pack start to finish on a rendered Terminal (typo → rephrase, "go back"), then save guide; scripted or `--live` brain. |
+| `LunoTests/WalkthroughTests.swift` | ~95 | Packs, folder loading, commands, requests, check verdicts, plan parsing, prompts. |
 | `Luno/PointingStreamParser.swift` | ~50 | Fragment-safe parser for the leading pointing header. |
 | `Luno/PointSnapping.swift` | ~240 | Pure snap logic: candidates, label/role matching, radius, ranking. Shared with the benchmark. |
 | `Luno/AccessibilityElementLocator.swift` | ~170 | Read-only AX tree walk of one app inside a rect (pruned, node and time limits). |
@@ -266,6 +290,8 @@ open Luno.xcodeproj
 - Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
   `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);
   `bench/pointing/run.sh --self-test` needs no captures.
+- Guided walkthrough end to end (Git pack, typo + rephrase, "go back", save guide → PDF/HTML):
+  `scripts/test-walkthrough.sh` (scripted brain) or `--live` (ChatGPT judges each rendered screen).
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`

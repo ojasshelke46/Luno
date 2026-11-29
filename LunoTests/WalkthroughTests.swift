@@ -3,6 +3,7 @@ import Foundation
 import Testing
 @testable import Luno
 
+@MainActor
 struct WalkthroughTests {
     @Test func samplePacksDecodeAndMatchTheirRequests() throws {
         let packs = try LessonPackSamples.all.map { try LessonPack.decode(Data($0.json.utf8), id: $0.id) }

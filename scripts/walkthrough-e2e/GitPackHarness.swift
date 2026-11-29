@@ -26,6 +26,7 @@ struct GitPackHarness {
     static func run() async throws {
         let arguments = CommandLine.arguments
         let mock = arguments.contains("--mock")
+        if arguments.contains("--brain-down") { return try await runWithBrainDown() }
         let outputDirectory = URL(fileURLWithPath: arguments.firstIndex(of: "--output").map { arguments[$0 + 1] } ?? NSTemporaryDirectory())
         let pack = try LessonPack.decode(Data(LessonPackSamples.gitSetup.json.utf8), id: LessonPackSamples.gitSetup.id)
 
@@ -104,6 +105,64 @@ struct GitPackHarness {
         print("PASS  PDF \(pdf.numberOfPages) pages · \(saved.pdf.path)")
         print("PASS  HTML \(inlinedImages) inlined step images · \(saved.html.path)")
         try await Task.sleep(for: .seconds(3))
+    }
+}
+
+extension GitPackHarness {
+    /// Every brain call fails (offline, signed out, plan limit): each step is
+    /// read out as written, checks give up after two tries and say so once,
+    /// and "next" carries the lesson to the end. The guide still saves.
+    static func runWithBrainDown() async throws {
+        let pack = try LessonPack.decode(Data(LessonPackSamples.gitSetup.json.utf8), id: LessonPackSamples.gitSetup.id)
+        let manager = CompanionManager(codexProvider: CodexProvider(), brainProviders: [FailingBrain()])
+        defer { manager.stop() }
+        manager.walkthroughScreenCapture = { [world] in [world.capture()] }
+        manager.walkthroughGuideDirectory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-brain-down-\(UUID().uuidString)")
+        manager.opensSavedWalkthroughGuides = false
+        let session = manager.walkthroughSession
+        session.timing.pollInterval = .milliseconds(400)
+        session.timing.settleAfterActivity = .milliseconds(200)
+        session.timing.waitTick = .milliseconds(50)
+        manager.startLesson(pack)
+        let deadline = ContinuousClock.now + .seconds(240)
+        var saidNextOn = -1
+        var clickedOn = -1
+        while session.isActive {
+            guard ContinuousClock.now < deadline else { throw BrainFailure("Brain-down run stuck on step \(session.currentStepNumber)") }
+            try await Task.sleep(for: .milliseconds(100))
+            // The user clicks around once after the first failed check.
+            if session.phase == .waiting, clickedOn != session.currentStepIndex, FailingBrain.calls >= 3 * session.currentStepIndex + 2 {
+                clickedOn = session.currentStepIndex
+                session.noteUserActivity()
+            }
+            // Two failed checks, then the "can't check" line, then waiting.
+            guard session.phase == .waiting, !manager.walkthroughUserIsBusy, FailingBrain.calls >= 3 * (session.currentStepIndex + 1),
+                  saidNextOn != session.currentStepIndex else { continue }
+            try await Task.sleep(for: .milliseconds(300))
+            guard !manager.walkthroughUserIsBusy else { continue }
+            saidNextOn = session.currentStepIndex
+            world.completedSteps += 1
+            _ = manager.routeWalkthroughTranscript("next", screens: Task { [] })
+        }
+        guard let record = session.lastRecord, record.outcome == .completed, record.steps.count == pack.steps.count,
+              record.steps.allSatisfy({ !$0.confirmedByCheck && $0.spokenGuidance == pack.steps[$0.number - 1].instruction }) else {
+            throw BrainFailure("Brain-down walkthrough didn't finish with every written step: \(String(describing: session.lastRecord?.steps.count))")
+        }
+        _ = manager.routeWalkthroughTranscript("save guide", screens: Task { [] })
+        guard let saved = manager.lastSavedWalkthroughGuide, CGPDFDocument(saved.pdf as CFURL)?.numberOfPages == pack.steps.count + 1 else {
+            throw BrainFailure("Brain-down guide didn't save")
+        }
+        print("PASS  brain down: every step read as written, checks gave up and said so, \"next\" finished all \(pack.steps.count) steps, guide saved (\(FailingBrain.calls) failed brain calls)")
+    }
+}
+
+@MainActor
+final class FailingBrain: LLMProvider {
+    static var calls = 0
+    let displayName = "Unreachable"
+    func streamReply(for request: LunoBrainRequest) -> AsyncThrowingStream<String, Error> {
+        Self.calls += 1
+        return AsyncThrowingStream { $0.finish(throwing: BrainFailure("ChatGPT returned an error or reached a limit")) }
     }
 }
 
