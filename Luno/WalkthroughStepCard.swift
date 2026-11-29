@@ -37,7 +37,7 @@ final class WalkthroughStepCardController {
             panel.setFrameOrigin(CGPoint(x: area.maxX - panel.frame.width - 16, y: area.maxY - panel.frame.height - 16))
             panel.orderFrontRegardless()
         } else {
-            panel?.orderOut(nil)
+            panel?.closeAnimated()
             panel = nil
         }
     }

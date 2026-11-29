@@ -9,6 +9,7 @@
 
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 // MARK: - Toasts
@@ -145,6 +146,25 @@ final class LunoPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// Closes the way LunoDS popups close: a 160 ms fade (no fade with Reduce Motion).
+    func closeAnimated(then completion: (() -> Void)? = nil) {
+        guard isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            orderOut(nil); completion?(); return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 0
+        }
+        // Finish on the main actor once the fade is done.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(170))
+            self?.orderOut(nil)
+            self?.alphaValue = 1
+            completion?()
+        }
+    }
 }
 
 /// The panel's look, usable inside any window.

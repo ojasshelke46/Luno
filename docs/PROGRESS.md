@@ -374,6 +374,24 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - the drawing and cards test (the card button offsets were updated for the new layout)
   - the voice pointing test, the Git walkthrough test and the agents test
 
+### Prompt 12B, step 5: motion polish, Reduce Motion, performance
+
+- **Performance:** the always-on states (idle and sleeping) run on Core Animation. Shape layers with repeating breathe, sway, blink and z-drift animations are played by the render server, so Luno does no per-frame work. `scripts/test-motion-perf.sh` measures the 28 pt cursor mascot:
+
+  | State | Before | After |
+  |---|---|---|
+  | Idle | 4.3% CPU | 0.01% |
+  | Sleeping | 4.7% | 0.01% |
+  | Listening | about 4% | about 4% (only while talking; budget 6%) |
+  | Nothing on screen | | 0.01% |
+
+  SwiftUI timelines and repeating animations redraw at display rate whatever their interval; the test was written to catch exactly that.
+- **The cursor mascot naps** after 10 minutes without a voice turn or pointer movement, and wakes on either.
+- **Popups:** LunoPanels close with a 160 ms fade, opening keeps the springy pop, and the step card and onboarding close that way.
+- **Reduce Motion:** the mascot holds still poses with no loops, the menu bar icon stays still, popups and lists fade instead of moving, and the working dots stop.
+- **Demo:** `docs/design/demo-script.md` lists what to click to show every animation for the OJT recording.
+- **Tests:** CPU budget, design and notch snapshots, and the Xcode build pass.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

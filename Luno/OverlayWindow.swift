@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import Combine
 import SwiftUI
 
 class OverlayWindow: NSWindow {
@@ -171,15 +172,26 @@ struct BlueCursorView: View {
         "found it!"
     ]
 
+    /// The mascot naps after this long with no voice turn and no pointer movement.
+    static let sleepAfter: TimeInterval = 10 * 60
+    @State private var lastActivityAt = Date()
+    @State private var isAsleep = false
+
     /// What the mascot by the cursor is doing.
     private var mascotState: MascotState {
         if buddyNavigationMode == .navigatingToTarget { return .flying }
+        if isAsleep && companionManager.voiceState == .idle { return .sleeping }
         switch companionManager.voiceState {
         case .listening: return .listening
         case .processing: return .thinking
         case .responding: return .speaking
         case .idle: return companionManager.screenDrawings.marks.isEmpty ? .idle : .drawing
         }
+    }
+
+    private func wake() {
+        lastActivityAt = Date()
+        if isAsleep { isAsleep = false }
     }
 
     var body: some View {
@@ -311,6 +323,11 @@ struct BlueCursorView: View {
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
         .ignoresSafeArea()
+        .onChange(of: companionManager.voiceState) { _, _ in wake() }
+        .onChange(of: cursorPosition) { _, _ in if isAsleep { wake() } else { lastActivityAt = Date() } }
+        .onReceive(Timer.publish(every: 30, on: .main, in: .common).autoconnect()) { now in
+            if !isAsleep && now.timeIntervalSince(lastActivityAt) > Self.sleepAfter { isAsleep = true }
+        }
         .onAppear {
             // Set initial cursor position immediately before starting animation
             let mouseLocation = NSEvent.mouseLocation

@@ -444,6 +444,7 @@ open Luno.xcodeproj
 - Browser control: `node browser-extension/test/background.test.mjs` and `scripts/test-browser.sh`. After editing `browser-extension/`, run `python3 scripts/embed-browser-extension.py`.
 - Computer control: `scripts/test-computer.sh` (takes focus for ~20 s; don't use the mouse meanwhile).
 - Notch Hub: `scripts/test-notch.sh` (`--record` after an intended visual change).
+- Motion CPU budget (idle cursor mascot under 2%): `scripts/test-motion-perf.sh`.
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.

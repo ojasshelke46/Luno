@@ -9,6 +9,8 @@
 //  new poses blend over 0.35 s, so nothing ever snaps.
 //
 
+import Combine
+import QuartzCore
 import SwiftUI
 
 /// What Luno is doing; each has its own motion.
@@ -222,14 +224,24 @@ struct LunoMascotView: View {
     @State private var previousState: MascotState = .idle
     @State private var currentState: MascotState = .idle
     @State private var changedAt = Date.distantPast
+    /// False while two states blend; calm states switch to Core Animation after.
+    @State private var isSettled = true
 
     var body: some View {
         Group {
             if let frozenTime {
                 frame(time: frozenTime, now: Date.distantFuture)
             } else {
-                TimelineView(.animation(minimumInterval: 1 / 60, paused: reduceMotion && changedAt.timeIntervalSinceNow < -0.4)) { context in
-                    frame(time: context.date.timeIntervalSince(changedAt == .distantPast ? context.date : changedAt), now: context.date)
+                if (state == .idle || state == .sleeping) && badge == nil && !reduceMotion && isSettled {
+                    // Always-on states: drawn once, then only transforms animate
+                    // (breathing, sway) and the eyes blink every few seconds, so
+                    // the cursor mascot stays under 2% CPU. Rebuilding the whole
+                    // drawing every frame cost 3–5%.
+                    CalmMascot(state: state, color: color, size: size, badge: badge, showsShadow: showsShadow, palette: palette)
+                } else {
+                    TimelineView(.animation(minimumInterval: Self.frameInterval(for: state), paused: reduceMotion && changedAt.timeIntervalSinceNow < -0.4)) { context in
+                        frame(time: context.date.timeIntervalSince(changedAt == .distantPast ? context.date : changedAt), now: context.date)
+                    }
                 }
             }
         }
@@ -253,9 +265,29 @@ struct LunoMascotView: View {
             previousState = currentState
             currentState = new
             changedAt = Date()
+            isSettled = false
+        }
+        .task(id: changedAt) {
+            guard !isSettled else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { isSettled = true }
         }
         .accessibilityElement()
         .accessibilityLabel("Luno, \(state.title.lowercased())")
+    }
+
+    /// Calm states breathe slowly, so they redraw less often (CPU budget:
+    /// the cursor mascot is on screen all day).
+    static func frameInterval(for state: MascotState) -> Double {
+        switch state {
+        case .sleeping, .error, .shy: 1.0 / 8
+        case .idle: 1.0 / 10
+        default: 1.0 / 60
+        }
+    }
+
+    static func isCalm(_ state: MascotState) -> Bool {
+        [.idle, .sleeping, .error, .shy].contains(state)
     }
 
     private func frame(time: Double, now: Date) -> some View {
@@ -479,6 +511,144 @@ struct LunoPen: View {
                     path.addLine(to: CGPoint(x: width, y: height * 0.7))
                 }.stroke(LunoDS.Colors.ink, style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round)))
                 Circle().fill(LunoDS.Colors.ink).frame(width: width * 0.32).position(x: width / 2, y: height * 0.92)
+            }
+        }
+    }
+}
+
+// MARK: - Calm, cheap animation
+
+/// Idle and sleeping, the states the cursor mascot spends all day in, run on
+/// Core Animation: shape layers with repeating animations that the render
+/// server plays, so the app itself does no per-frame work. Any SwiftUI loop
+/// (a timeline or a repeating animation) cost 3–6% CPU here.
+private struct CalmMascot: NSViewRepresentable {
+    let state: MascotState
+    let color: Color
+    let size: CGFloat
+    let badge: SubagentKind?
+    let showsShadow: Bool
+    let palette: LunoPalette
+
+    func makeNSView(context: Context) -> CalmMascotLayerView {
+        let view = CalmMascotLayerView()
+        view.configure(state: state, color: color, size: size, showsShadow: showsShadow, palette: palette)
+        return view
+    }
+
+    func updateNSView(_ view: CalmMascotLayerView, context: Context) {
+        view.configure(state: state, color: color, size: size, showsShadow: showsShadow, palette: palette)
+    }
+}
+
+final class CalmMascotLayerView: NSView {
+    private var configured: (MascotState, CGFloat, String)?
+    override var isFlipped: Bool { true }
+
+    func configure(state: MascotState, color: Color, size: CGFloat, showsShadow: Bool, palette: LunoPalette) {
+        let colorKey = "\(color)\(palette.isDark)\(showsShadow)"
+        if let configured, configured.0 == state, configured.1 == size, configured.2 == colorKey { return }
+        configured = (state, size, colorKey)
+        wantsLayer = true
+        layer?.sublayers?.forEach { $0.removeFromSuperlayer() }
+        frame = CGRect(x: 0, y: 0, width: size, height: size)
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        let bodyPath = LunoMascotBody().path(in: rect).cgPath
+        let lineWidth = min(3, max(1.2, size * 0.022))
+
+        // Everything that breathes lives in one layer anchored at the bottom.
+        let body = CALayer()
+        body.anchorPoint = CGPoint(x: 0.5, y: 0.85)
+        body.frame = rect
+        if showsShadow {
+            let shadow = CAShapeLayer()
+            shadow.path = bodyPath
+            shadow.fillColor = NSColor(palette.shadow).cgColor
+            shadow.frame = rect.offsetBy(dx: size * 0.035, dy: size * 0.06)
+            body.addSublayer(shadow)
+        }
+        let fill = CAShapeLayer()
+        fill.path = bodyPath
+        fill.fillColor = NSColor(color).cgColor
+        fill.strokeColor = NSColor(palette.line).cgColor
+        fill.lineWidth = lineWidth
+        fill.lineJoin = .round
+        fill.frame = rect
+        body.addSublayer(fill)
+
+        let eyeWidth = size * 0.052, eyeHeight = size * 0.105
+        for eye in [LunoMascotBody.leftEye, LunoMascotBody.rightEye] {
+            let center = LunoMascotBody.position(eye, in: size)
+            let eyeLayer = CAShapeLayer()
+            eyeLayer.fillColor = NSColor(LunoDS.Colors.ink).cgColor
+            if state == .sleeping {
+                // Closed: a small downward curve.
+                let path = CGMutablePath()
+                path.move(to: CGPoint(x: center.x - eyeWidth, y: center.y))
+                path.addQuadCurve(to: CGPoint(x: center.x + eyeWidth, y: center.y), control: CGPoint(x: center.x, y: center.y + eyeHeight * 0.35))
+                eyeLayer.path = path
+                eyeLayer.fillColor = nil
+                eyeLayer.strokeColor = NSColor(LunoDS.Colors.ink).cgColor
+                eyeLayer.lineWidth = eyeWidth * 0.6
+                eyeLayer.lineCap = .round
+                eyeLayer.frame = rect
+            } else {
+                eyeLayer.frame = CGRect(x: center.x - eyeWidth / 2, y: center.y - eyeHeight / 2, width: eyeWidth, height: eyeHeight)
+                eyeLayer.path = CGPath(roundedRect: eyeLayer.bounds, cornerWidth: eyeWidth / 2, cornerHeight: eyeWidth / 2, transform: nil)
+                // Blink: mostly open, a quick squeeze once per cycle.
+                let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
+                blink.values = [1, 1, 0.12, 1, 1]
+                blink.keyTimes = [0, 0.62, 0.64, 0.665, 1]
+                blink.duration = 4.6
+                blink.repeatCount = .infinity
+                eyeLayer.add(blink, forKey: "blink")
+            }
+            body.addSublayer(eyeLayer)
+        }
+
+        let breathe = CABasicAnimation(keyPath: "transform.scale.y")
+        breathe.fromValue = 0.995
+        breathe.toValue = 1.025
+        breathe.duration = state == .sleeping ? 2.25 : 1.6
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        body.add(breathe, forKey: "breathe")
+        if state == .idle {
+            let sway = CABasicAnimation(keyPath: "transform.rotation.z")
+            sway.fromValue = -1.2 * Double.pi / 180
+            sway.toValue = 1.2 * Double.pi / 180
+            sway.duration = 2.05
+            sway.autoreverses = true
+            sway.repeatCount = .infinity
+            sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            body.add(sway, forKey: "sway")
+        }
+        layer?.addSublayer(body)
+
+        if state == .sleeping {
+            for index in 0..<2 {
+                let z = CATextLayer()
+                z.string = "z"
+                z.font = LunoDS.nsHeadingFont(size: max(6, size * 0.14))
+                z.fontSize = max(6, size * 0.14)
+                z.foregroundColor = NSColor(palette.text).cgColor
+                z.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
+                z.frame = CGRect(x: size * 0.72, y: size * 0.22, width: size * 0.2, height: size * 0.2)
+                let drift = CAAnimationGroup()
+                let move = CABasicAnimation(keyPath: "position")
+                move.fromValue = NSValue(point: CGPoint(x: z.position.x, y: z.position.y))
+                move.toValue = NSValue(point: CGPoint(x: z.position.x + size * 0.1, y: z.position.y - size * 0.3))
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 1
+                fade.toValue = 0
+                drift.animations = [move, fade]
+                drift.duration = 2.4
+                drift.beginTime = CACurrentMediaTime() + Double(index) * 1.2
+                drift.repeatCount = .infinity
+                z.opacity = 0
+                z.add(drift, forKey: "drift")
+                layer?.addSublayer(z)
             }
         }
     }

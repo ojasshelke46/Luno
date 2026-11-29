@@ -35,7 +35,7 @@ final class OnboardingWindowController {
     }
 
     func close() {
-        panel?.orderOut(nil)
+        panel?.closeAnimated()
         panel = nil
     }
 }
