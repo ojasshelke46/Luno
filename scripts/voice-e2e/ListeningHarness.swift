@@ -97,6 +97,8 @@ struct ListeningHarness {
             let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(chunk))!
             buffer.frameLength = AVAudioFrameCount(chunk)
             for index in 0..<chunk { buffer.floatChannelData![0][index] = mix[start + index] }
+            // An inaudible per-buffer marker (≈ -120 dBFS), so silent buffers stay tellable apart in the bookkeeping.
+            buffer.floatChannelData![0][0] += Float(start / chunk + 1) * 1e-6
             positions[CapturingReceiver.key(buffer)] = start
             buffers.append((buffer, start))
         }

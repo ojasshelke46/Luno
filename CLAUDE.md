@@ -566,6 +566,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
+| `Luno/Apps/` | | `AppResolver` (installed apps and aliases; app names never become web searches), `MessageSlots` (app, contact and text from speech), `MessagingPreferences` (app → web → ask, Settings → Apps), `ContactMatcher` (Devanagari and fuzzy matching, Contacts). |
+| `scripts/test-messaging.sh` (`scripts/apps-e2e/`) | | 20 message phrasings through the real router, the "Which Rahul?" picker, app opening. |
 | `Luno/BuddyAutoHide.swift` | ~100 | The cursor buddy tucks away after idle seconds or while typing, pops back on mouse movement, never while Luno is busy. |
 | `Luno/Voice/` | | Listening only to the user: `VoiceGate` (energy gate, speaker check, music), `SpeakerVerifier` + `KaldiFbank` + `WeSpeakerResNet34.mlpackage` (on-device voiceprint), `TranscriptFilter`, `MediaDucker` (other sounds at 20% while talking), `HeldKeysWatchdog` (closes the mic if a key-up is lost), `VoiceEnrollment` (Settings → Microphone). |
 | `scripts/test-voice.sh` (`scripts/voice-e2e/`) | | Mixed recordings (me, other voices, a song, noise) through the real gate and model; the filterbank against torchaudio; the volume duck. `convert.py` rebuilds the Core ML model. |

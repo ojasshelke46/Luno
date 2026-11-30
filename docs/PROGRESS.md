@@ -763,6 +763,17 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - Settings → Cursor has "Hide when idle" and "Hide while I type".
 - **Tests:** `BuddyAutoHideTests` 16/16. The Xcode build succeeds.
 
+### Prompt 12G part 3: the right app, contact and text (2026-12-01)
+
+- **Diagnosis:** [docs/bugs/wrong-app-choice.md](bugs/wrong-app-choice.md).
+  - The planner sent WhatsApp to WhatsApp Web whenever Chrome was connected.
+  - Messages without "saying"/"that" weren't understood.
+  - App names could become web searches.
+  - Contacts were matched word for word.
+- **Fix** (`Luno/Apps/`): `AppResolver`, `MessageSlots`, `MessagingPreferences` (Settings → Apps), `ContactMatcher` (Contacts access asked in Settings → Apps; `NSContactsUsageDescription` added) and an outside-a-task picker in `TaskScheduler`.
+- **Tests:** `scripts/test-messaging.sh` (20/20 phrasings, picker, app opening) and `MessagingTests` 53/53. `TaskSchedulerTests` 44/44 (its WhatsApp expectation now matches the intended order). The Xcode build succeeds.
+- **Not tested here:** real WhatsApp, Telegram or Messages sends, and reading real Contacts.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

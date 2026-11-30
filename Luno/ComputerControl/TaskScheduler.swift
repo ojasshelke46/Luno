@@ -61,12 +61,16 @@ nonisolated enum EnginePlanner {
             .map { $0 == "VS Code" ? "Visual Studio Code" : $0 }
     }
 
-    static func plan(goal: String, browserConnected: Bool, whatsAppInstalled: Bool, runningApps: [String] = []) -> EnginePlan? {
+    /// `whatsAppPrefersWeb`: Settings → Apps puts WhatsApp Web before the app.
+    static func plan(goal: String, browserConnected: Bool, whatsAppInstalled: Bool, runningApps: [String] = [],
+                     whatsAppPrefersWeb: Bool = false) -> EnginePlan? {
         if let direct = DirectTask.parse(goal) { return EnginePlan(engine: .direct, appName: "Finder", kind: .operator, direct: direct) }
         let lowered = goal.lowercased()
         if WhatsAppRequest.parse(goal) != nil || lowered.contains("whatsapp") {
-            if browserConnected { return EnginePlan(engine: .browser, appName: "WhatsApp Web", kind: .operator) }
-            return whatsAppInstalled ? EnginePlan(engine: .background, appName: "WhatsApp", kind: .operator) : nil
+            // The installed app first (the user named WhatsApp, not a website), unless they chose web first.
+            let app = whatsAppInstalled ? EnginePlan(engine: .background, appName: "WhatsApp", kind: .operator) : nil
+            let web = browserConnected ? EnginePlan(engine: .browser, appName: "WhatsApp Web", kind: .operator) : nil
+            return whatsAppPrefersWeb ? (web ?? app) : (app ?? web)
         }
         let onThisPage = lowered.contains("on this page") || lowered.contains("this tab") || lowered.contains("is page pe") || lowered.contains("isi page")
         if onThisPage, browserConnected { return EnginePlan(engine: .browser, appName: "Chrome", kind: .browser, onThisPage: true) }
@@ -168,7 +172,8 @@ final class TaskScheduler: ObservableObject {
 
     var isActive: Bool { !tasks.isEmpty }
     var runningCount: Int { tasks.filter { if case .queued = $0.state { false } else { true } }.count }
-    var isWaitingForUser: Bool { pendingCard != nil || pendingPicker != nil || runners.values.contains(where: \.isWaitingForUser) }
+    var isWaitingForUser: Bool { pendingCard != nil || pendingPicker != nil || externalPicker != nil || runners.values.contains(where: \.isWaitingForUser) }
+    private var externalPicker: (card: PickerCard, continuation: CheckedContinuation<Int?, Never>)?
 
     func surface(for id: String) -> (any ComputerSurface)? { surfaces[id] }
 
@@ -179,7 +184,8 @@ final class TaskScheduler: ObservableObject {
     func start(goal: String) -> String? {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
         guard let plan = EnginePlanner.plan(goal: goal, browserConnected: browser?.isConnected == true,
-                                            whatsAppInstalled: whatsAppInstalled(), runningApps: running) else { return nil }
+                                            whatsAppInstalled: whatsAppInstalled(), runningApps: running,
+                                            whatsAppPrefersWeb: MessagingPreferences.order(for: .whatsapp).first == .web) else { return nil }
         return start(goal: goal, plan: plan)
     }
 
@@ -473,12 +479,31 @@ final class TaskScheduler: ObservableObject {
     }
 
     func choose(_ index: Int?) {
+        if let external = externalPicker {
+            externalPicker = nil
+            refreshAggregates()
+            external.continuation.resume(returning: index)
+            return
+        }
         runners.values.first { $0.pendingPicker != nil }?.choose(index)
+    }
+
+    /// A picker before any task has started ("Which Rahul?" from Contacts). nil: cancelled.
+    func pickOutsideTask(_ question: String, options: [String]) async -> Int? {
+        externalPicker?.continuation.resume(returning: nil)
+        return await withCheckedContinuation { continuation in
+            externalPicker = (PickerCard(question: question, options: options), continuation)
+            refreshAggregates()
+        }
     }
 
     /// A spoken or typed answer for the task that asked.
     @discardableResult
     func answer(_ text: String) -> Bool {
+        if let external = externalPicker {
+            choose(PickerCard.match(text, in: external.card.options))
+            return true
+        }
         if borrowCard != nil, pendingCard == borrowCard {
             resolveBorrow(ComputerTaskRunner.isYes(text))
             return true
@@ -490,7 +515,7 @@ final class TaskScheduler: ObservableObject {
         let ordered = tasks.compactMap { runners[$0.id] }
         let card = borrowCard ?? ordered.lazy.compactMap(\.pendingCard).first
         if pendingCard != card { pendingCard = card }
-        let picker = ordered.lazy.compactMap(\.pendingPicker).first
+        let picker = externalPicker?.card ?? ordered.lazy.compactMap(\.pendingPicker).first
         if pendingPicker != picker { pendingPicker = picker }
         let waiting = ordered.first { $0.isWaitingForUser }
         var newStatus = waiting?.status ?? ordered.first { $0.status != .idle }?.status ?? .idle

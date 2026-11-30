@@ -14,7 +14,7 @@ import SwiftUI
 
 enum HubSettingsSection: String, CaseIterable, Identifiable {
     case account, usage, general, language, invite
-    case voice, microphone, dictation, shortcuts, cursor, computer, brain, memory, privacy
+    case voice, microphone, dictation, shortcuts, cursor, apps, computer, brain, memory, privacy
     case integrations, routines, lessons
 
     var id: String { rawValue }
@@ -31,6 +31,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .dictation: "Dictation"
         case .shortcuts: "Shortcuts"
         case .cursor: "Cursor"
+        case .apps: "Apps"
         case .computer: "Computer Control"
         case .brain: "Brain"
         case .memory: "Memory"
@@ -53,6 +54,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .dictation: "text.cursor"
         case .shortcuts: "command"
         case .cursor: "cursorarrow"
+        case .apps: "square.grid.2x2"
         case .computer: "cursorarrow.motionlines"
         case .brain: "brain"
         case .memory: "brain.head.profile"
@@ -65,7 +67,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
 
     static let groups: [(String, [HubSettingsSection])] = [
         ("Account", [.account, .usage, .general, .language, .invite]),
-        ("Luno", [.voice, .microphone, .dictation, .shortcuts, .cursor, .computer, .brain, .memory, .privacy]),
+        ("Luno", [.voice, .microphone, .dictation, .shortcuts, .cursor, .apps, .computer, .brain, .memory, .privacy]),
         ("Work", [.integrations, .routines, .lessons]),
     ]
 
@@ -162,6 +164,7 @@ struct HubSettingsView: View {
         case .dictation: DictationSettingsPage(manager: manager)
         case .shortcuts: ShortcutsSettingsPage()
         case .cursor: CursorSettingsPage(manager: manager)
+        case .apps: AppsSettingsPage(manager: manager)
         case .computer: ComputerControlSettingsPage(stats: manager.computerTaskStats)
         case .brain: BrainSettingsPage(manager: manager)
         case .memory:
@@ -177,7 +180,7 @@ struct HubSettingsView: View {
 // MARK: - Shared bits
 
 /// A page title and its cards.
-private struct SettingsPage<Content: View>: View {
+struct SettingsPage<Content: View>: View {
     let title: String
     var subtitle: String?
     @ViewBuilder let content: Content
@@ -192,7 +195,7 @@ private struct SettingsPage<Content: View>: View {
     }
 }
 
-private struct SettingRow<Control: View>: View {
+struct SettingRow<Control: View>: View {
     let title: String
     var detail: String?
     @ViewBuilder let control: Control

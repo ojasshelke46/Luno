@@ -158,8 +158,9 @@ nonisolated enum WhatsAppScreen {
         for element in elements where !excluding.contains(element.id) && ["AXButton", "AXCell", "AXRow", "AXStaticText", "AXLink", "AXGroup"].contains(element.role) {
             let display = displayName(element.label)
             let words = display.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            guard !display.isEmpty, display.count <= 60, wanted.allSatisfy({ part in words.contains { $0.hasPrefix(part) } }),
-                  !seen.contains(display.lowercased()) else { continue }
+            // Every word as a word start, or the same name in another script or spelling ("राहुल" = "Rahul").
+            let fits = wanted.allSatisfy({ part in words.contains { $0.hasPrefix(part) } }) || ContactMatcher.score(name, display) >= 0.8
+            guard !display.isEmpty, display.count <= 60, fits, !seen.contains(display.lowercased()) else { continue }
             seen.insert(display.lowercased())
             results.append((display, element.id))
         }

@@ -40,6 +40,13 @@ nonisolated enum KaldiFbank {
         return weights
     }()
 
+    /// The mel weights transposed, [spectrumBins][melBins], for the matrix product.
+    private static let melWeightsTransposed: [Float] = {
+        var transposed = [Float](repeating: 0, count: melBins * spectrumBins)
+        for bin in 0..<melBins { for index in 0..<spectrumBins { transposed[index * melBins + bin] = melWeights[bin * spectrumBins + index] } }
+        return transposed
+    }()
+
     private static let window: [Float] = (0..<frameLength).map { 0.54 - 0.46 * cos(2 * Float.pi * Float($0) / Float(frameLength - 1)) }
 
     /// Real DFT as two matrices, [fftSize][spectrumBins]: exact, and fast enough for seconds of audio with BLAS.
@@ -74,17 +81,14 @@ nonisolated enum KaldiFbank {
         }
         // Power spectrum: (frames × 512) · (512 × 257), real and imaginary parts.
         var real = [Float](repeating: 0, count: frames * spectrumBins), imaginary = real
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(frames), Int32(spectrumBins), Int32(fftSize), 1,
-                    framed, Int32(fftSize), cosine, Int32(spectrumBins), 0, &real, Int32(spectrumBins))
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(frames), Int32(spectrumBins), Int32(fftSize), 1,
-                    framed, Int32(fftSize), sine, Int32(spectrumBins), 0, &imaginary, Int32(spectrumBins))
+        vDSP_mmul(framed, 1, cosine, 1, &real, 1, vDSP_Length(frames), vDSP_Length(spectrumBins), vDSP_Length(fftSize))
+        vDSP_mmul(framed, 1, sine, 1, &imaginary, 1, vDSP_Length(frames), vDSP_Length(spectrumBins), vDSP_Length(fftSize))
         var power = [Float](repeating: 0, count: frames * spectrumBins)
         vDSP.multiply(real, real, result: &power)
         vDSP.add(multiplication: (imaginary, imaginary), power, result: &power)
         // Mel energies: (frames × 257) · (257 × 80), via the transposed weights.
         var energies = [Float](repeating: 0, count: frames * melBins)
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(frames), Int32(melBins), Int32(spectrumBins), 1,
-                    power, Int32(spectrumBins), melWeights, Int32(spectrumBins), 0, &energies, Int32(melBins))
+        vDSP_mmul(power, 1, melWeightsTransposed, 1, &energies, 1, vDSP_Length(frames), vDSP_Length(melBins), vDSP_Length(spectrumBins))
         let epsilon = Float.ulpOfOne
         for index in energies.indices { energies[index] = log(max(energies[index], epsilon)) }
         // Subtract each bin's mean over the utterance.

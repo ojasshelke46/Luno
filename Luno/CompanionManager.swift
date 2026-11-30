@@ -299,6 +299,15 @@ final class CompanionManager: ObservableObject {
     var referentsByChat: [String: ConversationReferents] = [:]
     /// "Send another to him" without a message: the next thing said is the message.
     var pendingMessageRecipient: ConversationReferents.Contact?
+    /// A message waiting for its contact or text (Luno asked one short question).
+    var pendingMessage: MessageSlots?
+    /// Installed apps, by name and alias.
+    var appResolver: AppResolver { appResolverOverride ?? AppResolver.shared }
+    /// Test harnesses: their own list of installed apps.
+    var appResolverOverride: AppResolver?
+    /// Test harnesses: see message plans and app opens instead of running them.
+    var messagePlanObserver: ((MessageSlots, EnginePlan, MessagingChoice) -> Void)?
+    var appOpenObserver: ((InstalledApp) -> Void)?
     /// Files without any app's GUI (PDF, Word, PowerPoint, Excel, CSV, charts, Markdown).
     lazy var fileMaker = FileMaker { [weak self] request in
         guard let self else { throw CancellationError() }
@@ -438,6 +447,10 @@ final class CompanionManager: ObservableObject {
 
     func start() {
         configureCapabilities()
+        appResolver.start()
+        ContactDirectory.shared.extraNames = { [weak self] in
+            (self?.referentsByChat.values.compactMap { $0.contact?.name } ?? []) + LunoSettings.shared.trustedContacts.map(\.name)
+        }
         buddyVisibility.start()
         // "Redraw?" after the content under a drawing changed: ask again on a fresh screenshot.
         screenDrawings.onRedraw = { [weak self] in self?.redrawLastExplanation() }

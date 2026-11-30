@@ -87,6 +87,11 @@ extension CompanionManager {
         }
         let referents = referents(for: chatID)
         let resolved = referents.resolve(transcript)
+        // An installed app by name, or a message with its pieces: before anything else may search the web for it.
+        if forcedIntent == nil, pendingMessageRecipient == nil, routeAppOrMessage(resolved, source: source, chatID: chatID) {
+            LunoLog.note(LunoLog.router, "router", "intent app or message", detail: resolved)
+            return true
+        }
         let intent = forcedIntent ?? IntentRouter.classify(resolved)
         LunoLog.note(LunoLog.router, "router", "intent \(intent.name)\(resolved == transcript ? "" : " (resolved a pronoun)")\(forcedIntent == nil ? "" : " · forced by the refusal guard")", detail: resolved)
         guard intent.needsTools, intent != .circleQuery else { return false }
@@ -222,7 +227,7 @@ extension CompanionManager {
         case .openApp:
             // Opens it (in front: the user asked for it by voice).
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: action.value)
-                ?? AppLocator.url(forName: action.value) {
+                ?? appResolver.resolve(action.value)?.url ?? AppLocator.url(forName: action.value) {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             }
         case .system:
@@ -230,6 +235,11 @@ extension CompanionManager {
                 Task { _ = await systemControls.perform(command) }
             }
         case .search:
+            // A search for an installed app's name means the app.
+            if let app = appResolver.resolve(action.value) {
+                openApp(app)
+                return
+            }
             _ = browserBridge.isConnected ? startWebSearch(action.value, request: "Search the web for \(action.value)", source: .voice, chatID: nil)
                 : startBrowserTask("Search the web for: \(action.value)", source: .voice, chatID: nil)
         }

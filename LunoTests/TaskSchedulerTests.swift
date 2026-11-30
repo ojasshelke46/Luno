@@ -15,8 +15,11 @@ struct TaskSchedulerTests {
     @Test func enginesLeastIntrusiveFirst() {
         let folder = EnginePlanner.plan(goal: "create a folder called OJT on the Desktop", browserConnected: true, whatsAppInstalled: true)
         #expect(folder?.engine == .direct && folder?.direct == .createFolder(name: "OJT", parent: "Desktop"))
-        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: true)?.engine == .browser)
-        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: true)?.appName == "WhatsApp Web")
+        // 12G: the installed app first, even with Chrome connected; web only when chosen in Settings → Apps or not installed.
+        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: true)?.engine == .background)
+        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: true)?.appName == "WhatsApp")
+        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: true, whatsAppPrefersWeb: true)?.appName == "WhatsApp Web")
+        #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: true, whatsAppInstalled: false)?.appName == "WhatsApp Web")
         #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: false, whatsAppInstalled: true)?.engine == .background)
         #expect(EnginePlanner.plan(goal: "send Rahul 'hi' on WhatsApp", browserConnected: false, whatsAppInstalled: false) == nil)
         #expect(EnginePlanner.plan(goal: "search whisper flow on Google", browserConnected: true, whatsAppInstalled: true)?.kind == .research)

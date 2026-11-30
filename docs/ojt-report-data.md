@@ -147,3 +147,16 @@ What this shows:
 | Mouse moves | (always visible) | pops back on the next 50 ms check |
 | User types | buddy stays | hides at once ("Hide while I type", on) |
 | Listening, speaking, drawing, a task, a question waiting | buddy stays | still stays, however long the mouse rests |
+
+### Part 3: the right app, contact and text
+
+`scripts/test-messaging.sh` (the real router, a fixed list of installed apps and contacts, nothing sent) and `LunoTests/MessagingTests.swift` (53/53).
+
+| Check | Before | After |
+|---|---|---|
+| WhatsApp message with WhatsApp installed and Chrome connected | WhatsApp Web in Chrome | the WhatsApp app (web only if chosen in Settings → Apps) |
+| 20 phrasings (WhatsApp, Telegram, iMessage; English, Hinglish, Devanagari) | parsed only with "saying"/"that"/quotes, WhatsApp only | 20/20 right native app, contact and text |
+| "राहुल" vs a contact "Rahul Sharma" | no match | matched |
+| Two people called Rahul | — | "Which Rahul?" picker, answered by voice |
+| "open WhatsApp", "WhatsApp kholo", a search for "WhatsApp" | could become a web search | opens the installed app |
+| Missing contact or text | the task guessed | one short question ("What should I say to Rahul Sharma?") |
