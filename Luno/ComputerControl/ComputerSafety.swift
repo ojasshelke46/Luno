@@ -304,12 +304,19 @@ nonisolated enum ComputerSafety {
         guard let kind else { return .instant }
 
         // Trusted contacts: plain text messages may skip the card (off by default).
-        if kind == .send, messaging, policy.skipConfirmForTrustedTexts,
-           policy.trustedContacts.contains(where: { $0.matches(name: recipient.name, handle: recipient.handle) }),
-           !(screen?.focusedText ?? "").isEmpty || { if case .typeText = action { return true } else { return false } }() {
-            return .instant
+        if kind == .send, messaging {
+            let hasText = !(screen?.focusedText ?? "").isEmpty || { if case .typeText = action { return true } else { return false } }()
+            return messageVerdict(recipientName: recipient.name, handle: recipient.handle, hasPlainText: hasText, policy: policy)
         }
         return .confirm(kind)
+    }
+
+    /// A message to one person: a card, unless it's plain text to a trusted
+    /// contact whose name and number both match and that's switched on.
+    static func messageVerdict(recipientName: String?, handle: String?, hasPlainText: Bool, policy: SafetyPolicy) -> SafetyVerdict {
+        if policy.skipConfirmForTrustedTexts, hasPlainText,
+           policy.trustedContacts.contains(where: { $0.matches(name: recipientName, handle: handle) }) { return .instant }
+        return .confirm(.send)
     }
 }
 

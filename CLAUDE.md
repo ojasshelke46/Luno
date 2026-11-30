@@ -281,6 +281,23 @@ These rules apply to every change, by every agent, in every session.
     from what the planner sees, then refuses typing, links or clicks taken
     from that text unless the user's goal names them. Luno warns the user
     once.
+  - **WhatsApp** (`WhatsAppFlow.swift`): `WhatsAppRequest.parse` handles
+    names, numbers, quotes and Hinglish. The runner tries the fixed route
+    first:
+    - a number opens a deep link (`whatsapp://send` or
+      web.whatsapp.com/send); a name is searched and matched, with a
+      `PickerCard` in the notch `.picker` mode for several matches
+    - the message is typed and read back (`focusedText`), with `setValue` as
+      the fallback
+    - `ComputerSafety.messageVerdict` decides card or trusted skip
+    - Enter sends; it then waits for an emptied box and the message bubble
+      with a Sent/Delivered/Read status
+    Anything unexpected returns `.handOver` to the planner. Contacts numbers
+    are used only if access was already granted.
+  - **App recipes**: `Recipes/recipe-*.md` (front matter `apps`, `sites`,
+    `words`), loaded by `AppRecipes`. They are copied flat into the bundle;
+    source builds read the folder. Up to two go into each planner step: the
+    site in front, then the app in front, then the app the goal names.
   - **web pages**: `readScreen` sets `AXManualAccessibility` and re-reads a
     nearly empty tree once, so the page URL (`ScreenSummary.url`, from
     `AXWebArea`'s `AXURL`) is there on the first step.
@@ -450,9 +467,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/ComputerTaskRunner.swift` | ~400 | The observe → decide → act → check loop, limits, asking, risk gate, report and closing line. |
 | `Luno/ComputerControl/ComputerUseAdapters.swift` | ~150 | Claude computer tool and Gemini computer-use calls → `ComputerAction`s. |
 | `Luno/ComputerControl/ComputerSafety.swift` | ~430 | Tiers, blocklist, messaging, terminal and Finder contexts, confirm cards, trusted contacts, injection guard. |
+| `Luno/ComputerControl/WhatsAppFlow.swift` | ~370 | WhatsApp requests, deep links, picker matching, chat and message-box finding, the fixed route with handover. |
+| `Luno/ComputerControl/AppRecipes.swift` + `Recipes/` | ~75 | Nine app recipes and how they're chosen for the planner. |
 | `Luno/ComputerControl/KillSwitchMonitor.swift` | ~130 | Listen-only tap that tells the user's input from Luno's and stops a task. |
 | `Luno/ComputerControl/TakeOverOverlay.swift` | ~150 | Red border with hard shadow on every display and the Operator driving cursor. |
-| `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner: kill switch tripped by another process, code-enforced confirm card, injected instructions, a fake NetBanking page. |
+| `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner: kill switch tripped by another process, code-enforced confirm card, injected instructions, a fake NetBanking page, a fake WhatsApp (name search, picker, Hindi, tick). |
 | `scripts/test-system-controls.sh` + `scripts/system-e2e/` | | Real volume, mute and brightness changes, all restored; Shortcuts signing; timeouts; Settings pane ids (`--all` flips dark mode). |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |

@@ -234,6 +234,7 @@ final class NotchHubController {
         case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
         case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize, notch: notch, screen: info)
         case .confirm: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.confirmSize, notch: notch, screen: info)
+        case .picker: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.pickerSize(options: model.picker?.options.count ?? 2), notch: notch, screen: info)
         case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
         }
         window.setFrame(frame, display: true, animate: false)
@@ -375,7 +376,25 @@ final class NotchHubController {
         }
     }
 
+    func setPicker(_ picker: PickerCard?) {
+        model.picker = picker
+        if picker != nil {
+            guard !model.isPoppedOut, model.mode != .expanded else { return }
+            shrinkTask?.cancel()
+            setWindowFrame(for: .picker)
+            model.mode = .picker
+        } else if model.mode == .picker {
+            model.mode = .collapsed
+            if let driving = model.driving { setDriving(driving) } else { shrinkWindowAfterAnimation() }
+        }
+    }
+
     private func observeCompanion() {
+        model.onPick = { [weak self] index in self?.companionManager.computerTasks.choose(index) }
+        companionManager.computerTasks.$pendingPicker
+            .removeDuplicates()
+            .sink { [weak self] picker in self?.setPicker(picker) }
+            .store(in: &cancellables)
         model.onDecideConfirmation = { [weak self] approved in self?.companionManager.computerTasks.decide(approved) }
         companionManager.computerTasks.$pendingCard
             .removeDuplicates()

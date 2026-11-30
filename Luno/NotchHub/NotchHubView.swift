@@ -24,6 +24,7 @@ struct NotchHubRootView: View {
         case .notice: return NotchGeometry.noticeSize
         case .driving: return NotchGeometry.drivingSize
         case .confirm: return NotchGeometry.confirmSize
+        case .picker: return NotchGeometry.pickerSize(options: model.picker?.options.count ?? 2)
         case .expanded: return model.hubSize
         }
     }
@@ -70,6 +71,10 @@ struct NotchHubRootView: View {
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.12)))
         } else if model.mode == .notice, let notice = model.notice {
             NotchNoticeContent(notice: notice, model: model)
+                .padding(.top, model.notchSize.height)
+                .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
+        } else if model.mode == .picker, let picker = model.picker {
+            NotchPickerContent(picker: picker, model: model)
                 .padding(.top, model.notchSize.height)
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
         } else if model.mode == .confirm, let card = model.confirmation {
@@ -552,6 +557,43 @@ private struct NotchNeedsYouPulse: View {
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { bright = true }
             }
             .allowsHitTesting(false)
+    }
+}
+
+/// "Which Rahul?": one button per match, or say the name or "the second one".
+private struct NotchPickerContent: View {
+    let picker: PickerCard
+    @ObservedObject var model: NotchHubModel
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.xs) {
+            HStack(spacing: LunoDS.Spacing.sm) {
+                SubagentMascotView(kind: .operator, phase: .needsYou, size: 32)
+                Text(picker.question).lunoText(.headline).foregroundStyle(palette.text)
+                Spacer()
+                LunoIconButton(systemImage: "xmark", help: "Cancel", size: .small) { model.onPick(nil) }
+            }
+            ForEach(Array(picker.options.prefix(5).enumerated()), id: \.offset) { index, option in
+                Button { model.onPick(index) } label: {
+                    HStack {
+                        Text("\(index + 1)").lunoText(.caption).foregroundStyle(palette.secondaryText).frame(width: 14)
+                        Text(option).lunoText(.callout).foregroundStyle(palette.text).lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, LunoDS.Spacing.xs)
+                    .frame(height: 34)
+                    .contentShape(Rectangle())
+                    .lunoSurface(radius: LunoDS.Radius.small, border: LunoDS.Border.small, shadow: .zero)
+                }
+                .buttonStyle(.plain)
+                .lunoPointerCursor()
+            }
+        }
+        .padding(.horizontal, LunoDS.Spacing.md)
+        .padding(.vertical, LunoDS.Spacing.xs)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onHover { model.onHoverPanel($0) }
     }
 }
 

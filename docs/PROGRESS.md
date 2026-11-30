@@ -392,7 +392,7 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
     - Privacy & Security settings
     - plus anything the planner flags
   - **Never:**
-    - banking, UPI, payment and trading apps and sites: 66 built-in domains, app names and bundle IDs, and window titles like "NetBanking"
+    - banking, UPI, payment and trading apps and sites: 62 built-in domains, app names and bundle IDs, and window titles like "NetBanking"
     - typing into password, OTP, PIN, CVV or card fields, or anything shaped like a card (Luhn), Aadhaar or PAN
     - CAPTCHAs
     - firewall, FileVault, Gatekeeper and similar switches
@@ -417,6 +417,33 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
     - a fake NetBanking page in a web view at netbanking.hdfcbank.com was refused before any action
     - the step 3 checks still pass
   - A new `notch-confirm` snapshot. Notch, voice, drawing, agents, action layer, system controls, design lint and the Xcode build all pass.
+
+### Computer control, step 5: the WhatsApp flow and app recipes
+
+- **WhatsApp has a fixed, fast route.** It is used for requests like:
+  - "open WhatsApp and send Rahul 'reaching in 10 mins'"
+  - "send Mom 'on my way' on WhatsApp"
+  - "WhatsApp Priya that the meeting moved"
+  - "Rahul ko WhatsApp pe bolo ki…"
+  - "WhatsApp 98765 43210 saying hi"
+  It works with the app, or with WhatsApp Web when the app isn't installed. Each step:
+  1. **Find the chat.**
+     - A number opens the chat by deep link with the text already in the box.
+     - A name is searched, and only a chat whose name really matches is opened.
+     - Several matches bring up a "Which Rahul?" picker in the notch. Click a name, or say it or "the second one".
+  2. **Type and check.** The message is typed (Hindi, Marathi and emoji included) and read back from the box. If the box got it wrong, Luno sets it directly and checks again.
+  3. **Confirm.** The card shows the name, the number (when the chat link or Contacts gives one; otherwise a red "check the name") and the exact text. It's skipped only for trusted contacts, with the switch on.
+  4. **Send and verify.** Enter sends. Luno then checks that the box emptied and the message is in the chat with its tick: "Sent to Rahul ✓".
+  - If anything looks unexpected, the general planner takes over with the WhatsApp tips, so the task still finishes.
+  - WhatsApp Web asking for a QR code makes Luno ask you to log in first.
+- **App recipes:** short markdown tips in `Luno/ComputerControl/Recipes/` for WhatsApp, Chrome, Safari, Finder, Notes, Spotify, System Settings, Mail and Calendar, covering the fastest shortcuts and deep links. The planner gets the recipe for the site or app in front and for the app the goal names (Gmail in Chrome gets the Mail tips first). Each file is copied into the app automatically.
+- **Tested:**
+  - 42 unit checks: request phrasings (quotes with apostrophes, Hinglish, Devanagari, numbers with and without country codes), deep links, the picker by name and ordinal, finding chats and the message box, trusted contacts, and the recipes.
+  - `scripts/test-agent-loop.sh` against a fake WhatsApp with search, two Rahuls and Mom. All 21 checks pass:
+    - it found Mom, typed "on my way 🙏 मैं आ रहा हूँ" exactly, the card named Mom with that exact text, then it sent and saw the tick: "Sent to Mom ✓"
+    - "send Rahul…" brought up the picker, "Rahul Sharma" opened the right chat, and Cancel on the card left the text unsent in the box
+  - A new `notch-picker` snapshot. All unit suites (81 agent, 85 system, 72 safety), the action layer, voice, agents, system controls, design lint and the Xcode build pass. The build bundles all 9 recipes.
+- **Please check on your Mac with real WhatsApp:** "open WhatsApp and send <a friend> 'test from Luno'". The real app's labels may differ from the fake one; if the route hands over to the planner, tell me what it said.
 
 ### Prompt 12B, step 2: the mascot
 

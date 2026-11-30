@@ -60,6 +60,18 @@ final class ComputerTaskRunner: ObservableObject {
     @Published private(set) var cursorPoint: CGPoint?
     /// The confirm card waiting for a click or a spoken yes.
     @Published private(set) var pendingCard: ConfirmationCard?
+    @Published private(set) var pendingPicker: PickerCard?
+    /// Test hook for pickers (default: the notch picker and voice).
+    var choose: ((String, [String]) async -> Int?)?
+    /// Built-in flows (WhatsApp) run before the general planner; tests can turn them off.
+    var usesBuiltInFlows = true
+    var whatsAppTarget: () -> WhatsAppTarget = { .installed }
+
+    /// For built-in flows: the notch step and the driving cursor.
+    func setDriving(step: Int, activity: String, point: CGPoint?) {
+        status = .running(step: step, activity: activity)
+        if let point { cursorPoint = point }
+    }
     var isActive: Bool { status != .idle }
 
     let session: ComputerSession
@@ -143,6 +155,39 @@ final class ComputerTaskRunner: ObservableObject {
         }
     }
 
+    /// Shows the confirm card (or the test hook) and waits for the decision.
+    func approve(_ card: ConfirmationCard, goal: String, action: ComputerAction, activity: String, screen: ScreenSummary?) async -> Bool {
+        if let confirm {
+            status = .confirming(activity)
+            killSwitch.stop()
+            let approved = await confirm(Confirmation(goal: goal, action: action, card: card, activity: activity, screen: screen))
+            if !Task.isCancelled { killSwitch.start() }
+            return approved
+        }
+        pendingCard = card
+        let answer = await ask(card.question, confirming: true)
+        pendingCard = nil
+        return answer.map(Self.isYes) ?? false
+    }
+
+    /// A small picker ("Which Rahul?"): a click on an option, or the name or
+    /// "the second one" said aloud. nil: cancelled or no answer.
+    func pick(_ question: String, options: [String]) async -> Int? {
+        if let choose { return await choose(question, options) }
+        pendingPicker = PickerCard(question: question, options: options)
+        let answer = await ask(question)
+        pendingPicker = nil
+        guard let answer else { return nil }
+        if answer.hasPrefix("__choice:") { return Int(answer.dropFirst("__choice:".count)) }
+        return PickerCard.match(answer, in: options)
+    }
+
+    /// The picker's buttons (nil: Cancel).
+    func choose(_ index: Int?) {
+        guard pendingPicker != nil else { return }
+        resumeAnswer(index.map { "__choice:\($0)" } ?? "cancel")
+    }
+
     private func resumeAnswer(_ text: String?) {
         let continuation = answerContinuation
         answerContinuation = nil
@@ -150,7 +195,7 @@ final class ComputerTaskRunner: ObservableObject {
     }
 
     /// Speaks a question and waits for the answer (nil: stopped, timed out).
-    private func ask(_ question: String, confirming: Bool = false) async -> String? {
+    func ask(_ question: String, confirming: Bool = false) async -> String? {
         status = confirming ? .confirming(question) : .waitingForAnswer(question)
         // The user may move the mouse to answer; the kill switch rests meanwhile.
         killSwitch.stop()
@@ -193,7 +238,23 @@ final class ComputerTaskRunner: ObservableObject {
         onMark(.computerTaskStarted, "\(lane.rawValue) lane · up to \(maximum) steps")
         killSwitch.start()
 
-        loop: while history.count < maximum {
+        // The demo case has a fixed, fast route; anything unexpected falls through to the planner.
+        var finishedByFlow = false
+        if usesBuiltInFlows, let request = WhatsAppRequest.parse(goal) {
+            let flow = await runWhatsApp(request, goal: goal)
+            history = flow.steps
+            onMark(.computerStepActed, "WhatsApp route · \(flow.steps.count) steps")
+            switch flow.outcome {
+            case .finished(let result, let line):
+                outcome = result
+                closing = line
+                finishedByFlow = true
+            case .handOver(let text):
+                note = text
+            }
+        }
+
+        loop: while !finishedByFlow, history.count < maximum {
             guard !Task.isCancelled else { break }
             status = .running(step: history.count + 1, activity: history.isEmpty ? "looking at the screen" : "checking the screen")
             if consecutiveFailures >= 2 {
@@ -218,7 +279,8 @@ final class ComputerTaskRunner: ObservableObject {
 
             var request = LunoBrainRequest(
                 userTranscript: ComputerPlanner.stepInput(goal: goal, stepNumber: history.count + 1, maximumSteps: maximum, history: history,
-                                                          userAnswers: answers, screen: screen, note: note),
+                                                          userAnswers: answers, screen: screen, note: note,
+                                                          recipes: AppRecipes.recipes(goal: goal, screen: screen)),
                 screenCaptures: captures, conversationHistory: [])
             request.plannerInstructions = ComputerPlanner.instructions
             request.effort = lane == .slow ? "medium" : "low"
@@ -294,18 +356,7 @@ final class ComputerTaskRunner: ObservableObject {
                     let card = ConfirmationCard.make(kind: kind, action: action, screen: rawScreen,
                                                      plannerRecipient: (reply.recipientName, reply.recipientHandle),
                                                      plannerText: reply.message, activity: reply.activity)
-                    let approved: Bool
-                    if let confirm {
-                        status = .confirming(reply.activity)
-                        killSwitch.stop()
-                        approved = await confirm(Confirmation(goal: goal, action: action, card: card, activity: reply.activity, screen: rawScreen))
-                        if !Task.isCancelled { killSwitch.start() }
-                    } else {
-                        pendingCard = card
-                        let answer = await ask(card.question, confirming: true)
-                        pendingCard = nil
-                        approved = answer.map(Self.isYes) ?? false
-                    }
+                    let approved = await approve(card, goal: goal, action: action, activity: reply.activity, screen: rawScreen)
                     guard !Task.isCancelled else { break loop }
                     guard approved else {
                         outcome = .declined
@@ -351,6 +402,7 @@ final class ComputerTaskRunner: ObservableObject {
         task = nil
         watchdog = nil
         pendingCard = nil
+        pendingPicker = nil
         status = .idle
         cursorPoint = nil
         onFinish(report)

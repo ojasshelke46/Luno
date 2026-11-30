@@ -24,6 +24,8 @@ final class NotchHubModel: ObservableObject {
         case driving
         /// A risky step waits: exactly what will happen, Cancel or approve.
         case confirm
+        /// "Which Rahul?": a few choices.
+        case picker
     }
 
     /// "Luno is driving: step 3, typing the message".
@@ -85,6 +87,7 @@ final class NotchHubModel: ObservableObject {
     @Published var notice: Notice?
     @Published var driving: Driving?
     @Published var confirmation: ConfirmationCard?
+    @Published var picker: PickerCard?
     /// A macOS Focus is on: notices become a small dot on the pill.
     @Published var isFocusOn = false
     /// Bumped when a helper launches: the main Luno does a little split squish.
@@ -128,6 +131,7 @@ final class NotchHubModel: ObservableObject {
     var onOpenNotice: () -> Void = {}
     var onDismissNotice: () -> Void = {}
     var onDecideConfirmation: (Bool) -> Void = { _ in }
+    var onPick: (Int?) -> Void = { _ in }
     var onResize: (CGSize) -> Void = { _ in }
     var onResizeEnded: () -> Void = {}
 

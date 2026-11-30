@@ -169,7 +169,7 @@ nonisolated enum ComputerPlanner {
 
     /// The text part of one planning request (the screenshots go alongside).
     static func stepInput(goal: String, stepNumber: Int, maximumSteps: Int, history: [ComputerStepRecord],
-                          userAnswers: [String], screen: ScreenSummary?, note: String?) -> String {
+                          userAnswers: [String], screen: ScreenSummary?, note: String?, recipes: [AppRecipe] = []) -> String {
         var lines = ["Goal: \(goal)", "Step \(stepNumber) of at most \(maximumSteps)."]
         if history.isEmpty {
             lines.append("Nothing done yet.")
@@ -181,6 +181,7 @@ nonisolated enum ComputerPlanner {
         }
         for answer in userAnswers { lines.append("The user answered: \u{201C}\(answer)\u{201D}") }
         if let note { lines.append("Note: \(note)") }
+        for recipe in recipes { lines.append("Tips (\(recipe.name)):\n\(recipe.body)") }
         if let screen {
             var text = screen.text
             if text.count > 9000 { text = String(text.prefix(9000)) + "\n  … (cut)" }
