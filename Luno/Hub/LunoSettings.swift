@@ -118,6 +118,7 @@ final class LunoSettings: ObservableObject {
         maxParallelTasks = min(max(defaults.object(forKey: "maxParallelTasks") as? Int ?? 3, 1), 5)
         agentTabsInWorkspaceWindow = defaults.bool(forKey: "agentTabsInWorkspaceWindow")
         toldAboutDebuggingBar = defaults.bool(forKey: "toldAboutDebuggingBar")
+        circleToSearch = defaults.object(forKey: "circleToSearch") as? Bool ?? true
         trustedContacts = (defaults.data(forKey: "trustedContacts")).flatMap { try? JSONDecoder().decode([TrustedContact].self, from: $0) } ?? []
         skipConfirmForTrustedTexts = defaults.bool(forKey: "skipConfirmForTrustedTexts")
         extraBlockedApps = defaults.stringArray(forKey: "extraBlockedApps") ?? []
@@ -158,6 +159,8 @@ final class LunoSettings: ObservableObject {
     @Published var maxParallelTasks: Int { didSet { defaults.set(maxParallelTasks, forKey: "maxParallelTasks") } }
     /// Agent tabs go in a separate "Luno workspace" window behind the user's.
     @Published var agentTabsInWorkspaceWindow: Bool { didSet { defaults.set(agentTabsInWorkspaceWindow, forKey: "agentTabsInWorkspaceWindow") } }
+    /// Circling something while holding the talk shortcut asks about it.
+    @Published var circleToSearch: Bool { didSet { defaults.set(circleToSearch, forKey: "circleToSearch") } }
     /// Chrome's "Luno started debugging this browser" bar was explained once.
     @Published var toldAboutDebuggingBar: Bool { didSet { defaults.set(toldAboutDebuggingBar, forKey: "toldAboutDebuggingBar") } }
     @Published var trustedContacts: [TrustedContact] { didSet { defaults.set(try? JSONEncoder().encode(trustedContacts), forKey: "trustedContacts") } }

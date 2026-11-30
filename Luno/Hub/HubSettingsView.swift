@@ -658,10 +658,16 @@ private struct ShortcutsSettingsPage: View {
         SettingsPage(title: "Shortcuts", subtitle: "Click a shortcut, then press the new keys. Esc cancels.") {
             LunoCard {
                 VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
-                    SettingRow(title: "Talk", detail: "Hold to ask; let go to send") {
+                    SettingRow(title: "Talk and circle", detail: "Hold to ask; circle something while holding to ask about it") {
                         LunoMenu(title: "Talk", options: LunoSettings.TalkShortcut.allCases.map { ($0, $0.display, nil) }, selection: $settings.talkShortcut)
                     }
                     .zIndex(3)
+                    Toggle("Circle to Search: circle something while holding the talk shortcut", isOn: $settings.circleToSearch)
+                        .toggleStyle(.luno)
+                    if NSWorkspace.shared.isVoiceOverEnabled && settings.talkShortcut == .controlOption {
+                        Text("VoiceOver also uses Control + Option. Pick another talk shortcut so they don't clash.")
+                            .lunoText(.caption).foregroundStyle(LunoDS.Colors.errorRed).fixedSize(horizontal: false, vertical: true)
+                    }
                     SettingRow(title: "Dictate", detail: "Hold to type with your voice") { ShortcutRecorder(name: "Dictate", binding: $settings.dictateShortcut) }
                     SettingRow(title: "Draw on screen") { ShortcutRecorder(name: "Draw", binding: $settings.drawShortcut) }
                     SettingRow(title: "Open the hub") { ShortcutRecorder(name: "Open hub", binding: $settings.openHubShortcut) }
@@ -737,7 +743,7 @@ private struct ComputerControlSettingsPage: View {
                         SubagentMascotView(kind: .operator, size: 40, frozenTime: 0.5)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("You're always in charge").lunoText(.headline).foregroundStyle(palette.text)
-                            Text("A red border shows while Luno is driving. Press Escape, press the talk shortcut, or just move your mouse and Luno stops at once, then tells you what it finished.")
+                            Text("Luno works in the background with its own ghost cursor: your cursor, typing and clipboard stay yours. Stop a task with its Stop button, or press Escape twice or say \u{201C}stop everything\u{201D}. If Luno ever needs your real cursor it asks first; while it borrows it a red border shows, and moving your mouse stops it at once.")
                                 .lunoText(.callout).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                         }
                     }

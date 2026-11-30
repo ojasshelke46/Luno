@@ -78,7 +78,7 @@ extension CompanionManager {
         }
         steps.append(ComputerStepRecord(number: 3, action: "summarise", summary: "summarised the results", succeeded: true, detail: nil))
         let card = "## \(query)\n\n" + markdown.trimmingCharacters(in: .whitespacesAndNewlines)
-        responseCards.show(question: item.goal, markdown: card)
+        if let handler = webSearchSummaryHandlers.removeValue(forKey: item.id) { handler(card) } else { responseCards.show(question: item.goal, markdown: card) }
         chatStore?.recordTurn(question: item.goal, source: computerTaskOrigins[item.id]?.source ?? .voice, answer: WebSearchRequest.spokenPart(of: markdown),
                               card: card, chips: ["searched in a background tab"], screenshots: [], into: computerTaskOrigins[item.id]?.chatID)
         updateReferents(for: computerTaskOrigins[item.id]?.chatID) { $0.lastURL = URL(string: WebSearchRequest.url(for: query)) }

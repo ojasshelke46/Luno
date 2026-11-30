@@ -539,6 +539,10 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Capabilities/WebSearch.swift` | ~110 | "Search X on Google": background tab, then a summary card. |
 | `browser-extension/agent-engine.js` | ~270 | Agent tabs: tab groups, chrome.debugger input, snapshots, screenshots, in-page ghost, one task per tab. |
 | `scripts/test-background.sh`, `test-browser-engine.sh`, `test-scheduler.sh` | | 12E Part D: the background engine against a covered app, the browser engine in a throwaway Chrome for Testing profile, the scheduler. |
+| `Luno/Circle/CircleGesture.swift` | ~140 | Circle to Search: the gesture path (`CirclePath`), crop and small whole-screen captures (shielded), on-device OCR, the prompt. |
+| `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
+| `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
+| `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |

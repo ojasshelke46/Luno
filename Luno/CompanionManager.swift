@@ -307,6 +307,18 @@ final class CompanionManager: ObservableObject {
         return try await self.brainRouter.complete(request)
     }
     let fileCards = FileCardController()
+    /// Circle to Search: the ink while the talk shortcut is held, and the answer card.
+    let circles = CircleController()
+    let circleCard = CircleCardController()
+    /// A circle drawn on the last press, waiting for its question (or silence).
+    var pendingCircle: (path: CirclePath, screens: Task<[CompanionScreenCapture], Error>)?
+    var circleTurnScreens: Task<[CompanionScreenCapture], Error>?
+    /// The open circle: its crop, the small whole screen and the text read in it.
+    var circleSession: (captures: [CompanionScreenCapture], text: String, rect: CGRect)?
+    var circleAnswerCancellable: AnyCancellable?
+    var warnedAboutVoiceOver = false
+    /// Web searches whose summary goes into a card other than the usual one (the circle card).
+    var webSearchSummaryHandlers: [String: (String) -> Void] = [:]
     /// Test harnesses: receive each lane dispatch and spoken line instead of
     /// starting agents or speaking aloud.
     var toolLaneObserver: ((Intent, String) -> Void)?
@@ -780,6 +792,7 @@ final class CompanionManager: ObservableObject {
                 dictationMessage = ""
             } else {
                 (turnTimer, screens) = prepareBrainTurn()
+                if let screens { beginCircleIfEnabled(screens: screens) }
             }
             hasMarkedFirstPartialForCurrentTurn = false
             liveTranscriptText = ""
@@ -833,6 +846,8 @@ final class CompanionManager: ObservableObject {
                                 return
                             }
                             let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "voice → \(decision)", detail: finalTranscript) }
+                            // Circled while asking: the question is about the circle.
+                            if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }
                             if self.routeMemoryCommand(finalTranscript) { route("memory command"); return }
                             if self.routeSystemCommand(finalTranscript, source: .voice) { route("system command"); return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { route("agent job (slow lane, tools)"); return }
@@ -851,6 +866,7 @@ final class CompanionManager: ObservableObject {
         case .released:
             guard activeShortcutIsDictation == dictating else { return }
             activeShortcutIsDictation = nil
+            if !dictating { finishCircleGesture() }
             // Cancel the pending start task in case the user released the shortcut
             // before the async startPushToTalk had a chance to begin recording.
             // Without this, a quick press-and-release drops the release event and
@@ -954,9 +970,12 @@ final class CompanionManager: ObservableObject {
         source: ChatMessage.Source = .voice,
         speaks: Bool = true,
         chatID: String? = nil,
+        showsCards: Bool = true,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
         usageCounter.countQuestion()
+        // Harnesses observing spoken lines never play audio.
+        let speaks = speaks && spokenLineObserver == nil
         currentTurnSource = source
         streamingAnswer = ""
         currentResponseTask?.cancel()
@@ -1087,12 +1106,12 @@ final class CompanionManager: ObservableObject {
                 enqueue(chunker.finish(), final: true)
                 if refusalHeldBack { throw CancellationError() }
 
-                if let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
+                if showsCards, let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
                     responseCards.show(question: transcript, markdown: markdown)
                     turnTimer.mark(.responseCardShown)
                 }
 
-                turnOutcome = VoiceTurnOutcome(spokenText: spokenText, captures: screenCaptures,
+                turnOutcome = VoiceTurnOutcome(spokenText: spokenText, card: cardMarkdown, captures: screenCaptures,
                                                pointedTarget: currentTurnPointedTarget, drawings: drawings)
 
                 // Save this exchange to conversation history (with the point tag
@@ -1288,6 +1307,8 @@ final class CompanionManager: ObservableObject {
 /// What one voice turn showed, for walkthrough records.
 struct VoiceTurnOutcome {
     var spokenText: String
+    /// The answer's card (Markdown), when there was one.
+    var card: String? = nil
     var captures: [CompanionScreenCapture]
     var pointedTarget: (screenNumber: Int, pixel: CGPoint, label: String)?
     var drawings: [DrawingInstruction]

@@ -703,6 +703,23 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `TaskSchedulerTests` (42).
   - Notch, refusal guard and file tests, and the Xcode build, pass.
 
+### Prompt 12E Part E: Circle to Search (2026-11-30)
+
+- **The gesture:** holding the talk shortcut (Control + Option by default, rebindable) is also Circle to Search. A red marker trail follows the pointer (thick, rounded, glowing, with a fading tail).
+- **Circle or talk:** if the path circles something, the turn becomes a circle query. A twitch stays ordinary push to talk.
+- **On release:**
+  - The selection box plus padding is cropped from the shielded screenshot.
+  - The text inside is read on the Mac.
+  - The crop, a small whole-screen picture, that text and the question go to the brain as "the user circled this". With no question, Luno identifies and explains what was circled.
+- **The answer card** sits beside the circle, with Search on Google (a background tab, summary in the same card), Explain, Translate, Copy text, Ask follow up and Save to chat.
+- **Ink:** it fades over 1.5 s, and the area stays softly highlighted while the card is open.
+- **Saving:** circle turns are saved to the chat and to memory.
+- **VoiceOver:** Luno warns about the shared key. There's a Settings toggle.
+- **Tests:**
+  - `scripts/test-circle.sh` (13).
+  - `CircleGestureTests` (13): what counts as a circle; Retina and second-display pixel mapping.
+  - The notch Shortcuts snapshot was re-recorded.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -200,14 +200,16 @@ extension CompanionManager {
     }
 
     /// "Search Wispr Flow on Google": a background tab, then a summary card.
-    func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?) -> Bool {
+    func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?, onSummary: ((String) -> Void)? = nil) -> Bool {
         speakWhenFree("Searching for \(query).")
         let plan = EnginePlan(engine: .browser, appName: "Google", kind: .research)
         let job: TaskScheduler.Job = { [weak self] surface, item in
             guard let self else { return WebSearchRequest.failedReport(item.goal, "Luno closed.") }
             return await self.runWebSearch(query, surface: surface, item: item)
         }
-        return startComputerTask(request, source: source, chatID: chatID, plan: plan, job: job)
+        let started = startComputerTask(request, source: source, chatID: chatID, plan: plan, job: job)
+        if let onSummary, let id = computerTasks.tasks.last?.id { webSearchSummaryHandlers[id] = onSummary }
+        return started
     }
 
     // MARK: Quick actions from the voice lane
