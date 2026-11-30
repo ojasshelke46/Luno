@@ -201,8 +201,10 @@ extension ComputerTaskRunner {
 
     /// Where WhatsApp lives on this Mac. Tests point it at a bench app.
     struct WhatsAppTarget {
-        /// The app to open; nil means WhatsApp Web in the default browser.
+        /// The app to open; nil means WhatsApp Web (in a background tab when the task has one).
         var appName: String?
+        /// WhatsApp Web's address (tests point it at a local fixture).
+        var webURL = "https://web.whatsapp.com"
         static var installed: WhatsAppTarget {
             let installed = WhatsAppScreen.bundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
             return WhatsAppTarget(appName: installed ? "WhatsApp" : nil)
@@ -251,7 +253,7 @@ extension ComputerTaskRunner {
             if let appName = target.appName {
                 guard await act(.focusApp(appName), "opening WhatsApp").succeeded else { return (.handOver(handOver), steps) }
             } else {
-                guard await act(.openURL("https://web.whatsapp.com"), "opening WhatsApp Web").succeeded else { return (.handOver(handOver), steps) }
+                guard await act(.openURL(target.webURL), "opening WhatsApp Web").succeeded else { return (.handOver(handOver), steps) }
             }
             guard var screen = await waitFor(target.appName == nil ? 20 : 6, { WhatsAppScreen.searchField(in: $0.elements) != nil || Self.needsLogin($0) }) else {
                 return (.handOver("I couldn't find the chat search. " + handOver), steps)
@@ -329,22 +331,31 @@ extension ComputerTaskRunner {
         // 5. Send, then find the message and its tick in the chat.
         let snippet = String(request.message.prefix(30))
         let composerID = WhatsAppScreen.composer(in: screen.elements)?.id
-        let earlier = screen.elements.filter { $0.id != composerID && ($0.label.contains(snippet) || ($0.value ?? "").contains(snippet)) }.count
+        // Bubbles are elements in the app, and page text on WhatsApp Web.
+        func bubbleCount(_ screen: ScreenSummary, excluding box: String?) -> Int {
+            let elements = screen.elements.filter { $0.id != box && ($0.label.contains(snippet) || ($0.value ?? "").contains(snippet)) }.count
+            let lines = screen.recognizedText.filter { $0.contains(snippet) }.count
+            return max(elements, lines - (WhatsAppScreen.composer(in: screen.elements).map { ($0.value ?? "").contains(snippet) ? 1 : 0 } ?? 0))
+        }
+        let earlier = bubbleCount(screen, excluding: composerID)
         await act(.key("enter"), "sending the message")
         let delivered = await waitFor(6) { screen in
             let box = WhatsAppScreen.composer(in: screen.elements)
             let emptied = (box?.value ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            let bubbles = screen.elements.filter { $0.id != box?.id && ($0.label.contains(snippet) || ($0.value ?? "").contains(snippet)) }
-            return emptied && bubbles.count > earlier
+            return emptied && bubbleCount(screen, excluding: box?.id) > earlier
         }
         guard let delivered else {
             return (.finished(.failed, "I pressed Send, but I can't see the message in the chat yet. Please check \(appLabel)."), steps)
         }
         let ticked = delivered.elements.contains { $0.label.range(of: WhatsAppScreen.statusPattern, options: [.regularExpression, .caseInsensitive]) != nil }
+            || delivered.recognizedText.contains { $0.contains(snippet) && ($0.contains("✓") || $0.range(of: WhatsAppScreen.statusPattern, options: [.regularExpression, .caseInsensitive]) != nil) }
         return (.finished(.done, ticked ? "Sent to \(chatName) ✓" : "Sent to \(chatName). I can't see the tick yet."), steps)
     }
 
+    static let loginPattern = #"(scan the qr|scan to log in|steps to log in|log in with phone|link with phone|use whatsapp on your computer)"#
+
     static func needsLogin(_ screen: ScreenSummary) -> Bool {
-        screen.elements.contains { $0.label.range(of: #"(scan the qr|log in with phone|link with phone|use whatsapp on your computer)"#, options: [.regularExpression, .caseInsensitive]) != nil }
+        screen.elements.contains { $0.label.range(of: loginPattern, options: [.regularExpression, .caseInsensitive]) != nil }
+            || screen.recognizedText.contains { $0.range(of: loginPattern, options: [.regularExpression, .caseInsensitive]) != nil }
     }
 }

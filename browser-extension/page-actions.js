@@ -19,7 +19,9 @@ export function lunoPage(action, args) {
   const INTERACTIVE = [
     "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
     "[role=button]", "[role=link]", "[role=checkbox]", "[role=radio]", "[role=tab]", "[role=menuitem]",
-    "[role=option]", "[role=switch]", "[role=textbox]", "[role=combobox]", "[contenteditable=''], [contenteditable=true]",
+    "[role=option]", "[role=switch]", "[role=textbox]", "[role=searchbox]", "[role=combobox]", "[contenteditable=''], [contenteditable=true]",
+    // Chat lists and grids (WhatsApp Web, Gmail): rows people click.
+    "[role=listitem][tabindex]", "[role=row][tabindex]", "[role=gridcell][tabindex]", "[tabindex='0'][aria-label]",
   ].join(",");
   const SECRET_HINT = /pass(word|code|phrase)?|pwd|passwd|\bpin\b|otp|one.?time|verification.?code|cvv|cvc|csc|security.?code/i;
 
@@ -93,6 +95,10 @@ export function lunoPage(action, args) {
       if (element.required) item.required = true;
       if (element.disabled) item.disabled = true;
       if (element instanceof HTMLSelectElement) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
+    }
+    if (element.isContentEditable) {
+      const typed = clean(element.innerText, 400);
+      if (typed) item.value = typed;
     }
     if (element instanceof HTMLAnchorElement && element.href) item.href = element.href.slice(0, 300);
     return item;

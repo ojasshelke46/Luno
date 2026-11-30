@@ -35,6 +35,30 @@ enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The colour as 0xRRGGBB, for ghost cursors drawn inside web pages.
+    var hex: UInt32 {
+        switch self {
+        case .research: 0x5BF29B
+        case .browser: 0x9B5CF6
+        case .writer: 0xFF4FA3
+        case .coder: 0x19DAF5
+        case .workflow: 0xFF7A1A
+        case .operator: 0xFF5A5F
+        }
+    }
+
+    /// The nth running task of this kind gets a lighter shade (0 = the base colour).
+    func shade(_ index: Int) -> (color: Color, css: String) {
+        let lighten = min(Double(index) * 0.38, 0.75)
+        func channel(_ shift: UInt32) -> Double {
+            let value = Double((hex >> shift) & 0xFF) / 255
+            return value + (1 - value) * lighten
+        }
+        let (red, green, blue) = (channel(16), channel(8), channel(0))
+        let css = String(format: "#%02X%02X%02X", Int(red * 255), Int(green * 255), Int(blue * 255))
+        return (Color(.sRGB, red: red, green: green, blue: blue, opacity: 1), css)
+    }
+
     /// Which helper a background job looks like, from its task and how it ran.
     static func classify(task: String, usedBrowser: Bool = false, isRoutine: Bool = false, controlsMac: Bool = false) -> SubagentKind {
         if controlsMac { return .operator }

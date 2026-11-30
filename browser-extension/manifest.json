@@ -1,11 +1,23 @@
 {
   "manifest_version": 3,
   "name": "Luno",
-  "description": "Lets Luno's agents open tabs, read pages, click and type for you. Passwords are always left to you.",
-  "version": "1.0.0",
+  "description": "Lets Luno's agents work in background tabs: open pages, read, click and type without touching your tab. Passwords are always left to you.",
+  "version": "1.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8CNj9XZUHRSrbmDOABXuCg1hkPwPzBlrTlkMRDW96C1CTr8wSDj4tldKC5i217BZcjYCNIcmrIG7V2e6U+u+llIgk7fmQeBwU4cZkMyVLXkCMMbmwYKqGNe7/MBpqzfYB3LLTJuWVqXlB3EuUCAxXiaed5HyHTg6wa3KR7OKg8IkOo5vrRaM6Z+hHo5ADO2uWms/+RjtwnA8Suoq5QZtbnnZDlq+IUqBbUxAkg5WlUlHQ3OrHcmHjbB4SUu1TRe1mgIFAG0hUo7Lzb+pIkEzaNLKJp2o6qeAt9TNRpI38hjjzkAeWEXd3bJF0yC/vWIEigtGjFE5d9Pa4ealvtS0sQIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["nativeMessaging", "tabs", "scripting", "alarms"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" }
+  "permissions": [
+    "nativeMessaging",
+    "tabs",
+    "scripting",
+    "alarms",
+    "debugger",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
 }

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Search</title>
+<style>body{font:16px -apple-system;margin:40px} input{font-size:18px;width:420px;padding:8px} li{margin:10px 0}</style></head>
+<body>
+<form id="form"><input name="q" aria-label="Search" autocomplete="off"><button type="submit">Search</button></form>
+<ol id="results"></ol><p id="log"></p>
+<script>
+const form = document.getElementById("form"), results = document.getElementById("results");
+const trusted = [];
+document.addEventListener("click", (event) => trusted.push(event.isTrusted), true);
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const q = form.q.value;
+  document.title = q + " - Search";
+  results.innerHTML = `<li><a href="#wispr">Wispr Flow — voice dictation that types for you</a><p>Wispr Flow turns speech into polished text in any app, on Mac and Windows.</p></li>
+    <li><a href="#review">Wispr Flow review: is it worth it?</a><p>A hands-on review of the dictation app.</p></li>`;
+  document.getElementById("log").textContent = `searched: ${q} · focus: ${document.hasFocus()} · trusted clicks: ${trusted.filter(Boolean).length}`;
+});
+</script></body></html>

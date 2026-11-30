@@ -3,6 +3,7 @@
 // host mode) and runs the commands Luno's agents send. See
 // docs/browser-protocol.md for the message format.
 import { lunoPage } from "./page-actions.js";
+import { agentCommands } from "./agent-engine.js";
 
 const HOST = "in.luno.browser";
 const VERSION = chrome.runtime.getManifest().version;
@@ -125,7 +126,7 @@ const commands = {
 
 async function handle(message) {
   if (message?.type !== "command" || typeof message.id !== "number") return;
-  const command = commands[message.command];
+  const command = commands[message.command] ?? agentCommands[message.command];
   if (!command) return fail(message.id, "unknown_command", `Unknown command ${message.command}`);
   try {
     reply(message.id, await command(message.params ?? {}));

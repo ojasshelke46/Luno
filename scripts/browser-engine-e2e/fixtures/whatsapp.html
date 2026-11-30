@@ -1,0 +1,45 @@
+<!doctype html><html><head><meta charset="utf-8"><title>WhatsApp</title>
+<style>body{font:15px -apple-system;margin:0;display:flex;height:100vh} #side{width:300px;border-right:1px solid #ccc;padding:10px}
+#main{flex:1;display:flex;flex-direction:column;padding:10px} #bubbles{flex:1} .bubble{background:#d9fdd3;margin:6px;padding:6px 10px;border-radius:8px;width:fit-content}
+[contenteditable]{border:1px solid #aaa;min-height:24px;padding:6px;border-radius:6px} .row{padding:10px;cursor:pointer} .row:hover{background:#eee}</style></head>
+<body>
+<div id="side">
+  <div contenteditable="true" role="textbox" aria-label="Search or start new chat" id="search"></div>
+  <div id="chats"></div>
+</div>
+<div id="main"><header id="header" aria-label="chat header"></header><div id="bubbles"></div>
+  <div contenteditable="true" role="textbox" aria-label="Type a message" id="composer"></div></div>
+<script>
+const people = ["Rahul Sharma", "Rahul Verma", "Mom"];
+const search = document.getElementById("search"), chats = document.getElementById("chats");
+const composer = document.getElementById("composer"), bubbles = document.getElementById("bubbles");
+let open = null;
+function render() {
+  const q = search.textContent.trim().toLowerCase();
+  chats.innerHTML = "";
+  for (const name of people.filter((p) => !q || p.toLowerCase().includes(q))) {
+    const row = document.createElement("div");
+    row.className = "row"; row.setAttribute("role", "listitem"); row.tabIndex = 0;
+    row.setAttribute("aria-label", `${name}, last message 10:42`);
+    row.textContent = name;
+    row.addEventListener("click", () => { open = name; document.getElementById("header").innerHTML = `<span>${name}</span>`; composer.focus(); });
+    chats.appendChild(row);
+  }
+}
+search.addEventListener("input", render);
+composer.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !open) return;
+  event.preventDefault();
+  const text = composer.textContent.trim();
+  if (!text) return;
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.innerHTML = `<span>${text.replace(/[<>&]/g, "")}</span> <span role="img" aria-label="Delivered">✓✓</span>`;
+  bubbles.appendChild(bubble);
+  composer.textContent = "";
+  const log = JSON.parse(localStorage.getItem("sent") || "[]").concat([{ to: open, text }]);
+  localStorage.setItem("sent", JSON.stringify(log));
+  document.title = `WhatsApp (${log.filter((item) => item.to === open).length} sent to ${open})`;
+});
+render();
+</script></body></html>

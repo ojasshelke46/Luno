@@ -5,13 +5,25 @@ enum BrowserExtensionFiles {
 {
   "manifest_version": 3,
   "name": "Luno",
-  "description": "Lets Luno's agents open tabs, read pages, click and type for you. Passwords are always left to you.",
-  "version": "1.0.0",
+  "description": "Lets Luno's agents work in background tabs: open pages, read, click and type without touching your tab. Passwords are always left to you.",
+  "version": "1.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8CNj9XZUHRSrbmDOABXuCg1hkPwPzBlrTlkMRDW96C1CTr8wSDj4tldKC5i217BZcjYCNIcmrIG7V2e6U+u+llIgk7fmQeBwU4cZkMyVLXkCMMbmwYKqGNe7/MBpqzfYB3LLTJuWVqXlB3EuUCAxXiaed5HyHTg6wa3KR7OKg8IkOo5vrRaM6Z+hHo5ADO2uWms/+RjtwnA8Suoq5QZtbnnZDlq+IUqBbUxAkg5WlUlHQ3OrHcmHjbB4SUu1TRe1mgIFAG0hUo7Lzb+pIkEzaNLKJp2o6qeAt9TNRpI38hjjzkAeWEXd3bJF0yC/vWIEigtGjFE5d9Pa4ealvtS0sQIDAQAB",
   "minimum_chrome_version": "116",
-  "permissions": ["nativeMessaging", "tabs", "scripting", "alarms"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" }
+  "permissions": [
+    "nativeMessaging",
+    "tabs",
+    "scripting",
+    "alarms",
+    "debugger",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
 }
 """####),
         ("background.js", ####"""
@@ -20,6 +32,7 @@ enum BrowserExtensionFiles {
 // host mode) and runs the commands Luno's agents send. See
 // docs/browser-protocol.md for the message format.
 import { lunoPage } from "./page-actions.js";
+import { agentCommands } from "./agent-engine.js";
 
 const HOST = "in.luno.browser";
 const VERSION = chrome.runtime.getManifest().version;
@@ -142,7 +155,7 @@ const commands = {
 
 async function handle(message) {
   if (message?.type !== "command" || typeof message.id !== "number") return;
-  const command = commands[message.command];
+  const command = commands[message.command] ?? agentCommands[message.command];
   if (!command) return fail(message.id, "unknown_command", `Unknown command ${message.command}`);
   try {
     reply(message.id, await command(message.params ?? {}));
@@ -181,7 +194,9 @@ export function lunoPage(action, args) {
   const INTERACTIVE = [
     "a[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
     "[role=button]", "[role=link]", "[role=checkbox]", "[role=radio]", "[role=tab]", "[role=menuitem]",
-    "[role=option]", "[role=switch]", "[role=textbox]", "[role=combobox]", "[contenteditable=''], [contenteditable=true]",
+    "[role=option]", "[role=switch]", "[role=textbox]", "[role=searchbox]", "[role=combobox]", "[contenteditable=''], [contenteditable=true]",
+    // Chat lists and grids (WhatsApp Web, Gmail): rows people click.
+    "[role=listitem][tabindex]", "[role=row][tabindex]", "[role=gridcell][tabindex]", "[tabindex='0'][aria-label]",
   ].join(",");
   const SECRET_HINT = /pass(word|code|phrase)?|pwd|passwd|\bpin\b|otp|one.?time|verification.?code|cvv|cvc|csc|security.?code/i;
 
@@ -255,6 +270,10 @@ export function lunoPage(action, args) {
       if (element.required) item.required = true;
       if (element.disabled) item.disabled = true;
       if (element instanceof HTMLSelectElement) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
+    }
+    if (element.isContentEditable) {
+      const typed = clean(element.innerText, 400);
+      if (typed) item.value = typed;
     }
     if (element instanceof HTMLAnchorElement && element.href) item.href = element.href.slice(0, 300);
     return item;
@@ -364,6 +383,312 @@ export function lunoPage(action, args) {
 
   return { error: { code: "unknown_action", message: `Unknown page action ${action}` } };
 }
+"""####),
+        ("agent-engine.js", ####"""
+// Background agent tabs. Each Luno task gets its own tab in a tab group
+// coloured like its helper, and acts only through the Chrome DevTools
+// Protocol (chrome.debugger): real mouse and key events dispatched into that
+// tab, text inserted without the clipboard, screenshots of the tab, and focus
+// emulation so a background tab behaves as if focused. The user's own tab is
+// read-only unless the task was started "on this page". Tabs and windows are
+// never activated unless the user asks (agent.activate, from Luno's preview).
+import { lunoPage } from "./page-actions.js";
+
+const GROUP_COLORS = { operator: "red", browser: "purple", research: "green", writer: "pink", coder: "cyan", workflow: "orange" };
+const attached = new Set();
+const owners = new Map();      // tabId → taskId (one task per tab)
+let workspaceWindowId = null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const failure = (code, message) => Object.assign(new Error(message), { code });
+
+async function cdp(tabId, method, params = {}) {
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+
+async function attach(tabId) {
+  if (attached.has(tabId)) return;
+  try {
+    await chrome.debugger.attach({ tabId }, "1.3");
+  } catch (error) {
+    if (!String(error.message).includes("Already attached")) throw failure("debugger", error.message);
+  }
+  attached.add(tabId);
+  await cdp(tabId, "Page.enable").catch(() => {});
+  // Background tabs act as if focused (focus events, :focus, caret) and stay awake.
+  await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+  await cdp(tabId, "Page.setWebLifecycleState", { state: "active" }).catch(() => {});
+}
+
+chrome.debugger?.onDetach?.addListener((source) => { attached.delete(source.tabId); });
+chrome.tabs?.onRemoved?.addListener((tabId) => { attached.delete(tabId); owners.delete(tabId); });
+
+function claim(tabId, taskId) {
+  const owner = owners.get(tabId);
+  if (owner && owner !== taskId) throw failure("tab_busy", "Another Luno task is working in that tab.");
+  owners.set(tabId, taskId);
+}
+
+async function ownedTab(tabId, taskId) {
+  if (!Number.isInteger(tabId)) throw failure("no_tab", "This task has no tab yet: open a page first.");
+  if (owners.get(tabId) !== taskId) throw failure("not_owner", "That tab belongs to the user or another task.");
+  return chrome.tabs.get(tabId);
+}
+
+function loaded(tabId, timeoutMs = 20000) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, timeoutMs);
+    function done() { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(listener); resolve(); }
+    function listener(id, info) { if (id === tabId && info.status === "complete") done(); }
+    chrome.tabs.onUpdated.addListener(listener);
+    chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete") done(); }).catch(done);
+  });
+}
+
+async function inPage(tabId, func, args = []) {
+  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  return result?.result;
+}
+
+/** The ghost cursor inside the page: an arrow in the task's colour with its label. */
+function ghostInPage(command, x, y, color, label) {
+  const id = "luno-ghost";
+  let ghost = document.getElementById(id);
+  if (command === "remove") { ghost?.remove(); return true; }
+  if (!ghost) {
+    ghost = document.createElement("div");
+    ghost.id = id;
+    ghost.setAttribute("aria-hidden", "true");
+    ghost.style.cssText = "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none;transition:transform 280ms cubic-bezier(0.23,1,0.32,1);will-change:transform";
+    ghost.innerHTML = `<svg width="26" height="30" viewBox="0 0 26 30" style="display:block;filter:drop-shadow(2px 2px 0 #121212)"><path d="M2 2 L2 24 L8 18 L12 28 L16 26 L12 17 L21 17 Z" fill="${color}" stroke="#121212" stroke-width="2" stroke-linejoin="round"/></svg><span style="position:absolute;left:24px;top:22px;white-space:nowrap;font:600 12px -apple-system,sans-serif;background:${color};color:#121212;border:2px solid #121212;border-radius:8px;padding:2px 7px">${label.replace(/[<>&]/g, "")}</span>`;
+    document.documentElement.appendChild(ghost);
+  }
+  ghost.style.transform = `translate(${x - 2}px, ${y - 2}px)`;
+  if (command === "click") {
+    const ripple = document.createElement("div");
+    ripple.style.cssText = `position:fixed;left:${x - 18}px;top:${y - 18}px;width:36px;height:36px;border-radius:50%;border:3px solid ${color};z-index:2147483646;pointer-events:none;transition:transform 420ms cubic-bezier(0.23,1,0.32,1),opacity 420ms ease-out`;
+    document.documentElement.appendChild(ripple);
+    requestAnimationFrame(() => { ripple.style.transform = "scale(1.8)"; ripple.style.opacity = "0"; });
+    setTimeout(() => ripple.remove(), 500);
+  }
+  return true;
+}
+
+/** Interactive elements (from page-actions' refs) with their boxes, in CSS pixels of the viewport. */
+function rectsInPage(refs) {
+  const boxes = {};
+  for (const ref of refs) {
+    const element = document.querySelector(`[data-luno-ref="${ref}"]`);
+    if (!element) continue;
+    const rect = element.getBoundingClientRect();
+    boxes[ref] = [rect.left, rect.top, rect.width, rect.height, document.activeElement === element || element.contains(document.activeElement)];
+  }
+  return { boxes, viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1] };
+}
+
+function revealInPage(ref, focus) {
+  const element = document.querySelector(`[data-luno-ref="${ref}"]`);
+  if (!element) return null;
+  element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (focus) element.focus();
+  const rect = element.getBoundingClientRect();
+  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+}
+
+function selectAllInPage(ref) {
+  const element = ref ? document.querySelector(`[data-luno-ref="${ref}"]`) : document.activeElement;
+  if (!element) return false;
+  element.focus();
+  if (element.select) { element.select(); return true; }
+  if (element.isContentEditable) {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+  return false;
+}
+
+const KEYS = {
+  enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" }, return: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
+  tab: { key: "Tab", code: "Tab", keyCode: 9 }, escape: { key: "Escape", code: "Escape", keyCode: 27 }, esc: { key: "Escape", code: "Escape", keyCode: 27 },
+  backspace: { key: "Backspace", code: "Backspace", keyCode: 8 }, delete: { key: "Delete", code: "Delete", keyCode: 46 },
+  up: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 }, down: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  left: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 }, right: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  space: { key: " ", code: "Space", keyCode: 32, text: " " }, pagedown: { key: "PageDown", code: "PageDown", keyCode: 34 }, pageup: { key: "PageUp", code: "PageUp", keyCode: 33 },
+};
+
+async function pressKey(tabId, combo) {
+  const parts = String(combo).toLowerCase().split("+").map((part) => part.trim());
+  const name = parts.pop();
+  const modifiers = (parts.includes("alt") || parts.includes("option") ? 1 : 0) | (parts.includes("ctrl") || parts.includes("control") ? 2 : 0)
+    | (parts.includes("cmd") || parts.includes("command") || parts.includes("meta") ? 4 : 0) | (parts.includes("shift") ? 8 : 0);
+  const known = KEYS[name] ?? (name.length === 1 ? { key: name, code: `Key${name.toUpperCase()}`, keyCode: name.toUpperCase().charCodeAt(0), text: modifiers ? undefined : name } : null);
+  if (!known) throw failure("unknown_key", `Unknown key ${combo}`);
+  const base = { key: known.key, code: known.code, windowsVirtualKeyCode: known.keyCode, nativeVirtualKeyCode: known.keyCode, modifiers };
+  await cdp(tabId, "Input.dispatchKeyEvent", { type: known.text && !modifiers ? "keyDown" : "rawKeyDown", ...base, ...(known.text && !modifiers ? { text: known.text, unmodifiedText: known.text } : {}) });
+  await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+
+async function moveGhost(tabId, command, x, y, style) {
+  await inPage(tabId, ghostInPage, [command, x, y, style?.color ?? "#9B5CF6", style?.label ?? "Luno"]).catch(() => {});
+}
+
+export const agentCommands = {
+  /** Opens the task's tab in the background, in its own coloured group (or claims the user's tab "on this page"). */
+  async "agent.open"({ taskId, url, kind = "browser", title = "Luno", onThisPage = false, workspaceWindow = false }) {
+    let tab;
+    if (onThisPage) {
+      [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      if (!tab) throw failure("no_tab", "No open tab");
+      claim(tab.id, taskId);
+    } else {
+      let parsed;
+      try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
+      if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
+      let windowId;
+      if (workspaceWindow) {
+        const existing = workspaceWindowId !== null ? await chrome.windows.get(workspaceWindowId).catch(() => null) : null;
+        if (!existing) workspaceWindowId = (await chrome.windows.create({ focused: false, state: "normal", url: "about:blank" })).id;
+        windowId = workspaceWindowId;
+      } else {
+        const current = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+        windowId = current?.id;
+      }
+      tab = await chrome.tabs.create({ url: parsed.href, active: false, ...(windowId ? { windowId } : {}) });
+      claim(tab.id, taskId);
+      if (chrome.tabGroups) {
+        const groupId = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+        await chrome.tabGroups.update(groupId, { color: GROUP_COLORS[kind] ?? "grey", title: String(title).slice(0, 28), collapsed: false });
+      }
+    }
+    await attach(tab.id);
+    await loaded(tab.id);
+    const current = await chrome.tabs.get(tab.id);
+    return { tabId: current.id, url: current.url, title: current.title, active: current.active };
+  },
+
+  async "agent.navigate"({ taskId, tabId, url }) {
+    await ownedTab(tabId, taskId);
+    let parsed;
+    try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
+    if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
+    await attach(tabId);
+    await cdp(tabId, "Page.navigate", { url: parsed.href });
+    await sleep(300);
+    await loaded(tabId);
+    const tab = await chrome.tabs.get(tabId);
+    return { tabId, url: tab.url, title: tab.title };
+  },
+
+  /** The page as Luno's planner sees it: text, interactive elements with boxes, and optionally a screenshot. */
+  async "agent.snapshot"({ taskId, tabId, screenshot = false, maxChars = 12000 }) {
+    const tab = await ownedTab(tabId, taskId);
+    await attach(tabId);
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["read", { maxChars }] });
+    const page = injection?.result ?? {};
+    if (page.error) throw failure(page.error.code, page.error.message);
+    const layout = await inPage(tabId, rectsInPage, [(page.elements ?? []).map((element) => element.ref)]);
+    const elements = (page.elements ?? []).map((element) => {
+      const box = layout?.boxes?.[element.ref];
+      return box ? { ...element, rect: box.slice(0, 4), focused: box[4] } : element;
+    });
+    let image = null;
+    if (screenshot) {
+      // A hidden tab may not paint: never wait long for a picture.
+      image = await Promise.race([
+        cdp(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 70 }).then((shot) => shot.data).catch(() => null),
+        sleep(2500).then(() => null),
+      ]);
+    }
+    return { tabId, url: page.url ?? tab.url, title: page.title ?? tab.title, text: page.text ?? "", elements,
+             viewport: layout?.viewport ?? [1280, 800, 1], screenshot: image, active: tab.active };
+  },
+
+  /** A real click (mouse events from the DevTools protocol) at an element or a viewport point. */
+  async "agent.click"({ taskId, tabId, ref, x, y, clickCount = 1, button = "left", style }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    if (ref) {
+      const point = await inPage(tabId, revealInPage, [ref, false]);
+      if (!point) throw failure("not_found", `No element ${ref} on this page. Read the page again.`);
+      [x, y] = point;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw failure("no_target", "Give an element ref or a point.");
+    await moveGhost(tabId, "move", x, y, style);
+    await sleep(280);
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, clickCount });
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, clickCount });
+    await moveGhost(tabId, "click", x, y, style);
+    await sleep(250);
+    await loaded(tabId, 8000);
+    const tab = await chrome.tabs.get(tabId);
+    return { tabId, x, y, url: tab.url, title: tab.title };
+  },
+
+  /** Types like a keyboard would, without the clipboard: focus, optionally select all, insert text. */
+  async "agent.type"({ taskId, tabId, ref, text = "", clear = false, style }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    if (ref) {
+      const point = await inPage(tabId, revealInPage, [ref, true]);
+      if (!point) throw failure("not_found", `No element ${ref} on this page. Read the page again.`);
+      await moveGhost(tabId, "move", point[0], point[1], style);
+      const secret = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["describe", { ref }] });
+      if (secret?.[0]?.result?.secret) throw failure("password_field", "That's a password or security code field. Luno never types those: ask the user.");
+    }
+    if (clear) await inPage(tabId, selectAllInPage, [ref ?? null]);
+    if (text) await cdp(tabId, "Input.insertText", { text });
+    return { tabId, typed: text.length };
+  },
+
+  async "agent.key"({ taskId, tabId, key }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    if (String(key).toLowerCase() === "cmd+a" || String(key).toLowerCase() === "ctrl+a") {
+      await inPage(tabId, selectAllInPage, [null]);
+      return { tabId, pressed: key };
+    }
+    await pressKey(tabId, key);
+    await sleep(150);
+    return { tabId, pressed: key };
+  },
+
+  async "agent.scroll"({ taskId, tabId, dx = 0, dy = 0, x, y, ref }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    if (ref) {
+      const point = await inPage(tabId, revealInPage, [ref, false]);
+      if (!point) throw failure("not_found", `No element ${ref} on this page.`);
+      return { tabId, revealed: ref };
+    }
+    const viewport = (await inPage(tabId, rectsInPage, [[]]))?.viewport ?? [1280, 800];
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x: x ?? viewport[0] / 2, y: y ?? viewport[1] / 2, deltaX: dx, deltaY: dy });
+    await sleep(200);
+    return { tabId, scrolled: dy };
+  },
+
+  /** Ends the task's hold on the tab: the ghost goes, the debugger detaches; the tab stays for the user. */
+  async "agent.release"({ taskId, tabId, close = false }) {
+    if (!Number.isInteger(tabId) || owners.get(tabId) !== taskId) return { tabId, released: false };
+    await inPage(tabId, ghostInPage, ["remove", 0, 0, "", ""]).catch(() => {});
+    if (attached.has(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {});
+    attached.delete(tabId);
+    owners.delete(tabId);
+    if (close) await chrome.tabs.remove(tabId).catch(() => {});
+    return { tabId, released: true };
+  },
+
+  /** Brings the task's tab forward: only when the user clicks Luno's preview. */
+  async "agent.activate"({ tabId }) {
+    const tab = await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { tabId };
+  },
+};
 """####),
     ]
 }
