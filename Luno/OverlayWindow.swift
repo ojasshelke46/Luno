@@ -297,6 +297,15 @@ struct BlueCursorView: View {
                 )
                 .lunoThemed()
 
+            // A dropped transcript (noise, a song, someone else): a small chip instead of an answer.
+            if buddyIsVisibleOnThisScreen, let chip = companionManager.notHeardChip {
+                LunoChip(title: chip, systemImage: "ear.trianglebadge.exclamationmark", fill: LunoDS.Colors.cream)
+                    .lunoThemed()
+                    .fixedSize()
+                    .position(x: cursorPosition.x + 84, y: cursorPosition.y + 32)
+                    .transition(.opacity)
+            }
+
             // Live transcript — partials while the hotkey is held, then the
             // final text while the brain thinks. Shows a small "Apple Speech"
             // pill when the offline fallback is listening instead of Sarvam.

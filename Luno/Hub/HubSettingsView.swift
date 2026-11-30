@@ -158,7 +158,7 @@ struct HubSettingsView: View {
         case .language: LanguageSettingsPage()
         case .invite: InviteSettingsPage()
         case .voice: VoiceSettingsPage(manager: manager)
-        case .microphone: MicrophoneSettingsPage()
+        case .microphone: MicrophoneSettingsPage(manager: manager)
         case .dictation: DictationSettingsPage(manager: manager)
         case .shortcuts: ShortcutsSettingsPage()
         case .cursor: CursorSettingsPage(manager: manager)
@@ -469,6 +469,7 @@ private final class MicrophoneTester: ObservableObject {
     @Published var isRecording = false
     @Published var hasRecording = false
     private var engine: AVAudioEngine?
+    @Published private(set) var isMetering = false
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private let file = FileManager.default.temporaryDirectory.appendingPathComponent("luno-mic-test.m4a")
@@ -489,12 +490,15 @@ private final class MicrophoneTester: ObservableObject {
         }
         try? engine.start()
         self.engine = engine
+        isMetering = true
     }
 
     func stopMeter() {
         engine?.inputNode.removeTap(onBus: 0)
         engine?.stop()
         engine = nil
+        isMetering = false
+        level = 0
     }
 
     func recordTest() {
@@ -508,7 +512,6 @@ private final class MicrophoneTester: ObservableObject {
             try? await Task.sleep(for: .seconds(3.2))
             isRecording = false
             hasRecording = true
-            startMeter()
         }
     }
 
@@ -519,6 +522,7 @@ private final class MicrophoneTester: ObservableObject {
 }
 
 private struct MicrophoneSettingsPage: View {
+    @ObservedObject var manager: CompanionManager
     @ObservedObject private var settings = LunoSettings.shared
     @StateObject private var tester = MicrophoneTester()
     @Environment(\.lunoPalette) private var palette
@@ -532,17 +536,37 @@ private struct MicrophoneSettingsPage: View {
                         LunoMenu(title: "Input", options: [("", "System default", nil)] + devices.map { ($0.uid, $0.name, nil) },
                                  selection: Binding(get: { settings.microphoneDeviceUID ?? "" }, set: { uid in
                                      settings.microphoneDeviceUID = uid.isEmpty ? nil : uid
-                                     tester.stopMeter(); tester.startMeter()
+                                     if tester.isMetering { tester.stopMeter(); tester.startMeter() }
                                  }))
                     }
                     .zIndex(3)
-                    SettingRow(title: "Level", detail: "Say something") {
-                        LunoProgressBar(value: Double(tester.level), fill: LunoDS.Colors.researchGreen, height: 14).frame(width: 200)
+                    // The mic opens only while testing (or while the talk keys are held).
+                    SettingRow(title: "Level", detail: tester.isMetering ? "Say something" : "The microphone is off until you test it") {
+                        HStack(spacing: LunoDS.Spacing.xs) {
+                            LunoProgressBar(value: Double(tester.level), fill: LunoDS.Colors.researchGreen, height: 14).frame(width: 140)
+                            LunoButton(title: tester.isMetering ? "Stop" : "Test", systemImage: tester.isMetering ? "stop.fill" : "mic", size: .small) {
+                                tester.isMetering ? tester.stopMeter() : tester.startMeter()
+                            }
+                        }
                     }
-                    Toggle("Noise suppression", isOn: Binding(get: { settings.noiseSuppression }, set: { on in
+                    Toggle("Noise suppression and echo cancellation", isOn: Binding(get: { settings.noiseSuppression }, set: { on in
                         settings.noiseSuppression = on
-                        tester.stopMeter(); tester.startMeter()
+                        if tester.isMetering { tester.stopMeter(); tester.startMeter() }
                     })).toggleStyle(.luno)
+                    Toggle("Lower other sounds while I talk", isOn: $settings.lowerSoundsWhileTalking).toggleStyle(.luno)
+                    Toggle("Also pause music and videos", isOn: $settings.pauseMediaWhileTalking).toggleStyle(.luno)
+                        .disabled(!settings.lowerSoundsWhileTalking)
+                }
+            }
+            .zIndex(3)
+            LunoCard {
+                VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                    VoiceEnrollmentView(manager: manager)
+                    Toggle("Only listen to my voice", isOn: $settings.onlyMyVoice).toggleStyle(.luno).disabled(manager.voiceprint == nil)
+                    SettingRow(title: "Sensitivity", detail: "Higher ignores more of other voices, but may miss you in a noisy room") {
+                        Slider(value: $settings.speakerSensitivity, in: 0...1, step: 0.1).frame(width: 200).tint(LunoDS.Colors.ink)
+                    }
+                    .disabled(manager.voiceprint == nil || !settings.onlyMyVoice)
                 }
             }
             .zIndex(3)
@@ -555,7 +579,6 @@ private struct MicrophoneSettingsPage: View {
                 }
             }
         }
-        .onAppear { tester.startMeter() }
         .onDisappear { tester.stopMeter() }
     }
 }

@@ -60,5 +60,10 @@ nonisolated enum MicrophoneDevices {
         if engine.inputNode.isVoiceProcessingEnabled != noiseSuppression {
             try? engine.inputNode.setVoiceProcessingEnabled(noiseSuppression)
         }
+        if noiseSuppression {
+            // Voice processing ducks other audio hard by default; MediaDucker does a gentler, restorable duck.
+            engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                enableAdvancedDucking: false, duckingLevel: .min)
+        }
     }
 }

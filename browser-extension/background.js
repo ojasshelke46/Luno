@@ -122,6 +122,38 @@ const commands = {
     const tab = await targetTab(tabId);
     return { tabId: tab.id, ...(await runInPage(tab, "scroll", { direction })) };
   },
+  // While the user holds the talk keys: pause audible tabs' media, then resume
+  // exactly what was paused. Elements Luno paused are marked, so a video the
+  // user had paused themselves stays paused.
+  async "media.pause"() {
+    const tabs = (await chrome.tabs.query({ audible: true })).filter((tab) => /^https?:/.test(tab.url ?? ""));
+    const paused = [];
+    for (const tab of tabs) {
+      const [injection] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: () => {
+          let count = 0;
+          for (const element of document.querySelectorAll("video, audio")) {
+            if (!element.paused) { element.dataset.lunoPaused = "1"; element.pause(); count += 1; }
+          }
+          return count;
+        },
+      }).catch(() => []);
+      if ((injection?.result ?? 0) > 0) paused.push(tab.id);
+    }
+    return { pausedTabs: paused };
+  },
+  async "media.resume"({ tabIds = [] }) {
+    for (const tabId of tabIds) {
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: () => {
+          for (const element of document.querySelectorAll("[data-luno-paused]")) { delete element.dataset.lunoPaused; element.play().catch(() => {}); }
+        },
+      }).catch(() => {});
+    }
+    return { resumedTabs: tabIds };
+  },
 };
 
 async function handle(message) {

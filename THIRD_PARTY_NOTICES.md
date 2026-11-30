@@ -50,3 +50,16 @@ Luno's text typeface, bundled as `Luno/Fonts/Inter-Variable.ttf`.
 Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter).
 Licensed under the SIL Open Font License, Version 1.1. The full licence ships
 next to the font as `Luno/Fonts/OFL-Inter.txt`.
+
+## WeSpeaker ResNet34 speaker embedding
+
+Luno's "only my voice" check, bundled as `Luno/Voice/WeSpeakerResNet34.mlpackage`.
+The weights are `pyannote/wespeaker-voxceleb-resnet34-LM`
+(https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM), a pyannote.audio
+wrapper by Hervé Bredin around the WeSpeaker `wespeaker-voxceleb-resnet34-LM`
+model (https://github.com/wenet-e2e/wespeaker) by the WeSpeaker authors, trained
+on VoxCeleb. Licensed under Creative Commons Attribution 4.0 International
+(https://creativecommons.org/licenses/by/4.0/). Changes: converted to Core ML
+(16-bit weights), with the network written out from the published ResNet34
+architecture; the outputs match the original to a cosine similarity of 0.9999.
+Luno runs it only on the user's Mac; no audio or voiceprint leaves it.

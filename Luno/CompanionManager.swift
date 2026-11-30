@@ -194,6 +194,7 @@ final class CompanionManager: ObservableObject {
                                        report: FileManager.default.fileExists(atPath: job.report.path) ? job.report : nil)
         }
         routineScheduler = RoutineScheduler(store: self.routines) { [weak self] routine in self?.runRoutine(routine) }
+        configureListening()
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -301,6 +302,22 @@ final class CompanionManager: ObservableObject {
     /// A circle drawn on the last press, waiting for its question (or silence).
     var pendingCircle: (path: CirclePath, screens: Task<[CompanionScreenCapture], Error>)?
     var circleTurnScreens: Task<[CompanionScreenCapture], Error>?
+    /// Spotify, Music and Chrome media pause while the talk keys are held.
+    let mediaDucker = MediaDucker()
+    var mediaRestoreTask: Task<Void, Never>?
+    /// Closes the microphone if a key-up never arrives.
+    let heldKeysWatchdog = HeldKeysWatchdog()
+    /// The hub's mic button holds without keys (mouse up is reliable).
+    var holdingTalkFromHub = false
+    /// "didn't catch that", next to the cursor, after a dropped transcript.
+    @Published var notHeardChip: String?
+    var notHeardChipTask: Task<Void, Never>?
+    /// Where the voiceprint lives (harnesses use a throwaway file).
+    var voiceprintURL = Voiceprint.defaultURL {
+        didSet { voiceprint = Voiceprint.load(from: voiceprintURL) }
+    }
+    /// The user's enrolled voice, if they taught Luno it.
+    @Published var voiceprint: Voiceprint? = Voiceprint.load()
     /// The last explanation drawn on screen ("again", "slower", "next", "explain this part").
     var teachingSession: TeachingSession?
     /// Places drawings on what they name: OCR boxes, then a zoomed precision pass.
@@ -451,6 +468,19 @@ final class CompanionManager: ObservableObject {
         // the welcome animation
         overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
         isOverlayVisible = true
+        offerVoiceEnrollmentOnce()
+    }
+
+    /// Onboarding's second step, after the welcome: teach Luno your voice (skippable, offered once).
+    private func offerVoiceEnrollmentOnce() {
+        guard voiceprint == nil, !UserDefaults.standard.bool(forKey: "offeredVoiceEnrollment") else { return }
+        UserDefaults.standard.set(true, forKey: "offeredVoiceEnrollment")
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(9))
+            guard let self, self.voiceprint == nil else { return }
+            self.showSettings(section: .microphone)
+            self.toasts.show(.info, "Teach Luno your voice", detail: "Read three sentences (30 seconds) so Luno listens only to you. You can skip this.")
+        }
     }
 
     /// Replays the welcome animation from the panel footer link.
@@ -756,8 +786,19 @@ final class CompanionManager: ObservableObject {
     }
 
     /// The hub's big mic button: hold to talk, like Control + Option.
-    func beginHoldToTalk() { handleShortcutTransition(.pressed) }
-    func endHoldToTalk() { handleShortcutTransition(.released) }
+    func beginHoldToTalk() {
+        holdingTalkFromHub = true
+        handleShortcutTransition(.pressed)
+    }
+    func endHoldToTalk() {
+        handleShortcutTransition(.released)
+        holdingTalkFromHub = false
+    }
+
+    /// The watchdog found the keys up without a key-up event: end the press as if it had arrived.
+    func endPressAfterMissedRelease(dictating: Bool) {
+        handleShortcutTransition(.released, dictating: dictating)
+    }
 
     private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition, dictating: Bool = false) {
         switch transition {
@@ -809,6 +850,7 @@ final class CompanionManager: ObservableObject {
             NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
 
             if !dictating { speechOutput.sarvam.warmUp() }
+            listeningBegan(dictating: dictating)
             clearDetectedElementLocation()
 
             dismissOnboardingPromptIfShowing()
@@ -834,6 +876,13 @@ final class CompanionManager: ObservableObject {
                             "\(finalTranscript.count) chars",
                         ].compactMap { $0 }.joined(separator: " · ")
                         self.currentTurnTimer?.mark(.transcriptFinal, detail: finalDetail)
+                        // Noise, a song, someone else, or nothing: don't act on it.
+                        guard self.acceptsTranscript(finalTranscript, dictating: screens == nil) else {
+                            self.captureTask = nil
+                            self.voiceState = .idle
+                            self.liveTranscriptText = ""
+                            return
+                        }
                         if let screens {
                             // Questions only: dictation never becomes a lesson command or a job.
                             // Luno asked something mid-task: this is the answer.
@@ -866,6 +915,7 @@ final class CompanionManager: ObservableObject {
         case .released:
             guard activeShortcutIsDictation == dictating else { return }
             activeShortcutIsDictation = nil
+            listeningEnded()
             if !dictating { finishCircleGesture() }
             // Cancel the pending start task in case the user released the shortcut
             // before the async startPushToTalk had a chance to begin recording.

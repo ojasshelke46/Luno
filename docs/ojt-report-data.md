@@ -115,3 +115,24 @@ What this shows:
 - Two displays: only one is connected. The multi-display maps (offset and negative origins) are unit tested.
 - Title changes and scrolling under a drawing: this terminal has no Screen Recording permission, so macOS hides other apps' window titles from it. The window-closing path was tested instead.
 - Sarvam voice timing: the reveal was timed with the system voice. The Sarvam path uses the same per-sentence callback and passes the speech pipeline test.
+
+## Prompt 12G: listening, cursor, apps, planner, windows, browser
+
+### Part 1: only the user's voice
+
+`scripts/test-voice.sh` (21 checks) and `LunoTests/ListeningTests.swift` (34). The recordings are macOS voices mixed by the test: "me" enrolled with Luno's three sentences, another woman, another man, and a song (chords, drums and sung lyrics). Apple's speech recogniser isn't authorised for the test terminal, so "what got through" is measured on the audio sent to speech-to-text.
+
+| Situation | Before | After |
+|---|---|---|
+| Song + another person + my question | everything sent (a lyric was answered on 30 Nov) | my question 100% sent, the other person 9% (the edge where they meet), transcript accepted |
+| Another person + song, I say nothing | sent, transcribed, answered | 0.0 s sent, transcript dropped ("didn't catch that") |
+| Another man, then me | both sent | his voice 0% sent, mine 100% |
+| A song alone, no voiceprint | lyrics answered | music in 100% of windows; lyrics dropped, a question over the same music kept |
+| Room noise alone | streamed to Sarvam | 0.00 s sent |
+| Key-up lost | microphone stayed open | closed within 0.2 s by the watchdog (unit test) |
+| Volume of other sounds while holding the keys | unchanged | 0.80 → 0.16, back to 0.80 on release |
+| Voice processing (noise suppression, echo cancellation) | off by default | on by default |
+
+- **Speaker scores** for 0.8 s pieces against the voiceprint (threshold 0.37 at middle sensitivity): other voices −0.07 to 0.17, mine 0.48 to 0.81.
+- **Accuracy of the Swift port:** the filterbank matches torchaudio within 0.0066, and the app's embedding matches the Python model (cosine 1.0000).
+- **Not tested here:** real people through a real microphone, and Sarvam transcripts of the gated audio.

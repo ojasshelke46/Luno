@@ -736,6 +736,24 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `scripts/test-draw-anywhere.sh` 26/26, live run passed, `DrawAnywhereTests` 95/95. Pixel error is in `docs/ojt-report-data.md`. `test-brain-pipeline.sh --drawing`, `test-walkthrough.sh`, `test-tts-pipeline.sh` (its file list now includes `LunoLog.swift`, missing since 12E), `IntentRouterTests`, `TaskSchedulerTests` and `CircleGestureTests` still pass, and the Xcode build succeeds.
 - **Not tested:** two displays, window title and scroll changes (need Screen Recording for the terminal), and the reveal timing with the real Sarvam voice.
 
+### Prompt 12G part 1: listening only to the user (2026-12-01)
+
+- **Diagnosis:** [docs/bugs/noisy-listening.md](bugs/noisy-listening.md). A Spotify lyric was answered as a question on 30 Nov.
+  - Noise suppression was off by default.
+  - Nothing stood between the mic and Sarvam (Sarvam ignores VAD settings with manual endpointing).
+  - A lost key-up left the mic open.
+  - The Settings meter opened the mic on its own.
+- **Fix** (`Luno/Voice/`):
+  - Watchdog for lost key-ups; mic only while the keys are held.
+  - Voice processing on by default.
+  - Other sounds lowered to 20% while talking and restored on release (the user's request); pausing players is optional.
+  - Energy gate.
+  - On-device speaker check: WeSpeaker ResNet34 as Core ML, CC BY 4.0, a 30 s enrollment in Settings → Microphone and after onboarding, and a sensitivity slider.
+  - Music detection (SoundAnalysis), a junk-transcript filter with a "didn't catch that" chip, and a wake-phrase gate ready for always-on.
+- **Also fixed:** test harnesses no longer read the sign-in Keychain item. The refusal-guard harness had stalled on a Keychain dialog once the user signed in.
+- **Tests:** `scripts/test-voice.sh` 21/21, `ListeningTests` 34/34. The Xcode build succeeds and bundles the compiled model.
+- **To check on the user's Mac:** enrolment with a real voice, a real song and a second person, and the Automation prompt when "Also pause" is on.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

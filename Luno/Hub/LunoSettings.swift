@@ -127,7 +127,12 @@ final class LunoSettings: ObservableObject {
         voicePace = defaults.object(forKey: "voicePace") as? Double ?? 1.0
         speakTypedAnswers = defaults.object(forKey: "hubSpeakAnswers") as? Bool ?? false
         microphoneDeviceUID = defaults.string(forKey: "microphoneDeviceUID")
-        noiseSuppression = defaults.bool(forKey: "noiseSuppression")
+        // Apple's voice processing (noise suppression, echo cancellation, gain): on unless turned off.
+        noiseSuppression = defaults.object(forKey: "noiseSuppression") as? Bool ?? true
+        lowerSoundsWhileTalking = defaults.object(forKey: "lowerSoundsWhileTalking") as? Bool ?? true
+        pauseMediaWhileTalking = defaults.object(forKey: "pauseMediaWhileTalking") as? Bool ?? false
+        onlyMyVoice = defaults.object(forKey: "onlyMyVoice") as? Bool ?? true
+        speakerSensitivity = defaults.object(forKey: "speakerSensitivity") as? Double ?? 0.5
         dictationBlockedApps = defaults.stringArray(forKey: "dictationBlockedApps") ?? []
         mascotSize = defaults.object(forKey: "mascotSize") as? Double ?? 28
         flightSpeed = defaults.object(forKey: "flightSpeed") as? Double ?? 1
@@ -213,6 +218,14 @@ final class LunoSettings: ObservableObject {
     /// nil: the system default input.
     @Published var microphoneDeviceUID: String? { didSet { defaults.set(microphoneDeviceUID, forKey: "microphoneDeviceUID") } }
     @Published var noiseSuppression: Bool { didSet { defaults.set(noiseSuppression, forKey: "noiseSuppression") } }
+    /// Other sounds drop to 20% while the talk keys are held, back to normal on release.
+    @Published var lowerSoundsWhileTalking: Bool { didSet { defaults.set(lowerSoundsWhileTalking, forKey: "lowerSoundsWhileTalking") } }
+    /// Also pause Spotify, Music and Chrome videos while talking.
+    @Published var pauseMediaWhileTalking: Bool { didSet { defaults.set(pauseMediaWhileTalking, forKey: "pauseMediaWhileTalking") } }
+    /// Speaker check against the enrolled voiceprint (only once enrolled).
+    @Published var onlyMyVoice: Bool { didSet { defaults.set(onlyMyVoice, forKey: "onlyMyVoice") } }
+    /// 0 lenient … 1 strict.
+    @Published var speakerSensitivity: Double { didSet { defaults.set(speakerSensitivity, forKey: "speakerSensitivity") } }
     /// Bundle ids where the dictation shortcut does nothing.
     @Published var dictationBlockedApps: [String] { didSet { defaults.set(dictationBlockedApps, forKey: "dictationBlockedApps") } }
 

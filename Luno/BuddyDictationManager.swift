@@ -273,6 +273,16 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
     private let transcriptionProvider: any BuddyTranscriptionProvider
     private let audioEngine = AVAudioEngine()
+    /// Builds the gate for each press (nil: audio goes straight to the provider). Set by CompanionManager.
+    var voiceGateSettings: () -> VoiceGateSettings? = { nil }
+    private var activeVoiceGate: VoiceGate?
+    /// What the gate heard in the last press: the transcript filter reads it.
+    private(set) var lastVoiceGateReport: VoiceGateReport?
+    private var microphoneOpenedAt: Date?
+    /// Every open and close of the microphone, for logs and tests.
+    private(set) var microphoneOpenCount = 0
+    private(set) var microphoneCloseCount = 0
+    var isMicrophoneOpen: Bool { microphoneOpenedAt != nil }
     private var activeTranscriptionSession: (any BuddyStreamingTranscriptionSession)?
     private var activeStartSource: BuddyDictationStartSource?
     private var draftCallbacks: BuddyDictationDraftCallbacks?
@@ -351,8 +361,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             draftCallbacks?.updateDraftText(currentDraftText)
         }
 
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        closeMicrophone()
         activeTranscriptionSession?.cancel()
 
         resetSessionState()
@@ -460,8 +469,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             try await startRecognitionSession()
             guard !Task.isCancelled else {
                 print("🎙️ BuddyDictationManager: start cancelled (shortcut released during session start)")
-                audioEngine.stop()
-                audioEngine.inputNode.removeTap(onBus: 0)
+                closeMicrophone()
                 activeTranscriptionSession?.cancel()
                 resetSessionState()
                 return
@@ -500,8 +508,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let finalTranscriptFallbackDelaySeconds = activeTranscriptionSession?.finalTranscriptFallbackDelaySeconds
             ?? Self.defaultFinalTranscriptFallbackDelaySeconds
 
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        closeMicrophone()
         activeTranscriptionSession?.requestFinalTranscript()
 
         finalizeFallbackWorkItem?.cancel()
@@ -564,8 +571,13 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let inputNode = audioEngine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
 
+        // The gate keeps noise, other voices and (with a voiceprint) other speakers away from the provider.
+        let gateSettings = voiceGateSettings()
+        let gate = gateSettings.map { VoiceGate(downstream: activeTranscriptionSession.audioBufferReceiver, settings: $0) }
+        activeVoiceGate = gate
+        lastVoiceGateReport = nil
         let microphoneTapBlock = Self.makeMicrophoneTapBlock(
-            audioBufferReceiver: activeTranscriptionSession.audioBufferReceiver,
+            audioBufferReceiver: gate ?? activeTranscriptionSession.audioBufferReceiver,
             onAudioPowerLevel: { [weak self] boostedLevel in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -580,6 +592,25 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
         audioEngine.prepare()
         try audioEngine.start()
+        microphoneOpenedAt = Date()
+        microphoneOpenCount += 1
+        LunoLog.note(LunoLog.controller, "mic", "microphone open (\(activeStartSource.map { "\($0)" } ?? "?"))\(gate == nil ? "" : " · gate on\(gateSettings?.voiceprint == nil ? "" : ", speaker check on")") · voice processing \(audioEngine.inputNode.isVoiceProcessingEnabled ? "on" : "off")")
+    }
+
+    /// The only way the microphone closes: stops the engine, removes the tap,
+    /// closes the gate (deciding its last piece) and logs how long it was open.
+    private func closeMicrophone() {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        if let gate = activeVoiceGate {
+            lastVoiceGateReport = gate.finish()
+            activeVoiceGate = nil
+        }
+        guard let opened = microphoneOpenedAt else { return }
+        microphoneOpenedAt = nil
+        microphoneCloseCount += 1
+        let report = lastVoiceGateReport.map { String(format: " · speech %.1f s, sent %.1f s, other voice %.1f s, music %.0f%%", $0.speechSeconds, $0.forwardedSeconds, $0.otherSpeakerSeconds, $0.musicShare * 100) } ?? ""
+        LunoLog.note(LunoLog.controller, "mic", String(format: "microphone closed after %.1f s", Date().timeIntervalSince(opened)) + report)
     }
 
     /// Builds the microphone tap outside the main actor. AVAudioEngine calls
@@ -632,8 +663,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             currentDraftCallbacks?.updateDraftText(finalDraftText)
         }
 
-        audioEngine.stop()
-        audioEngine.inputNode.removeTap(onBus: 0)
+        closeMicrophone()
         activeTranscriptionSession?.cancel()
 
         resetSessionState()

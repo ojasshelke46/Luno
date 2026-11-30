@@ -213,7 +213,13 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Persistence
 
+    /// Only the real app touches the Keychain. Test harnesses (no in.luno.app
+    /// bundle) would otherwise read the user's session, or stall on a Keychain
+    /// permission dialog because the item belongs to the app.
+    private var usesKeychain: Bool { Bundle.main.bundleIdentifier == "in.luno.app" }
+
     private func loadStoredSession() {
+        guard usesKeychain else { return }
         do {
             guard let storedData = try keychainStore.readData(forAccount: keychainAccount) else { return }
             let storedSession = try JSONDecoder().decode(AuthSession.self, from: storedData)
@@ -225,7 +231,7 @@ final class AuthManager: ObservableObject {
     }
 
     private func storeSession(_ newSession: AuthSession) throws {
-        try keychainStore.saveData(try JSONEncoder().encode(newSession), forAccount: keychainAccount)
+        if usesKeychain { try keychainStore.saveData(try JSONEncoder().encode(newSession), forAccount: keychainAccount) }
         session = newSession
         state = .signedIn(email: newSession.email)
         lastErrorMessage = nil
@@ -235,6 +241,7 @@ final class AuthManager: ObservableObject {
         session = nil
         pendingCodeVerifier = nil
         state = .signedOut
+        guard usesKeychain else { return }
         do {
             try keychainStore.deleteData(forAccount: keychainAccount)
         } catch {

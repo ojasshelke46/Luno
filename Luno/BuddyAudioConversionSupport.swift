@@ -70,7 +70,7 @@ nonisolated final class BuddyPCM16AudioConverter {
 /// Gives AVAudioConverter one input buffer, then reports "no data". A class
 /// so the @Sendable input block can hold it without capturing a mutable var;
 /// it's only touched synchronously inside a single convert() call.
-nonisolated private final class OneShotAudioBufferSource: @unchecked Sendable {
+nonisolated final class OneShotAudioBufferSource: @unchecked Sendable {
     private var remainingAudioBuffer: AVAudioPCMBuffer?
 
     init(_ audioBuffer: AVAudioPCMBuffer) {
