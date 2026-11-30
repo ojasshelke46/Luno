@@ -16,21 +16,33 @@ import SwiftUI
 @MainActor
 final class AgentHUDController {
     private let center: AgentCenter
+    private let tasks: TaskScheduler
     private var panel: AgentHUDPanel?
     private var jobsCancellable: AnyCancellable?
+    private var tasksCancellable: AnyCancellable?
     private var contentHeight: CGFloat = 120
 
-    init(center: AgentCenter) {
+    init(center: AgentCenter, tasks: TaskScheduler) {
         self.center = center
+        self.tasks = tasks
         jobsCancellable = center.$jobs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] jobs in self?.jobsChanged(jobs) }
+        // Computer tasks share the HUD: their ghost colour, live step and Stop.
+        tasksCancellable = tasks.$tasks
+            .map(\.count)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.jobsChanged(self.center.jobs)
+            }
     }
 
     var isVisible: Bool { panel?.isVisible == true }
 
     private func jobsChanged(_ jobs: [AgentCenter.Job]) {
-        if jobs.allSatisfy(\.isQuiet) {
+        if jobs.allSatisfy(\.isQuiet) && tasks.tasks.isEmpty {
             panel?.orderOut(nil)
             return
         }
@@ -49,7 +61,7 @@ final class AgentHUDController {
 
     /// The content's natural height, laid out off screen at the HUD's width.
     private func measuredHeight() -> CGFloat {
-        let measuring = NSHostingView(rootView: AgentHUDContent(center: center)
+        let measuring = NSHostingView(rootView: AgentHUDContent(center: center, tasks: tasks)
             .frame(width: AgentHUDView.width - LunoDS.Shadow.large.width).lunoThemed())
         // Room for the outline and the hard shadow under the cards.
         return measuring.fittingSize.height + LunoDS.Shadow.large.height + 2 * LunoDS.Border.large
@@ -67,7 +79,7 @@ final class AgentHUDController {
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        let hostingView = NSHostingView(rootView: AgentHUDView(center: center))
+        let hostingView = NSHostingView(rootView: AgentHUDView(center: center, tasks: tasks))
         // The panel follows the measured content height; without this the
         // hosting view pins the window to the ScrollView's small ideal size.
         hostingView.sizingOptions = []
@@ -93,10 +105,11 @@ final class AgentHUDPanel: NSPanel {
 struct AgentHUDView: View {
     static let width: CGFloat = 360
     @ObservedObject var center: AgentCenter
+    @ObservedObject var tasks: TaskScheduler
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
-        ScrollView { AgentHUDContent(center: center) }
+        ScrollView { AgentHUDContent(center: center, tasks: tasks) }
             .scrollIndicators(.never)
             .background(palette.background)
             .clipShape(RoundedRectangle(cornerRadius: LunoDS.Radius.panel, style: .continuous))
@@ -112,6 +125,7 @@ struct AgentHUDView: View {
 /// Cards that need the user come first.
 struct AgentHUDContent: View {
     @ObservedObject var center: AgentCenter
+    @ObservedObject var tasks: TaskScheduler
     @Environment(\.lunoPalette) private var palette
 
     private var orderedJobs: [AgentCenter.Job] {
@@ -131,6 +145,9 @@ struct AgentHUDContent: View {
                     NSWorkspace.shared.open(center.workspace.root.appendingPathComponent("WORK.md"))
                 }
             }
+            ForEach(tasks.tasks) { item in
+                ComputerTaskRow(item: item) { tasks.stop(item.id) }
+            }
             ForEach(Array(orderedJobs.enumerated()), id: \.element.id) { index, job in
                 AgentJobCard(job: job, center: center).lunoStaggerIn(index: index)
             }
@@ -138,6 +155,42 @@ struct AgentHUDContent: View {
         .padding(LunoDS.Spacing.md)
         .padding(.trailing, LunoDS.Spacing.xxs)
         .animation(LunoDS.Motion.stateChange, value: orderedJobs.map(\.id))
+    }
+}
+
+/// A computer task in the HUD: its ghost colour, what it's doing, how, and Stop.
+private struct ComputerTaskRow: View {
+    let item: TaskScheduler.TaskItem
+    let stop: () -> Void
+    @Environment(\.lunoPalette) private var palette
+
+    private var activity: String {
+        switch item.state {
+        case .queued(let reason): reason
+        case .running(let step, let activity): "Step \(step) · \(activity)"
+        case .waiting(let question): question
+        }
+    }
+
+    var body: some View {
+        LunoCard(tab: item.color.color, padding: LunoDS.Spacing.sm) {
+            HStack(alignment: .top, spacing: LunoDS.Spacing.sm) {
+                ZStack {
+                    GhostArrow().fill(item.color.color).overlay(GhostArrow().stroke(LunoDS.Colors.ink, lineWidth: 1.4))
+                        .frame(width: 18, height: 23)
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.label).lunoText(.headline).foregroundStyle(palette.text).lineLimit(1)
+                    Text(activity).lunoText(.caption).foregroundStyle(palette.secondaryText).lineLimit(2)
+                    Text("\(item.plan.engine.displayName)\(item.isHidden ? " · out of sight, see the preview" : "")")
+                        .lunoText(.caption).foregroundStyle(palette.secondaryText).lineLimit(1)
+                }
+                Spacer(minLength: LunoDS.Spacing.xxs)
+                LunoIconButton(systemImage: "stop.fill", help: "Stop this task", size: .small, action: stop)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

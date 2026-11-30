@@ -676,6 +676,33 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `scripts/test-agents.sh` passes 3 of 3 runs.
 - **Known limit:** in PDF text extraction (not rendering), the pre-base "ि" vowel sign comes out in visual order. Search for words with it can miss.
 
+### Prompt 12E Part D: multi-cursor background agents (2026-11-30)
+
+- **Engines,** least intrusive first:
+  1. **Direct:** folders through the file system.
+  2. **Browser:** each task gets its own background Chrome tab in a group coloured like its helper. It acts only through CDP (`chrome.debugger`): real input events, `Input.insertText`, screenshots and focus emulation. The user's tab is read-only unless the task is "on this page".
+  3. **Native background:** Accessibility first, then events posted only to the target process (with the window number and window-relative location AppKit needs), and single-window ScreenCaptureKit capture.
+  4. **Borrow mode:** only after "Can I borrow your cursor for about 5 seconds?" gets a yes.
+- **Never touched:** the real cursor, the keyboard focus and the clipboard.
+- **Ghost cursors:** one per task, in its helper's colour (lighter for a second task of the same kind), with the mini mascot and a label. They glide on an arc and show a ripple, shimmer or wobble. Hidden windows get a live picture-in-picture preview with the ghost inside; clicking it brings the window forward.
+- **Scheduler:**
+  - Up to 3 tasks at once (Settings: 1–5), one task per app or tab, the rest queued.
+  - The HUD lists every task with its colour, step and Stop.
+  - Mouse and typing no longer stop anything. Escape twice or "stop everything" stops all tasks; "stop the WhatsApp task" stops one.
+  - The talk hotkey interrupts only a borrowed cursor.
+- **WhatsApp:**
+  - WhatsApp Web in a background tab first, falling back to the desktop app when Web needs a login.
+  - "Sent to Rahul ✓" is checked from the chat itself.
+  - "Send him …" reuses the contact.
+- **Search:** "search X on Google" opens a background tab, then shows a summary card.
+- **App capability table:** records which method works per app and skips Accessibility clicks where they keep failing.
+- **Tests:**
+  - `test-background.sh` (all pass; window capture skips in a terminal without Screen Recording).
+  - `test-browser-engine.sh` (18).
+  - `test-scheduler.sh` (18).
+  - `TaskSchedulerTests` (42).
+  - Notch, refusal guard and file tests, and the Xcode build, pass.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

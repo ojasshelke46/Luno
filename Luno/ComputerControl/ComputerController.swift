@@ -45,6 +45,10 @@ actor ComputerController {
 
     var isBackground: Bool { target != .frontmost }
 
+    /// From the app capability table: this app's buttons ignore Accessibility clicks.
+    private(set) var clickPrefersEvents = false
+    func setClickPrefersEvents(_ value: Bool) { clickPrefersEvents = value }
+
     /// The app being driven.
     func targetApplication() -> NSRunningApplication? {
         switch target {

@@ -16,6 +16,8 @@ import CoreGraphics
 final class KillSwitchMonitor {
     enum Reason: String, Equatable, Sendable {
         case escape, mouse, click, scroll, keyboard, hotkey
+        /// The task's Stop button, "stop the WhatsApp task", Escape twice or "stop everything".
+        case userStop
 
         /// "you pressed Escape", for "Stopped: you pressed Escape."
         var spoken: String {
@@ -26,6 +28,7 @@ final class KillSwitchMonitor {
             case .scroll: "you scrolled"
             case .keyboard: "you started typing"
             case .hotkey: "you pressed the talk shortcut"
+            case .userStop: "you asked me to stop"
             }
         }
     }

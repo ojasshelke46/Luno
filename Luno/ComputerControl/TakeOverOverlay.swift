@@ -24,16 +24,20 @@ final class TakeOverOverlay {
     let model = TakeOverModel()
     private var cancellables: Set<AnyCancellable> = []
 
-    /// Follows a runner: visible while it drives, cursor where it acts.
-    func follow(_ runner: ComputerTaskRunner) {
-        runner.$status.sink { [weak self] status in
-            switch status {
-            case .idle: self?.hide()
-            case .running: self?.show()
-            case .confirming, .waitingForAnswer: self?.model.isVisible = true
+    /// Only while a task borrows the real cursor (after the user's yes):
+    /// background tasks have ghost cursors instead and never take the screen.
+    func follow(_ scheduler: TaskScheduler) {
+        Publishers.CombineLatest(scheduler.$borrowing, scheduler.$tasks)
+            .sink { [weak self] borrowing, tasks in
+                guard let self else { return }
+                if let borrowing {
+                    self.show()
+                    self.model.cursor = tasks.first { $0.id == borrowing }?.ghostPoint
+                } else {
+                    self.hide()
+                }
             }
-        }.store(in: &cancellables)
-        runner.$cursorPoint.sink { [weak self] point in self?.model.cursor = point }.store(in: &cancellables)
+            .store(in: &cancellables)
     }
 
     func show() {

@@ -712,7 +712,7 @@ private struct ComputerControlSettingsPage: View {
 
     var body: some View {
         SettingsPage(title: "Computer Control",
-                     subtitle: "Ask Luno to do things on your Mac (\u{201C}open WhatsApp and send Rahul I'm on my way\u{201D}) and it works step by step while you watch.") {
+                     subtitle: "Ask Luno to do things on your Mac (\u{201C}open WhatsApp and send Rahul I'm on my way\u{201D}). It works in the background with its own ghost cursor while you keep working. Escape twice or \u{201C}stop everything\u{201D} stops it.") {
             LunoCard {
                 VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
                     SettingRow(title: "Most steps per task", detail: "Luno stops and tells you how far it got.") {
@@ -723,6 +723,12 @@ private struct ComputerControlSettingsPage: View {
                         Stepper("\(Int(settings.computerTimeLimitMinutes)) min", value: $settings.computerTimeLimitMinutes, in: 1...15, step: 1)
                             .lunoText(.callout).foregroundStyle(palette.text)
                     }
+                    SettingRow(title: "Tasks at the same time", detail: "More wait in line. Each gets its own ghost cursor.") {
+                        Stepper("\(settings.maxParallelTasks) at once", value: $settings.maxParallelTasks, in: 1...5, step: 1)
+                            .lunoText(.callout).foregroundStyle(palette.text)
+                    }
+                    Toggle("Keep agent tabs in a separate \u{201C}Luno workspace\u{201D} Chrome window", isOn: $settings.agentTabsInWorkspaceWindow)
+                        .toggleStyle(.luno)
                 }
             }
             LunoCard {

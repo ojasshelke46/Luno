@@ -49,7 +49,7 @@ extension ComputerController {
                         return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)
                     }
                 }
-                for name in ["AXPress", "AXConfirm", "AXPick", "AXOpen"] where Self.perform(name, on: element) {
+                for name in ["AXPress", "AXConfirm", "AXPick", "AXOpen"] where !clickPrefersEvents && Self.perform(name, on: element) {
                     return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)
                 }
             }
@@ -174,7 +174,7 @@ extension ComputerController {
     /// The event record's window number (not in CGEventField's public cases).
     private static let windowNumberField = CGEventField(rawValue: 51)!
     private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
-    nonisolated(unsafe) private static let setWindowLocation: SetWindowLocation? = {
+    private static let setWindowLocation: SetWindowLocation? = {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation") else { return nil }
         return unsafeBitCast(symbol, to: SetWindowLocation.self)
     }()

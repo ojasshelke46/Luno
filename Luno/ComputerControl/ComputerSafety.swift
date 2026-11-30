@@ -19,7 +19,7 @@ import CoreGraphics
 import Foundation
 
 nonisolated enum ConfirmKind: String, Equatable, Sendable {
-    case send, submit, delete, move, buy, share, run, securitySetting
+    case send, submit, delete, move, buy, share, run, securitySetting, borrow
 
     /// The approve button: "Send", "Delete", "Run".
     var verb: String {
@@ -31,6 +31,7 @@ nonisolated enum ConfirmKind: String, Equatable, Sendable {
         case .buy: "Buy"
         case .share: "Share"
         case .run: "Run"
+        case .borrow: "Borrow"
         case .securitySetting: "Change"
         }
     }
@@ -342,6 +343,7 @@ nonisolated struct ConfirmationCard: Equatable, Sendable {
         case .buy: "Buy or pay for this?"
         case .share: "Share this?"
         case .run: "Run this command?"
+        case .borrow: "Borrow your cursor?"
         case .securitySetting: "Change a security setting?"
         }
     }

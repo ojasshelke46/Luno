@@ -60,6 +60,13 @@ final class ComputerTaskRunner: ObservableObject {
     }
     /// Where Luno last acted (global CG point), for the driving cursor.
     @Published private(set) var cursorPoint: CGPoint?
+    /// The action being carried out now (the ghost's click, typing or scroll animation).
+    @Published private(set) var lastAction: ComputerAction?
+    /// Borrow mode: asks the user ("Can I borrow your cursor for about 5 seconds?")
+    /// and returns the foreground surface on a yes. Moving the mouse meanwhile
+    /// stops the task (the kill switch runs only while borrowing).
+    var borrow: ((String) async -> (any ComputerSurface)?)?
+    var borrowEnded: (() -> Void)?
     /// The confirm card waiting for a click or a spoken yes.
     @Published private(set) var pendingCard: ConfirmationCard?
     @Published private(set) var pendingPicker: PickerCard?
@@ -68,6 +75,9 @@ final class ComputerTaskRunner: ObservableObject {
     /// Built-in flows (WhatsApp) run before the general planner; tests can turn them off.
     var usesBuiltInFlows = true
     var whatsAppTarget: () -> WhatsAppTarget = { .installed }
+
+    /// For built-in flows: the action being carried out.
+    func noteAction(_ action: ComputerAction) { lastAction = action }
 
     /// For built-in flows: the notch step and the driving cursor.
     func setDriving(step: Int, activity: String, point: CGPoint?) {
@@ -377,7 +387,17 @@ final class ComputerTaskRunner: ObservableObject {
                 status = .running(step: number, activity: reply.activity)
                 if let point = session.ghostPoint(for: action, on: screen) { cursorPoint = point }
                 let acted = ContinuousClock.now
-                let step = await session.perform(action, screenshot: false)
+                lastAction = action
+                var step = await session.perform(action, screenshot: false)
+                // Only the real cursor can do this: ask to borrow it for this one step.
+                if !step.result.succeeded, (step.result.detail ?? step.result.summary).contains("borrow mode"), let borrow,
+                   let borrowed = await borrow(reply.activity) {
+                    status = .running(step: number, activity: "\(reply.activity) (with your cursor)")
+                    killSwitch.start()
+                    step = await borrowed.perform(action, screenshot: false)
+                    killSwitch.stop()
+                    borrowEnded?()
+                }
                 onMark(.computerStepActed, "step \(number) · \(step.result.summary) · \(Self.milliseconds(ContinuousClock.now - acted)) ms")
                 history.append(ComputerStepRecord(number: number, action: action.name, summary: step.result.summary,
                                                   succeeded: step.result.succeeded, detail: step.result.detail.map { String($0.prefix(300)) }))

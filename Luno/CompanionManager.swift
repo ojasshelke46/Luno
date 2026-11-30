@@ -149,9 +149,17 @@ final class CompanionManager: ObservableObject {
         globalPushToTalkShortcutMonitor.onOpenHub = { NotificationCenter.default.post(name: .lunoOpenHub, object: nil) }
         observeSettings()
         globalPushToTalkShortcutMonitor.onEscape = { [weak self] in
-            self?.screenDrawings.clear()
-            // While Luno waits for an answer the kill switch rests; Escape still cancels.
-            if self?.computerTasks.isActive == true { self?.computerTasks.stop(.escape) }
+            guard let self else { return }
+            self.screenDrawings.clear()
+            // Escape twice stops every task; once only clears drawings (background
+            // tasks never take the keyboard, so a single Escape is the user's).
+            let now = Date()
+            if now.timeIntervalSince(self.lastEscapeAt) < 0.6, self.computerTasks.isActive {
+                self.computerTasks.stopAll()
+                self.lastEscapeAt = .distantPast
+            } else {
+                self.lastEscapeAt = now
+            }
         }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
@@ -168,7 +176,7 @@ final class CompanionManager: ObservableObject {
             self.agents.start(task: card.question, context: card.markdown)
             self.speakWhenFree("On it. I'll work on that in the background.")
         }
-        agentHUD = AgentHUDController(center: self.agents)
+        agentHUD = AgentHUDController(center: self.agents, tasks: computerTasks)
         connections = AppConnections(
             backendClient: backendClient,
             isSignedIn: { [weak authManager] in if case .signedIn = authManager?.state { return true } else { return false } },
@@ -278,11 +286,15 @@ final class CompanionManager: ObservableObject {
     let computerSession = ComputerSession()
     /// Brightness, volume, dark mode and the other direct controls (no brain call).
     var systemControls: SystemControls { computerSession.systemControls }
-    lazy var computerTasks: ComputerTaskRunner = makeComputerTaskRunner()
+    /// Up to three computer tasks at once, each with its own engine and ghost.
+    lazy var computerTasks: TaskScheduler = makeTaskScheduler()
+    var ghostCursors: GhostCursorController?
+    /// Escape pressed twice within this time stops every task.
+    var lastEscapeAt = Date.distantPast
     let computerTaskStats = ComputerTaskStats()
     private let takeOverOverlay = TakeOverOverlay()
     /// The request that started the running computer task, for the chat.
-    var computerTaskOrigin: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)?
+    var computerTaskOrigins: [String: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)] = [:]
     /// What Luno can do right now (every lane's prompt and the refusal guard).
     let capabilities = CapabilityRegistry()
     /// Who "him" is, per chat ("" = the current voice chat).
@@ -741,8 +753,8 @@ final class CompanionManager: ObservableObject {
     private func handleShortcutTransition(_ transition: BuddyPushToTalkShortcut.ShortcutTransition, dictating: Bool = false) {
         switch transition {
         case .pressed:
-            // The talk shortcut is a kill switch while Luno drives (not while it waits for an answer).
-            if computerTasks.status.isDriving { computerTasks.stop(.hotkey) }
+            // The talk shortcut interrupts only a borrowed cursor: background tasks keep going.
+            computerTasks.stopBorrowed()
             guard activeShortcutIsDictation == nil, !buddyDictationManager.isDictationInProgress else { return }
             // Settings → Dictation: apps where the dictation shortcut stays off.
             if dictating, let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier, LunoSettings.shared.dictationBlockedApps.contains(app) {
@@ -1556,22 +1568,28 @@ extension CompanionManager {
 // MARK: - Computer control
 
 extension CompanionManager {
-    func makeComputerTaskRunner() -> ComputerTaskRunner {
-        let runner = ComputerTaskRunner(session: computerSession) { [weak self] request in
+    func makeTaskScheduler() -> TaskScheduler {
+        let scheduler = TaskScheduler { [weak self] request in
             guard let self else { throw CancellationError() }
             return try await self.brainRouter.complete(request)
         }
-        runner.onSpeak = { [weak self] line in self?.speakWhenFree(line) }
-        runner.onMark = { [weak self] stage, detail in self?.computerTaskOrigin?.timer?.mark(stage, detail: detail) }
-        runner.onFinish = { [weak self] report in self?.computerTaskFinished(report) }
-        takeOverOverlay.follow(runner)
-        return runner
+        scheduler.browser = browserBridge
+        scheduler.onSpeak = { [weak self] line in self?.speakWhenFree(line) }
+        scheduler.configureRunner = { [weak self] runner, id in
+            runner.onMark = { stage, detail in self?.computerTaskOrigins[id]?.timer?.mark(stage, detail: detail) }
+        }
+        scheduler.onFinish = { [weak self] id, report, item in self?.computerTaskFinished(id, report: report, item: item) }
+        takeOverOverlay.follow(scheduler)
+        let ghosts = GhostCursorController(scheduler: scheduler)
+        ghosts.onStop = { [weak scheduler] id in scheduler?.stop(id) }
+        ghostCursors = ghosts
+        return scheduler
     }
 
-    private func computerTaskFinished(_ report: ComputerTaskRunner.Report) {
-        let origin = computerTaskOrigin
-        computerTaskOrigin = nil
-        computerTaskStats.record(report, route: WhatsAppRequest.parse(report.goal) != nil ? "whatsapp" : "planner")
+    private func computerTaskFinished(_ id: String, report: ComputerTaskRunner.Report, item: TaskScheduler.TaskItem) {
+        let origin = computerTaskOrigins.removeValue(forKey: id)
+        let route = WhatsAppRequest.parse(report.goal) != nil ? "whatsapp" : item.plan.direct != nil ? "direct" : "planner"
+        computerTaskStats.record(report, route: "\(route) · \(item.plan.engine.rawValue)")
         speakWhenFree(report.spoken)
         let isStatus: Bool = {
             switch report.outcome {
@@ -1579,8 +1597,12 @@ extension CompanionManager {
             default: false
             }
         }()
-        chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
-                                      steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID, isStatus: isStatus)
+        // Web searches saved their own turn (with the summary card).
+        let savedItself = item.plan.appName == "Google" && report.outcome == .done
+        if !savedItself {
+            chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
+                                          steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID, isStatus: isStatus)
+        }
         // "Send another to him" knows who "him" is.
         if case .done = report.outcome, let request = WhatsAppRequest.parse(report.goal) {
             updateReferents(for: origin?.chatID) { referents in

@@ -115,6 +115,9 @@ final class LunoSettings: ObservableObject {
         notchAutoCollapseSeconds = defaults.object(forKey: "notchAutoCollapseSeconds") as? Double ?? 8
         computerMaxSteps = min(max(defaults.object(forKey: "computerMaxSteps") as? Int ?? 40, 5), 100)
         computerTimeLimitMinutes = min(max(defaults.object(forKey: "computerTimeLimitMinutes") as? Double ?? 3, 1), 15)
+        maxParallelTasks = min(max(defaults.object(forKey: "maxParallelTasks") as? Int ?? 3, 1), 5)
+        agentTabsInWorkspaceWindow = defaults.bool(forKey: "agentTabsInWorkspaceWindow")
+        toldAboutDebuggingBar = defaults.bool(forKey: "toldAboutDebuggingBar")
         trustedContacts = (defaults.data(forKey: "trustedContacts")).flatMap { try? JSONDecoder().decode([TrustedContact].self, from: $0) } ?? []
         skipConfirmForTrustedTexts = defaults.bool(forKey: "skipConfirmForTrustedTexts")
         extraBlockedApps = defaults.stringArray(forKey: "extraBlockedApps") ?? []
@@ -151,6 +154,12 @@ final class LunoSettings: ObservableObject {
     @Published var computerMaxSteps: Int { didSet { defaults.set(computerMaxSteps, forKey: "computerMaxSteps") } }
     /// Longest one task may run, in minutes (1–15).
     @Published var computerTimeLimitMinutes: Double { didSet { defaults.set(computerTimeLimitMinutes, forKey: "computerTimeLimitMinutes") } }
+    /// Tasks that run at the same time (1–5); more wait in line.
+    @Published var maxParallelTasks: Int { didSet { defaults.set(maxParallelTasks, forKey: "maxParallelTasks") } }
+    /// Agent tabs go in a separate "Luno workspace" window behind the user's.
+    @Published var agentTabsInWorkspaceWindow: Bool { didSet { defaults.set(agentTabsInWorkspaceWindow, forKey: "agentTabsInWorkspaceWindow") } }
+    /// Chrome's "Luno started debugging this browser" bar was explained once.
+    @Published var toldAboutDebuggingBar: Bool { didSet { defaults.set(toldAboutDebuggingBar, forKey: "toldAboutDebuggingBar") } }
     @Published var trustedContacts: [TrustedContact] { didSet { defaults.set(try? JSONEncoder().encode(trustedContacts), forKey: "trustedContacts") } }
     /// Off by default: every message gets a card.
     @Published var skipConfirmForTrustedTexts: Bool { didSet { defaults.set(skipConfirmForTrustedTexts, forKey: "skipConfirmForTrustedTexts") } }

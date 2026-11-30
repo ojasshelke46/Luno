@@ -44,6 +44,8 @@ protocol ComputerSurface: AnyObject {
     var isHidden: Bool { get }
     /// A small live picture of what the task is working on (PiP).
     func thumbnail() async -> NSImage?
+    /// Where the ghost sits inside that picture, as 0…1 fractions.
+    func previewFraction(ghost: CGPoint?) -> CGPoint?
     /// Brings the window or tab forward for the user (PiP click).
     func bringToFront()
     /// Releases locks, detaches the debugger, closes what it opened.
@@ -61,6 +63,7 @@ extension ComputerSession: ComputerSurface {
     }
 
     func thumbnail() async -> NSImage? { nil }
+    func previewFraction(ghost: CGPoint?) -> CGPoint? { nil }
     func bringToFront() {}
     func finish() async {}
 }
@@ -74,6 +77,8 @@ final class BackgroundAppSurface: ComputerSurface {
     private(set) var windowID: CGWindowID?
     /// How long the UI gets to react before the next look.
     var settleDelay: Duration = .milliseconds(250)
+    /// Which method works in which app; every step updates it.
+    var capabilities: AppCapabilityTable?
     var engine: TaskEngine { .background }
 
     init(app: NSRunningApplication? = nil) {
@@ -152,7 +157,12 @@ final class BackgroundAppSurface: ComputerSurface {
             result = ComputerActionResult(succeeded: true, summary: "waited")
         default:
             if app == nil, let front = ComputerController.frontApplication() { await attach(front) }
+            let bundleID = app?.bundleIdentifier ?? app?.localizedName
+            if let capabilities, AppCapabilityTable.kind(of: action) == .click {
+                await controller.setClickPrefersEvents(capabilities.preferred(.click, bundleID: bundleID) == .events)
+            }
             result = await controller.perform(action)
+            capabilities?.record(bundleID: bundleID, action: action, route: result.route, succeeded: result.succeeded)
         }
         if screenshot { try? await Task.sleep(for: settleDelay) }
         return ComputerStep(action: action, result: result, screenshots: [])
@@ -188,6 +198,12 @@ final class BackgroundAppSurface: ComputerSurface {
     func thumbnail() async -> NSImage? {
         guard let capture = try? await captureScreens().first else { return nil }
         return NSImage(data: capture.imageData)
+    }
+
+    func previewFraction(ghost: CGPoint?) -> CGPoint? {
+        guard let ghost, let app, let windowID, let bounds = BackgroundWindows.bounds(of: windowID, pid: app.processIdentifier),
+              bounds.width > 0, bounds.height > 0 else { return nil }
+        return CGPoint(x: (ghost.x - bounds.minX) / bounds.width, y: (ghost.y - bounds.minY) / bounds.height)
     }
 
     func bringToFront() {

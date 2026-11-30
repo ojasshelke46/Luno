@@ -49,7 +49,8 @@ enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
 
     /// The nth running task of this kind gets a lighter shade (0 = the base colour).
     func shade(_ index: Int) -> (color: Color, css: String) {
-        let lighten = min(Double(index) * 0.38, 0.75)
+        // 0, 37%, 56%, 66%, 70%…: each extra task lighter, never white.
+        let lighten = 0.75 * (1 - pow(0.5, Double(max(index, 0))))
         func channel(_ shift: UInt32) -> Double {
             let value = Double((hex >> shift) & 0xFF) / 255
             return value + (1 - value) * lighten

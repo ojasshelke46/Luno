@@ -218,6 +218,7 @@ extension ComputerTaskRunner {
 
         @discardableResult
         func act(_ action: ComputerAction, _ activity: String, on screen: ScreenSummary? = nil) async -> ComputerActionResult {
+            noteAction(action)
             setDriving(step: steps.count + 1, activity: activity, point: session.ghostPoint(for: action, on: screen))
             let result = await session.perform(action, screenshot: false).result
             steps.append(ComputerStepRecord(number: steps.count + 1, action: action.name, summary: result.summary, succeeded: result.succeeded, detail: result.detail))

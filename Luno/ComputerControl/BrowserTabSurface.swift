@@ -254,6 +254,11 @@ final class BrowserTabSurface: ComputerSurface {
         return lastScreenshot.flatMap(NSImage.init(data:))
     }
 
+    func previewFraction(ghost: CGPoint?) -> CGPoint? {
+        guard let point = ghostInPage, viewport.width > 0, viewport.height > 0 else { return nil }
+        return CGPoint(x: point.x / viewport.width, y: point.y / viewport.height)
+    }
+
     func bringToFront() {
         guard let tabID else { return }
         Task { _ = try? await bridge.send("agent.activate", ["tabId": tabID, "taskId": taskID], timeout: .seconds(5)) }

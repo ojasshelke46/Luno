@@ -530,6 +530,15 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Files/ChartRenderer.swift` | ~100 | Bar/line/pie PNGs via Swift Charts. |
 | `Luno/Files/FileCard.swift` | ~120 | The "Saved on your Desktop" card with Open and Show in Finder. |
 | `scripts/test-files.sh` | | Every format checked by PDFKit, textutil, XML parsing and Quick Look; "make a PDF about X" end to end. |
+| `Luno/ComputerControl/ComputerSurface.swift` | ~230 | What a task drives: the `ComputerSurface` protocol, `BackgroundAppSurface` (one app's window, never activated) and `ComputerSession`'s borrow-mode conformance. |
+| `Luno/ComputerControl/BackgroundDriver.swift` | ~300 | Background input: AX actions and insert-at-caret, per-process events with the window number and window-relative location, window lookup, occlusion and single-window capture. |
+| `Luno/ComputerControl/BrowserTabSurface.swift` | ~280 | A task's own background Chrome tab through the extension's `agent.*` (CDP) commands; page elements become AX-like elements. |
+| `Luno/ComputerControl/TaskScheduler.swift` | ~470 | Up to 3 (1–5) tasks at once: engine choice (direct → browser → background → borrow), locks, queue, stop one/all, borrow mode, WhatsApp Web → app fallback. |
+| `Luno/ComputerControl/GhostCursors.swift` | ~380 | Ghost cursors (colour, mini mascot, label, arc glide, ripple/shimmer/wobble) and picture-in-picture previews for hidden windows. |
+| `Luno/ComputerControl/AppCapabilityTable.swift` | ~110 | Which background method works per app (seeded, learned at run time). |
+| `Luno/Capabilities/WebSearch.swift` | ~110 | "Search X on Google": background tab, then a summary card. |
+| `browser-extension/agent-engine.js` | ~270 | Agent tabs: tab groups, chrome.debugger input, snapshots, screenshots, in-page ghost, one task per tab. |
+| `scripts/test-background.sh`, `test-browser-engine.sh`, `test-scheduler.sh` | | 12E Part D: the background engine against a covered app, the browser engine in a throwaway Chrome for Testing profile, the scheduler. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |

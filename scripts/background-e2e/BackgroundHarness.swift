@@ -230,6 +230,8 @@ struct BackgroundHarness {
         let frontBefore = NSWorkspace.shared.frontmostApplication?.processIdentifier
 
         let surface = BackgroundAppSurface()
+        let table = AppCapabilityTable(url: nil)
+        surface.capabilities = table
         await surface.attach(bench)
         check(surface.windowID != nil, "targets the bench's window (\(surface.windowID ?? 0)\(surface.isHidden ? ", covered by other windows" : ""))")
 
@@ -278,6 +280,10 @@ struct BackgroundHarness {
         if let thumbnail, let tiff = thumbnail.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
             try? png.write(to: URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "/dev/null"))
         }
+        let benchID = bench.bundleIdentifier ?? bench.localizedName ?? ""
+        check(table.entries[benchID]?["click.accessibility"]?.worked ?? 0 >= 1 && table.entries[benchID]?["click.events"]?.worked ?? 0 >= 1
+              && table.entries[benchID]?["type.accessibility"]?.worked ?? 0 >= 1,
+              "the app capability table learned what works here (\(table.entries[benchID]?.keys.sorted() ?? []))")
         let drag = await surface.perform(.drag(from: .zero, to: CGPoint(x: 10, y: 10)), screenshot: false)
         check(!drag.result.succeeded && (drag.result.detail ?? drag.result.summary).contains("borrow"), "drag asks for borrow mode instead of taking the cursor")
         await typing

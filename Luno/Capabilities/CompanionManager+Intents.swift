@@ -65,6 +65,17 @@ extension CompanionManager {
     @discardableResult
     func routeIntent(_ transcript: String, source: ChatMessage.Source, chatID: String? = nil,
                      screens: Task<[CompanionScreenCapture], Error>? = nil, forcedIntent: Intent? = nil) -> Bool {
+        // "stop the WhatsApp task", "stop everything".
+        if forcedIntent == nil, computerTasks.isActive, let stop = TaskStopCommand.parse(transcript) {
+            switch stop {
+            case .all:
+                computerTasks.stopAll()
+                speakWhenFree("Stopping everything.")
+            case .matching(let words):
+                speakWhenFree(computerTasks.stop(matching: words) ? "Stopping that." : "I couldn't find a task called \(words).")
+            }
+            return true
+        }
         // A message for a follow-up that had none ("send another to him" → "What should I say?").
         if forcedIntent == nil, let contact = pendingMessageRecipient {
             pendingMessageRecipient = nil
@@ -117,30 +128,36 @@ extension CompanionManager {
         }
     }
 
-    /// A computer task (planner or the WhatsApp flow), whatever the trigger words.
+    /// A computer task in the background (up to three at once), whatever the trigger words.
     @discardableResult
-    func startComputerTask(_ goal: String, source: ChatMessage.Source, chatID: String?) -> Bool {
-        guard AXIsProcessTrusted() else {
+    func startComputerTask(_ goal: String, source: ChatMessage.Source, chatID: String?, plan: EnginePlan? = nil, job: TaskScheduler.Job? = nil) -> Bool {
+        guard AXIsProcessTrusted() || plan?.engine == .browser else {
             speakWhenFree("To do that I need Accessibility access. Turn on Luno in System Settings, Privacy and Security, Accessibility.")
             return true
         }
-        guard !computerTasks.isActive else {
-            speakWhenFree("I'm still working on the last task. Press Escape to stop it.")
+        // Typed in the hub: fold it away so the ghosts and previews are visible.
+        if NSRunningApplication.current.isActive {
+            NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
+            NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        }
+        let id = plan.map { computerTasks.start(goal: goal, plan: $0, job: job) } ?? computerTasks.start(goal: goal)
+        guard let id else {
+            // No engine fits (Chrome isn't connected for a web task): a background agent does it.
+            agents.start(task: goal)
+            speakWhenFree("On it. I'll work on that in the background.")
             return true
         }
-        computerTaskOrigin = (goal, source, chatID, currentTurnTimer)
-        guard NSRunningApplication.current.isActive else {
-            computerTasks.start(goal: goal)
-            return true
-        }
-        NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
-        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
-        NSApp.deactivate()
-        Task {
-            try? await Task.sleep(for: .milliseconds(300))
-            computerTasks.start(goal: goal)
-        }
+        computerTaskOrigins[id] = (goal, source, chatID, currentTurnTimer)
+        explainDebuggingBarOnce(for: plan ?? computerTasks.tasks.first { $0.id == id }?.plan)
         return true
+    }
+
+    /// Chrome shows "Luno started debugging this browser" while an agent tab works: say why, once.
+    private func explainDebuggingBarOnce(for plan: EnginePlan?) {
+        guard plan?.engine == .browser, !LunoSettings.shared.toldAboutDebuggingBar else { return }
+        LunoSettings.shared.toldAboutDebuggingBar = true
+        toasts.show(.info, "Chrome's \u{201C}debugging this browser\u{201D} bar is Luno",
+                    detail: "It shows while Luno works in its own background tab. Your tab isn't touched.")
     }
 
     /// Files: written and rendered by Luno itself, no app GUI. The file card
@@ -166,11 +183,31 @@ extension CompanionManager {
         return true
     }
 
-    /// The web: a background job with the browser tools and web search.
+    /// The web: a plain search runs in a background tab and comes back as a
+    /// summary card; anything more is a browser task with the planner. Without
+    /// the extension, a background agent (with web search) does it.
     func startBrowserTask(_ request: String, source: ChatMessage.Source, chatID: String?) -> Bool {
-        agents.start(task: request + "\n\nWork in background tabs; never switch the user's tab or window. Finish with a short summary of what you found.")
-        speakWhenFree("On it. I'll do that in the background.")
-        return true
+        guard browserBridge.isConnected else {
+            agents.start(task: request + "\n\nFinish with a short summary of what you found.")
+            speakWhenFree("On it. I'll do that in the background.")
+            return true
+        }
+        if let query = WebSearchRequest.query(in: request) {
+            return startWebSearch(query, request: request, source: source, chatID: chatID)
+        }
+        speakWhenFree("On it. I'll do that in a background tab.")
+        return startComputerTask(request, source: source, chatID: chatID)
+    }
+
+    /// "Search Wispr Flow on Google": a background tab, then a summary card.
+    func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?) -> Bool {
+        speakWhenFree("Searching for \(query).")
+        let plan = EnginePlan(engine: .browser, appName: "Google", kind: .research)
+        let job: TaskScheduler.Job = { [weak self] surface, item in
+            guard let self else { return WebSearchRequest.failedReport(item.goal, "Luno closed.") }
+            return await self.runWebSearch(query, surface: surface, item: item)
+        }
+        return startComputerTask(request, source: source, chatID: chatID, plan: plan, job: job)
     }
 
     // MARK: Quick actions from the voice lane
@@ -191,7 +228,8 @@ extension CompanionManager {
                 Task { _ = await systemControls.perform(command) }
             }
         case .search:
-            _ = startBrowserTask("Search the web for: \(action.value)", source: .voice, chatID: nil)
+            _ = browserBridge.isConnected ? startWebSearch(action.value, request: "Search the web for \(action.value)", source: .voice, chatID: nil)
+                : startBrowserTask("Search the web for: \(action.value)", source: .voice, chatID: nil)
         }
     }
 
