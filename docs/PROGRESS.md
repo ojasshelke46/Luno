@@ -662,6 +662,20 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `scripts/test-agents.sh` gained auto-approval and timeout checks.
   - The notch tests and the Xcode build pass.
 
+### Prompt 12E Part C: files without the GUI (2026-11-30)
+
+- **`FileMaker`:** the brain writes a `LunoDocument` (JSON) once, and Luno renders it with no app's GUI:
+  - PDF through WebKit: A4, Devanagari fonts, tables and charts.
+  - DOCX, PPTX and XLSX written directly as Office XML with a tiny ZIP writer. There's no Python helper because python-docx isn't installed and Luno shouldn't need installs.
+  - CSV with a BOM, a chart PNG (Swift Charts) and Markdown.
+- **Where files go:** the Desktop by default, or "in my Documents" / "the OJT folder on my Desktop". Luno shows a file card with Open and Show in Finder and records the file in the chat ("open it" later means this file).
+- **Agents** get a `make_file` tool, so researched jobs can deliver any format.
+- **Fix:** approval cards now queue instead of overwriting each other.
+- **Tests:**
+  - `scripts/test-files.sh` (31 checks): every format, checked by PDFKit, textutil, an XML parse of every part and Quick Look.
+  - `scripts/test-agents.sh` passes 3 of 3 runs.
+- **Known limit:** in PDF text extraction (not rendering), the pre-base "ि" vowel sign comes out in visual order. Search for words with it can miss.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

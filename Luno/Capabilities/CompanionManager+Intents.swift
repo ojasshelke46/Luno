@@ -143,10 +143,26 @@ extension CompanionManager {
         return true
     }
 
-    /// Files: a background job that writes and renders the file.
+    /// Files: written and rendered by Luno itself, no app GUI. The file card
+    /// opens it; the chat keeps it; "open it" later means this file.
     func startFileTask(_ request: String, format: FileFormat, source: ChatMessage.Source, chatID: String?) -> Bool {
-        agents.start(task: request + "\n\nDeliver a \(format.displayName) (.\(format.fileExtension)). Save it on the user's Desktop unless they named another folder.")
-        speakWhenFree("On it. I'll make the \(format.displayName) and tell you when it's ready.")
+        speakWhenFree("On it. Making the \(format.displayName).")
+        let timer = currentTurnTimer
+        Task {
+            do {
+                let url = try await fileMaker.make(request: request, format: format)
+                timer?.mark(.agentLaunched, detail: "file maker \(format.rawValue)")
+                fileCards.show(url)
+                let place = url.deletingLastPathComponent().lastPathComponent
+                let answer = "I made \(url.deletingPathExtension().lastPathComponent) as a \(format.displayName) in \(place)."
+                speakWhenFree(answer)
+                chatStore?.recordFile(question: request, source: source, answer: answer, file: url, into: chatID)
+                updateReferents(for: chatID) { $0.lastFile = url }
+            } catch {
+                LunoLog.note(LunoLog.tools, "tools", "file maker failed: \(error.localizedDescription)")
+                speakWhenFree("I couldn't make that file: \(error.localizedDescription)")
+            }
+        }
         return true
     }
 

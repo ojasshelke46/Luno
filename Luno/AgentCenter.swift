@@ -28,7 +28,11 @@ final class AgentCenter: ObservableObject {
         let jobID: String
         let card: ConfirmationCard
     }
+    /// The card on show: the oldest waiting approval (others queue behind it).
     @Published private(set) var approvalPrompt: ApprovalPrompt?
+    private var approvalQueue: [ApprovalPrompt] = [] {
+        didSet { if approvalPrompt != approvalQueue.first { approvalPrompt = approvalQueue.first } }
+    }
     /// Every approval gets an answer: the user's, or "no" after this long.
     var approvalTimeout: Duration = .seconds(60)
     private var approvalTimers: [String: Task<Void, Never>] = [:]
@@ -261,7 +265,7 @@ final class AgentCenter: ObservableObject {
 
     func answer(_ jobID: String, _ answer: Answer) {
         guard let pending = job(jobID)?.needsYou else { return }
-        if approvalPrompt?.jobID == jobID { approvalPrompt = nil }
+        approvalQueue.removeAll { $0.jobID == jobID }
         approvalTimers.removeValue(forKey: jobID)?.cancel()
         if pending.method == Self.browserClickApproval {
             confirmBrowserClick(jobID, pending, approved: answer != .decline)
@@ -309,7 +313,7 @@ final class AgentCenter: ObservableObject {
 
     func stop(_ jobID: String) {
         guard let job = job(jobID), job.isRunning else { return }
-        if approvalPrompt?.jobID == jobID { approvalPrompt = nil }
+        approvalQueue.removeAll { $0.jobID == jobID }
         approvalTimers.removeValue(forKey: jobID)?.cancel()
         if let pending = job.needsYou { server.respond(to: pending.requestID, result: Self.response(to: pending, answer: .decline)) }
         if let threadID = job.threadID, let turnID = job.turnID {
@@ -401,6 +405,8 @@ final class AgentCenter: ObservableObject {
                 runBrowserTool(jobID, requestID: id, tool: tool, arguments: arguments)
             } else if tool == "render_pdf" {
                 renderPDF(jobID, requestID: id, arguments: arguments)
+            } else if tool == "make_file" {
+                makeFile(jobID, requestID: id, arguments: arguments)
             } else if tool == "ask_user" {
                 let question = arguments["question"] as? String ?? "The agent has a question."
                 let isApproval = (arguments["kind"] as? String) == "approval"
@@ -612,7 +618,23 @@ enum AgentTools {
         tool("browser_scroll", "Scroll the page.", ["tab_id": tabID, "direction": ["type": "string", "enum": ["down", "up", "top", "bottom"]]], required: ["direction"]),
     ]
 
-    static let specs: [[String: Any]] = [
+    static let makeFileSpec: [String: Any] = [
+        "type": "function",
+        "name": "make_file",
+        "description": "Write a finished file into output/ from structured content: pdf, docx (Word), pptx (PowerPoint), xlsx (Excel), csv, png (chart) or markdown. Luno renders it natively, with Hindi and Marathi fonts, tables and charts.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "format": ["type": "string", "enum": FileFormat.allCases.map(\.rawValue)],
+                "document_json": ["type": "string", "description": "A JSON object: {title, subtitle?, sections: [{heading?, paragraphs?, bullets?, table?: {columns, rows}}], slides?: [{title, bullets?, table?, showsChart?}], table?, chart?: {kind: bar|line|pie, title?, labels, series: [{name, values}]}, sources?}"],
+                "file_name": ["type": "string", "description": "Optional file name without extension; defaults to the title"],
+            ],
+            "required": ["format", "document_json"],
+            "additionalProperties": false,
+        ],
+    ]
+
+    static let specs: [[String: Any]] = [makeFileSpec,
         [
             "type": "function",
             "name": "render_pdf",
@@ -807,10 +829,11 @@ extension AgentCenter {
 
     fileprivate func showApprovalCard(_ jobID: String, _ request: NeedsYou) {
         let title = job(jobID)?.title ?? "A background job"
-        approvalPrompt = ApprovalPrompt(jobID: jobID, card: ConfirmationCard(
+        approvalQueue.removeAll { $0.jobID == jobID }
+        approvalQueue.append(ApprovalPrompt(jobID: jobID, card: ConfirmationCard(
             kind: .run, appName: "Luno helper", recipientName: nil, recipientHandle: nil,
             text: String(request.detail.prefix(400)),
-            detail: "\(title): \(request.title) It's outside your Desktop, Documents and Downloads."))
+            detail: "\(title): \(request.title) It's outside your Desktop, Documents and Downloads.")))
         let timeout = approvalTimeout
         approvalTimers[jobID]?.cancel()
         approvalTimers[jobID] = Task { [weak self] in
@@ -876,5 +899,28 @@ nonisolated enum AgentApprovalPolicy {
         if let list = value as? [Any] { return list.flatMap(strings(in:)) }
         if let object = value as? [String: Any] { return object.values.flatMap(strings(in:)) }
         return []
+    }
+}
+
+// MARK: - make_file
+
+extension AgentCenter {
+    fileprivate func makeFile(_ jobID: String, requestID: CodexAppServer.RequestID, arguments: [String: Any]) {
+        guard let folder = job(jobID)?.folder else { return }
+        update(jobID) { $0.activity = "Making the file" }
+        Task {
+            do {
+                guard let format = (arguments["format"] as? String).flatMap(FileFormat.init(rawValue:)) else { throw BrainFailure("Unknown format") }
+                let document = try LunoDocument.parse(arguments["document_json"] as? String ?? "")
+                let output = folder.appendingPathComponent("output", isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let name = (arguments["file_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? document.title
+                let url = FileMaker.uniqueURL(in: output, name: name, fileExtension: format.fileExtension)
+                try await FileMaker.write(document, format: format, to: url)
+                server.respond(to: requestID, result: ["contentItems": [["type": "inputText", "text": "Wrote output/\(url.lastPathComponent)"]], "success": true])
+            } catch {
+                server.respond(to: requestID, result: ["contentItems": [["type": "inputText", "text": "make_file failed: \(error.localizedDescription)"]], "success": false])
+            }
+        }
     }
 }

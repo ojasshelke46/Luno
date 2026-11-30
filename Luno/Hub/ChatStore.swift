@@ -238,6 +238,17 @@ final class ChatStore: ObservableObject {
         touch(chatID, at: time)
     }
 
+    /// A file Luno made for a request, shown with Open and Show in Finder.
+    func recordFile(question: String, source: ChatMessage.Source, answer: String, file: URL, into requestedChatID: String? = nil) {
+        let kind: ChatSummary.Kind = source == .typed ? .typed : .voice
+        let chatID = requestedChatID ?? activeChatID(kind: kind, firstText: question)
+        let time = now()
+        insertMessage(chatID: chatID, role: .user, source: source, text: question, extras: .init(), attachments: [], at: time)
+        insertMessage(chatID: chatID, role: .assistant, source: source, text: answer, extras: .init(chips: ["made \(file.pathExtension.uppercased())"], files: [file.path]),
+                      attachments: [], at: time.addingTimeInterval(0.001))
+        touch(chatID, at: time)
+    }
+
     /// A finished helper job, with its files and report.
     func recordJob(title: String, summary: String, files: [URL], report: URL?) {
         let chatID = activeChatID(kind: .agent, firstText: title)

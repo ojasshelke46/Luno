@@ -523,6 +523,13 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Capabilities/IntentRouter.swift` | ~240 | Intent classification for every request (answer, point, system, make file, browser, app, message, job, circle), `RefusalGuard`, `ConversationReferents` ("send another to him"). |
 | `Luno/Capabilities/CapabilityRegistry.swift` | ~150 | Live "What you can do right now" block sent on every lane every turn; the real reason when something is unavailable. |
 | `Luno/Capabilities/CompanionManager+Intents.swift` | ~230 | Dispatches intents to tool lanes, runs `[DO:]` quick actions, escalates held-back refusals. |
+| `Luno/Files/FileMaker.swift` | ~170 | "Make a PDF/deck/sheet about X" without any app GUI: brain → `LunoDocument` JSON → file, saved to the Desktop or the named folder. |
+| `Luno/Files/LunoDocument.swift` | ~170 | One content model for every format, plus Markdown, CSV and XML escaping. |
+| `Luno/Files/OfficeWriters.swift` | ~300 | Word, PowerPoint and Excel written as Office Open XML (Devanagari font, tables, charts). |
+| `Luno/Files/ZipArchive.swift` | ~95 | Stored-entry ZIP writer for the Office packages (no Python, no library). |
+| `Luno/Files/ChartRenderer.swift` | ~100 | Bar/line/pie PNGs via Swift Charts. |
+| `Luno/Files/FileCard.swift` | ~120 | The "Saved on your Desktop" card with Open and Show in Finder. |
+| `scripts/test-files.sh` | | Every format checked by PDFKit, textutil, XML parsing and Quick Look; "make a PDF about X" end to end. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |

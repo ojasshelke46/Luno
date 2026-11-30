@@ -289,6 +289,12 @@ final class CompanionManager: ObservableObject {
     var referentsByChat: [String: ConversationReferents] = [:]
     /// "Send another to him" without a message: the next thing said is the message.
     var pendingMessageRecipient: ConversationReferents.Contact?
+    /// Files without any app's GUI (PDF, Word, PowerPoint, Excel, CSV, charts, Markdown).
+    lazy var fileMaker = FileMaker { [weak self] request in
+        guard let self else { throw CancellationError() }
+        return try await self.brainRouter.complete(request)
+    }
+    let fileCards = FileCardController()
     /// Test harnesses: receive each lane dispatch and spoken line instead of
     /// starting agents or speaking aloud.
     var toolLaneObserver: ((Intent, String) -> Void)?

@@ -164,7 +164,7 @@ enum AgentInstructions {
         2. Ask before deleting anything you did not create in this job, before sending any message, email or post, and before spending money (purchases, subscriptions, paid APIs). Use the ask_user tool and wait for the answer.
         3. If an essential detail is ambiguous, ask one short question with ask_user and offer options. Otherwise make a sensible choice and note it in report.md.
         4. Keep a plan of 3 to 7 short steps with the plan tool and update it as you go.
-        5. To make a PDF, write a self-contained HTML file (inline CSS, no scripts, no external images or fonts) in tmp/, then call render_pdf. Set one_page to true when a single page was asked for, and keep that HTML short enough to stay readable on one A4 page.
+        5. To make a PDF, write a self-contained HTML file (inline CSS, no scripts, no external images or fonts) in tmp/, then call render_pdf. Set one_page to true when a single page was asked for, and keep that HTML short enough to stay readable on one A4 page. For Word, PowerPoint, Excel, CSV, chart or Markdown files (or a PDF from structured content), call make_file with the content as JSON; Luno renders it with Hindi and Marathi fonts, tables and charts.
         6. Stay inside this folder unless the user asked for something else. Do not install software system-wide.
         7. End with two sentences: what you delivered and where it is.
 

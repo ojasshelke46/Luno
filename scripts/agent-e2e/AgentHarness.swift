@@ -47,6 +47,7 @@ struct AgentHarness {
 
         var answered: Set<String> = []
         var sawApprovalCard = false
+        var sawQueuedBehind = false
         var stopped = false
         var sawPlan = false
         let deadline = ContinuousClock.now + .seconds(live ? 900 : 60)
@@ -58,6 +59,7 @@ struct AgentHarness {
                 if job.task.contains("unattended") {
                     // Left alone on purpose: the 60 s rule (2 s here) must answer it.
                     if job.needsYou != nil, center.approvalPrompt?.jobID == job.id { sawApprovalCard = true }
+                    if job.needsYou != nil, center.approvalPrompt != nil, center.approvalPrompt?.jobID != job.id { sawQueuedBehind = true }
                     continue
                 }
                 guard let request = job.needsYou, !answered.contains(job.id + request.detail) else { continue }
@@ -121,10 +123,11 @@ struct AgentHarness {
                 throw BrainFailure("Stop didn't interrupt the third job")
             }
             print("PASS  approvals pulsed + spoken (command approved, delete declined); stop interrupted a running job; escape path refused")
-            guard let unattended = center.jobs.first(where: { $0.task.contains("unattended") }), unattended.status == .finished,
-                  sawApprovalCard, spoken.contains(where: { $0.contains("nobody answered") }) else {
-                throw BrainFailure("An unanswered approval should show the notch card, then be declined after the timeout")
+            let unattended = center.jobs.first(where: { $0.task.contains("unattended") })
+            guard unattended?.status == .finished, sawApprovalCard, spoken.contains(where: { $0.contains("nobody answered") }) else {
+                throw BrainFailure("An unanswered approval should show the notch card, then be declined after the timeout (status \(String(describing: unattended?.status)), card \(sawApprovalCard), spoken \(spoken.contains { $0.contains("nobody answered") }))")
             }
+            if sawQueuedBehind { print("INFO  two approvals at once: the second waited behind the first card") }
             print("PASS  approvals: a safe command in the job folder was approved at once; an unanswered one showed the notch card and was declined after the timeout")
         } else {
             print("INFO  PDF: \(pdfURL.path)")
