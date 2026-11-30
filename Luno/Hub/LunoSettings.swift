@@ -135,6 +135,8 @@ final class LunoSettings: ObservableObject {
         speakerSensitivity = defaults.object(forKey: "speakerSensitivity") as? Double ?? 0.5
         dictationBlockedApps = defaults.stringArray(forKey: "dictationBlockedApps") ?? []
         mascotSize = defaults.object(forKey: "mascotSize") as? Double ?? 28
+        buddyHideAfter = defaults.object(forKey: "buddyHideAfter") as? Double ?? 4
+        buddyHideWhileTyping = defaults.object(forKey: "buddyHideWhileTyping") as? Bool ?? true
         flightSpeed = defaults.object(forKey: "flightSpeed") as? Double ?? 1
         cursorSide = CursorSide(rawValue: defaults.string(forKey: "cursorSide") ?? "") ?? .bottomRight
         blurCodesAndNumbers = defaults.object(forKey: "blurCodesAndNumbers") as? Bool ?? true
@@ -271,6 +273,9 @@ final class LunoSettings: ObservableObject {
 
     // MARK: Cursor
     @Published var mascotSize: Double { didSet { defaults.set(mascotSize, forKey: "mascotSize") } }
+    /// Seconds without mouse movement before the buddy tucks away (0 = never).
+    @Published var buddyHideAfter: Double { didSet { defaults.set(buddyHideAfter, forKey: "buddyHideAfter") } }
+    @Published var buddyHideWhileTyping: Bool { didSet { defaults.set(buddyHideWhileTyping, forKey: "buddyHideWhileTyping") } }
     /// 0.6 (slow) to 1.6 (fast).
     @Published var flightSpeed: Double { didSet { defaults.set(flightSpeed, forKey: "flightSpeed") } }
     @Published var cursorSide: CursorSide { didSet { defaults.set(cursorSide.rawValue, forKey: "cursorSide") } }

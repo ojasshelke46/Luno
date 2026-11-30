@@ -754,6 +754,15 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `scripts/test-voice.sh` 21/21, `ListeningTests` 34/34. The Xcode build succeeds and bundles the compiled model.
 - **To check on the user's Mac:** enrolment with a real voice, a real song and a second person, and the Automation prompt when "Also pause" is on.
 
+### Prompt 12G part 2: the cursor buddy tucks away (2026-12-01)
+
+- **Diagnosis:** [docs/bugs/buddy-never-hides.md](bugs/buddy-never-hides.md). There was no hide, only a sleep pose after 10 minutes.
+- **Fix:** `Luno/BuddyAutoHide.swift`.
+  - The buddy hides after 4 s idle (2–30 s or never) or while the user types, and pops back on mouse movement.
+  - It never hides while Luno is busy or waiting for the user.
+  - Settings → Cursor has "Hide when idle" and "Hide while I type".
+- **Tests:** `BuddyAutoHideTests` 16/16. The Xcode build succeeds.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

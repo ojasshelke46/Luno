@@ -195,6 +195,15 @@ final class CompanionManager: ObservableObject {
         }
         routineScheduler = RoutineScheduler(store: self.routines) { [weak self] routine in self?.runRoutine(routine) }
         configureListening()
+        buddyVisibility.isBusy = { [weak self] in self?.isBuddyNeeded ?? false }
+    }
+
+    /// Anything the buddy is part of: it never hides then.
+    var isBuddyNeeded: Bool {
+        voiceState != .idle || speechOutput.isSpeaking || buddyDictationManager.isDictationInProgress
+            || detectedElementScreenLocation != nil || !screenDrawings.marks.isEmpty || screenDrawings.isInking
+            || computerTasks.isActive || computerTasks.isWaitingForUser || agents.jobs.contains { $0.needsYou != nil }
+            || notHeardChip != nil || showOnboardingPrompt || walkthroughSession.isActive || !liveTranscriptText.isEmpty
     }
 
     func setSpeechInputMode(_ newSpeechInputMode: SpeechInputMode) {
@@ -302,6 +311,8 @@ final class CompanionManager: ObservableObject {
     /// A circle drawn on the last press, waiting for its question (or silence).
     var pendingCircle: (path: CirclePath, screens: Task<[CompanionScreenCapture], Error>)?
     var circleTurnScreens: Task<[CompanionScreenCapture], Error>?
+    /// Tucks the cursor buddy away when idle or while the user types.
+    let buddyVisibility = BuddyVisibilityController()
     /// Spotify, Music and Chrome media pause while the talk keys are held.
     let mediaDucker = MediaDucker()
     var mediaRestoreTask: Task<Void, Never>?
@@ -427,6 +438,7 @@ final class CompanionManager: ObservableObject {
 
     func start() {
         configureCapabilities()
+        buddyVisibility.start()
         // "Redraw?" after the content under a drawing changed: ask again on a fresh screenshot.
         screenDrawings.onRedraw = { [weak self] in self?.redrawLastExplanation() }
         memoryService?.start()

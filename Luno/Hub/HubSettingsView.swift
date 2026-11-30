@@ -721,6 +721,12 @@ private struct CursorSettingsPage: View {
                     SettingRow(title: "Flight speed", detail: "How fast Luno flies to what it points at") {
                         Slider(value: $settings.flightSpeed, in: 0.6...1.6, step: 0.1).frame(width: 200).tint(LunoDS.Colors.ink)
                     }
+                    SettingRow(title: "Hide when idle", detail: "Luno tucks away when the mouse rests, and pops back when it moves. Never while it's listening, talking, drawing or working.") {
+                        LunoMenu(title: "Hide after", options: BuddyAutoHide.choices.map { ($0, $0 == 0 ? "Never" : "\(Int($0)) seconds", nil) },
+                                 selection: $settings.buddyHideAfter)
+                    }
+                    .zIndex(2)
+                    Toggle("Hide while I type", isOn: $settings.buddyHideWhileTyping).toggleStyle(.luno)
                 }
             }
             HStack {

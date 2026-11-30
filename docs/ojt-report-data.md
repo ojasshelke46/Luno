@@ -136,3 +136,14 @@ What this shows:
 - **Speaker scores** for 0.8 s pieces against the voiceprint (threshold 0.37 at middle sensitivity): other voices −0.07 to 0.17, mine 0.48 to 0.81.
 - **Accuracy of the Swift port:** the filterbank matches torchaudio within 0.0066, and the app's embedding matches the Python model (cosine 1.0000).
 - **Not tested here:** real people through a real microphone, and Sarvam transcripts of the gated audio.
+
+### Part 2: the cursor buddy tucks away
+
+`LunoTests/BuddyAutoHideTests.swift`: 16/16.
+
+| Situation | Before | After |
+|---|---|---|
+| Mouse still for 4 s, Luno idle | buddy stays forever (a sleep pose after 10 min) | tucks away (shrink and fade, 0.24 s) |
+| Mouse moves | (always visible) | pops back on the next 50 ms check |
+| User types | buddy stays | hides at once ("Hide while I type", on) |
+| Listening, speaking, drawing, a task, a question waiting | buddy stays | still stays, however long the mouse rests |

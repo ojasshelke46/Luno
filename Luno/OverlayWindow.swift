@@ -95,6 +95,9 @@ struct BlueCursorView: View {
     let screenFrame: CGRect
     let isFirstAppearance: Bool
     @ObservedObject var companionManager: CompanionManager
+    /// Tucked away when idle or while the user types (BuddyAutoHide).
+    @ObservedObject private var visibility: BuddyVisibilityController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var cursorPosition: CGPoint
     @State private var isCursorOnThisScreen: Bool
@@ -103,6 +106,7 @@ struct BlueCursorView: View {
         self.screenFrame = screenFrame
         self.isFirstAppearance = isFirstAppearance
         self.companionManager = companionManager
+        _visibility = ObservedObject(wrappedValue: companionManager.buddyVisibility)
 
         // Seed the cursor position from the current mouse location so the
         // buddy doesn't flash at (0,0) before onAppear fires.
@@ -287,7 +291,12 @@ struct BlueCursorView: View {
             LunoMascotView(state: mascotState, size: CGFloat(settings.mascotSize), audioLevel: companionManager.currentAudioPowerLevel,
                            direction: CGFloat((triangleRotationDegrees - 90) * .pi / 180))
                 .scaleEffect(buddyFlightScale)
-                .opacity(buddyIsVisibleOnThisScreen ? cursorOpacity : 0)
+                // Tuck away: shrink and fade, a little downward, fast. Pop back: a small spring.
+                .scaleEffect(isTuckedAway && !reduceMotion ? 0.55 : 1, anchor: .center)
+                .offset(y: isTuckedAway && !reduceMotion ? 6 : 0)
+                .opacity(buddyIsVisibleOnThisScreen && !isTuckedAway ? cursorOpacity : 0)
+                .animation(isTuckedAway ? .timingCurve(0.23, 1, 0.32, 1, duration: 0.24) : .spring(response: 0.26, dampingFraction: 0.62),
+                           value: isTuckedAway)
                 .position(cursorPosition)
                 .animation(
                     buddyNavigationMode == .followingCursor
@@ -396,6 +405,9 @@ struct BlueCursorView: View {
             }
         }
     }
+
+    /// Only while following the pointer: flying to or pointing at something is never hidden.
+    private var isTuckedAway: Bool { visibility.isTuckedAway && buddyNavigationMode == .followingCursor }
 
     /// Whether the buddy triangle should be visible on this screen.
     /// True when cursor is on this screen during normal following, or
