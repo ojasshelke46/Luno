@@ -109,7 +109,7 @@ struct TTSPipelineHarness {
         var replay: [String]?
         sarvam.beginReply(ttsLanguageCode: "hi-IN", callbacks: .init(
             onFirstAudio: { cachedPlaybackStarted = true },
-            onFailure: { sentences, _ in replay = sentences },
+            onFailure: { sentences, _ in replay = sentences.map(\.text) },
             onFinished: { require(false, "empty provider audio must trigger fallback") }
         ))
         sarvam.enqueueSentence(firstSentence!)

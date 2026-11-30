@@ -33,6 +33,7 @@ final class LunoTurnTimer {
         case pointingStarted = "pointing_started"
         case brainFirstToken = "brain_first_token"
         case firstDrawing = "first_drawing"
+        case drawingGrounded = "drawing_grounded"
         case responseCardShown = "response_card_shown"
         case brainComplete = "brain_complete"
         case firstSentence = "first_sentence"

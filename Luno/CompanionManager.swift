@@ -110,7 +110,7 @@ final class CompanionManager: ObservableObject {
     private var hasMarkedFirstPartialForCurrentTurn = false
 
     @Published private(set) var voiceSettings = SarvamVoiceSettings.saved
-    private let speechOutput: LunoSpeechOutput
+    let speechOutput: LunoSpeechOutput
 
     func setVoiceSettings(_ settings: SarvamVoiceSettings) {
         settings.save()
@@ -241,7 +241,7 @@ final class CompanionManager: ObservableObject {
 
     /// The currently running AI response task, if any. Cancelled when the user
     /// speaks again so a new response can begin immediately.
-    private var currentResponseTask: Task<Void, Never>?
+    var currentResponseTask: Task<Void, Never>?
 
     /// Times the stages of the current push-to-talk turn. A new timer starts
     /// every time the hotkey goes down.
@@ -301,6 +301,13 @@ final class CompanionManager: ObservableObject {
     /// A circle drawn on the last press, waiting for its question (or silence).
     var pendingCircle: (path: CirclePath, screens: Task<[CompanionScreenCapture], Error>)?
     var circleTurnScreens: Task<[CompanionScreenCapture], Error>?
+    /// The last explanation drawn on screen ("again", "slower", "next", "explain this part").
+    var teachingSession: TeachingSession?
+    /// Places drawings on what they name: OCR boxes, then a zoomed precision pass.
+    lazy var drawingGrounder = DrawingGrounder { [weak self] request in
+        guard let self else { throw CancellationError() }
+        return try await self.brainRouter.complete(request)
+    }
     /// The open circle: its crop, the small whole screen and the text read in it.
     var circleSession: (captures: [CompanionScreenCapture], text: String, rect: CGRect)?
     var circleAnswerCancellable: AnyCancellable?
@@ -403,6 +410,8 @@ final class CompanionManager: ObservableObject {
 
     func start() {
         configureCapabilities()
+        // "Redraw?" after the content under a drawing changed: ask again on a fresh screenshot.
+        screenDrawings.onRedraw = { [weak self] in self?.redrawLastExplanation() }
         memoryService?.start()
         ideasService?.start()
         refreshAllPermissions()
@@ -834,6 +843,9 @@ final class CompanionManager: ObservableObject {
                                 return
                             }
                             let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "voice → \(decision)", detail: finalTranscript) }
+                            // "Again", "slower", "next", "clear", "explain this part" after a drawn explanation.
+                            if self.pendingCircle == nil, self.routeTeachingCommand(finalTranscript, screens: screens) { route("teaching command"); return }
+                            self.screenDrawings.beginQuestion()
                             // Circled while asking: the question is about the circle.
                             if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }
                             if self.routeMemoryCommand(finalTranscript) { route("memory command"); return }
@@ -918,7 +930,7 @@ final class CompanionManager: ObservableObject {
         let turnTimer = LunoTurnTimer()
         currentTurnTimer = turnTimer
         turnTimer.mark(.hotkeyPressed)
-        screenDrawings.beginQuestion()
+        // Drawings stay until the press is routed: "again" and "explain this part" need them.
         responseCards.beginQuestion()
         captureTask?.cancel()
         let screens = Task<[CompanionScreenCapture], Error> {
@@ -959,9 +971,12 @@ final class CompanionManager: ObservableObject {
         speaks: Bool = true,
         chatID: String? = nil,
         showsCards: Bool = true,
+        keepsDrawings: Bool = false,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
         usageCounter.countQuestion()
+        // A new answer draws on a clean screen; walkthrough steps and "next" keep what's there.
+        if keepsDrawings { screenDrawings.continueQuestion() } else { screenDrawings.beginQuestion() }
         // Harnesses observing spoken lines never play audio.
         let speaks = speaks && spokenLineObserver == nil
         currentTurnSource = source
@@ -985,12 +1000,18 @@ final class CompanionManager: ObservableObject {
                 liveTranscriptText = ""
             } onFinished: { [weak self] in
                 guard let self, currentTurnTimer === turnTimer else { return }
+                // Teaching mode: any drawing whose sentence never came shows now.
+                screenDrawings.finishTeaching()
                 voiceState = .idle
                 scheduleTransientHideIfNeeded()
             }
         }
 
-        var refusalHeldBack = false
+        // The voice lane said "I can't" (tools retry) or "nothing to draw on" (drawing retry).
+        enum HeldRefusal { case tools, drawing }
+        var heldRefusal: HeldRefusal?
+        let wantsDrawing = brainPrompt == nil && DrawingRequest.wantsDrawing(transcript)
+        var turnCaptures: [CompanionScreenCapture] = []
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome: VoiceTurnOutcome?
@@ -999,12 +1020,13 @@ final class CompanionManager: ObservableObject {
                 let screenCaptures = try await screens.value
                 try Task.checkCancellation()
                 captureTask = nil
+                turnCaptures = screenCaptures
 
                 // Short-term memory: the current chat's recent turns (and its
                 // summary); long-term: recalled facts about the user.
                 let memoryContext = recordsHistory ? memoryService?.context(for: transcript, chatID: chatID) : nil
                 var brainRequest = LunoBrainRequest(
-                    userTranscript: brainPrompt ?? transcript,
+                    userTranscript: brainPrompt ?? (wantsDrawing ? transcript + DrawingRequest.nudge : transcript),
                     screenCaptures: screenCaptures,
                     conversationHistory: memoryContext.map { $0.history.isEmpty && chatStore == nil ? conversationHistory : $0.history } ?? conversationHistory,
                     replyLanguageCode: lastSpokenLanguageCode
@@ -1012,8 +1034,16 @@ final class CompanionManager: ObservableObject {
                 brainRequest.memoryContext = memoryContext?.note
 
                 beginSpeech()
+                // Teaching mode: each sentence's drawings appear when that sentence starts playing.
+                if speaks { screenDrawings.beginTeaching(continuing: keepsDrawings) }
                 var chunker = SpeechSentenceChunker()
                 var sentFirstSentence = false
+                var drawings: [DrawingInstruction] = []
+                /// Sentences the chunker produced: a drawing belongs to the sentence being written.
+                var producedSentences = 0
+                var spokenSentences: [String] = []
+                var ocrBoxes: [Int: Task<[OCRBox], Never>] = [:]
+                var precisionPasses = 0
                 // Refusal guard: the opening is checked before it's spoken. A
                 // very short opener ("Sure!") waits for the next sentence.
                 let guardsRefusals = recordsHistory && brainPrompt == nil
@@ -1026,25 +1056,39 @@ final class CompanionManager: ObservableObject {
                         let opening = heldOpening.joined(separator: " ")
                         guard final || opening.count >= 25 || heldOpening.count >= 2 else { return }
                         checkedOpening = true
+                        // Drawing works on any pixel, so "there are no controls to mark" is never true.
+                        if drawings.isEmpty, RefusalGuard.isDrawingRefusal(opening) || (wantsDrawing && RefusalGuard.isRefusal(opening)) {
+                            heldRefusal = .drawing
+                            withUnsafeCurrentTask { $0?.cancel() }
+                            return
+                        }
                         if RefusalGuard.isRefusal(opening), capabilities.blocker(for: IntentRouter.forcedToolIntent(transcript)) == nil || IntentRouter.classify(transcript).needsTools {
-                            refusalHeldBack = true
+                            heldRefusal = .tools
                             withUnsafeCurrentTask { $0?.cancel() }
                             return
                         }
                         sentences = heldOpening
                         heldOpening = []
+                    } else if guardsRefusals, drawings.isEmpty, sentences.contains(where: RefusalGuard.isDrawingRefusal) {
+                        // Later in the reply ("…so there aren't any controls for me to mark"): stop and draw instead.
+                        heldRefusal = .drawing
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        return
                     }
                     for sentence in sentences {
                         if !sentFirstSentence {
                             sentFirstSentence = true
                             turnTimer.mark(.firstSentence)
                         }
-                        if speaks { speechOutput.enqueue(sentence) }
+                        let step = spokenSentences.count
+                        spokenSentences.append(sentence)
+                        if speaks {
+                            speechOutput.enqueue(sentence) { [weak self] in self?.screenDrawings.reveal(step: step) }
+                        }
                     }
                 }
                 var cardMarkdown: String?
                 var hasDrawn = false
-                var drawings: [DrawingInstruction] = []
                 let (spokenText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
                     onFirstToken: { turnTimer.mark(.brainFirstToken, detail: $0) },
@@ -1062,11 +1106,36 @@ final class CompanionManager: ObservableObject {
                         currentTurnPointedTarget = (point.screenNumber, CGPoint(x: point.x, y: point.y), point.label)
                         snapDetectedElement(rawLocation: rawLocation, label: point.label, capture: capture, turnTimer: turnTimer)
                     },
-                    onDrawing: { instruction in
+                    onDrawing: { incoming in
+                        var instruction = incoming
+                        instruction.step = producedSentences
                         drawings.append(instruction)
-                        if screenDrawings.draw(instruction, captures: screenCaptures), !hasDrawn {
+                        guard let id = screenDrawings.draw(instruction, captures: screenCaptures, revealed: !speaks) else { return }
+                        if !hasDrawn {
                             hasDrawn = true
                             turnTimer.mark(.firstDrawing)
+                        }
+                        // Ground it on what it names: OCR text first, then a zoomed precision pass (a few per turn).
+                        guard instruction.target != nil, let mark = screenDrawings.mark(id) else { return }
+                        let capture = screenCaptures[instruction.screenNumber - 1]
+                        let boxes = ocrBoxes[instruction.screenNumber] ?? Task { await DrawingGrounder.textBoxes(in: capture) }
+                        ocrBoxes[instruction.screenNumber] = boxes
+                        precisionPasses += 1
+                        let precision = precisionPasses <= 6
+                        Task { [weak self] in
+                            guard let self else { return }
+                            let found = await boxes.value
+                            guard currentTurnTimer === turnTimer,
+                                  let grounded = await drawingGrounder.ground(mark, on: capture, boxes: found, precision: precision),
+                                  currentTurnTimer === turnTimer else { return }
+                            let moved = DrawingGeometry.distance(grounded.center, mark.center)
+                            screenDrawings.update(id) {
+                                $0.start = grounded.start
+                                $0.end = grounded.end
+                                $0.points = grounded.points
+                                $0.pointer = grounded.pointer
+                            }
+                            turnTimer.mark(.drawingGrounded, detail: "\(mark.kind.rawValue) for \(mark.target ?? "") moved \(Int(moved)) pt")
                         }
                     },
                     onCard: { cardMarkdown = $0 },
@@ -1075,6 +1144,9 @@ final class CompanionManager: ObservableObject {
                         heldOpening = []
                         checkedOpening = !guardsRefusals
                         drawings = []
+                        producedSentences = 0
+                        spokenSentences = []
+                        if speaks { screenDrawings.beginTeaching(continuing: keepsDrawings) }
                         currentTurnPointedTarget = nil
                         screenDrawings.discardModelDrawings()
                         clearDetectedElementLocation()
@@ -1083,7 +1155,9 @@ final class CompanionManager: ObservableObject {
                     },
                     onTextChunk: { chunk in
                         streamingAnswer += chunk
-                        enqueue(chunker.append(chunk))
+                        let sentences = chunker.append(chunk)
+                        producedSentences += sentences.count
+                        enqueue(sentences)
                     }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
@@ -1092,7 +1166,13 @@ final class CompanionManager: ObservableObject {
                 // The last sentence, and the refusal check for a one-line reply,
                 // before anything is shown or saved.
                 enqueue(chunker.finish(), final: true)
-                if refusalHeldBack { throw CancellationError() }
+                if heldRefusal != nil { throw CancellationError() }
+                if !speaks { screenDrawings.finishTeaching() }
+                // "Again", "slower", "next" and "explain this part" work on this explanation.
+                if !drawings.isEmpty, recordsHistory || brainPrompt != nil {
+                    teachingSession = TeachingSession(transcript: transcript, captures: screenCaptures, sentences: spokenSentences,
+                                                      drawings: drawings, source: source, chatID: chatID)
+                }
 
                 if showsCards, let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
                     responseCards.show(question: transcript, markdown: markdown)
@@ -1126,7 +1206,21 @@ final class CompanionManager: ObservableObject {
                 if speaks { speechOutput.finishText() } else { voiceState = .idle }
             } catch is CancellationError {
                 turnTimer.mark(.turnCancelled)
-                if refusalHeldBack {
+                if heldRefusal == .drawing {
+                    // Not spoken, not saved: ask again with drawing forced, on the same screenshots.
+                    streamingAnswer = ""
+                    speechOutput.stopSpeaking()
+                    screenDrawings.discardModelDrawings()
+                    turnTimer.mark(.turnFailed, detail: "drawing refusal held back")
+                    LunoLog.note(LunoLog.router, "router", "refusal guard: held back \"nothing to draw on\", retrying with drawing forced", detail: transcript)
+                    currentResponseTask = nil
+                    let captures = turnCaptures
+                    sendTranscriptToBrainWithScreenshot(transcript: transcript, screens: Task { captures }, brainPrompt: DrawingRequest.forcedPrompt(transcript),
+                                                        recordsHistory: recordsHistory, fallbackSpokenText: fallbackSpokenText, source: source,
+                                                        speaks: speaks, chatID: chatID, showsCards: showsCards, onComplete: onComplete)
+                    return
+                }
+                if heldRefusal == .tools {
                     // Not spoken, not saved: retry on the tool lane.
                     streamingAnswer = ""
                     speechOutput.stopSpeaking()
@@ -1139,6 +1233,7 @@ final class CompanionManager: ObservableObject {
                 guard !Task.isCancelled else { return }
                 turnTimer.mark(.turnFailed, detail: error.localizedDescription)
                 print("⚠️ Companion response error: \(error)")
+                screenDrawings.finishTeaching()
                 beginSpeech()
                 // A walkthrough step still has its written instruction to say.
                 speechOutput.enqueue(fallbackSpokenText ?? "Sorry, I couldn't get an answer just now.")
@@ -1187,7 +1282,7 @@ final class CompanionManager: ObservableObject {
     /// waits for speech and any pointing animation to finish, then fades out
     /// the overlay after a 1-second pause. Cancelled automatically if the
     /// user starts another push-to-talk interaction.
-    private func scheduleTransientHideIfNeeded() {
+    func scheduleTransientHideIfNeeded() {
         // A walkthrough keeps the cursor out between steps.
         guard !isLunoCursorEnabled && isOverlayVisible && !walkthroughSession.isActive else { return }
 
@@ -1371,7 +1466,7 @@ extension CompanionManager: WalkthroughHost {
         let screensTask = Task<[CompanionScreenCapture], Error> { screens }
         let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<VoiceTurnOutcome?, Never>) in
             sendTranscriptToBrainWithScreenshot(transcript: stepLabel, screens: screensTask, brainPrompt: prompt, recordsHistory: false,
-                                                fallbackSpokenText: fallbackInstruction) { outcome in
+                                                fallbackSpokenText: fallbackInstruction, keepsDrawings: true) { outcome in
                 continuation.resume(returning: outcome)
             }
         }

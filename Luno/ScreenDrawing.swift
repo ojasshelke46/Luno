@@ -6,22 +6,55 @@ import UniformTypeIdentifiers
 struct ScreenMark: Identifiable {
     let id = UUID()
     let kind: DrawingInstruction.Kind
-    let start: CGPoint
-    let end: CGPoint
+    /// Display-local points (top-left origin of the mark's display).
+    var start: CGPoint
+    var end: CGPoint
     let label: String?
+    var points: [CGPoint] = []
+    var pointer: CGPoint?
+    var ink: DrawingInstruction.Ink?
+    var thick = false
+    var dashed = false
+    var bend: CGFloat = 0.35
+    var target: String?
+    /// Teaching mode: which sentence it belongs to, whether it's shown yet,
+    /// and whether a later step has taken over (dimmed to 40%).
+    var step = 0
+    var isRevealed = true
+    var isDimmed = false
+    /// Bumped to replay the entrance ("again").
+    var replay = 0
 
     init?(_ instruction: DrawingInstruction, capture: CompanionScreenCapture) {
         let pixels = CGSize(width: capture.screenshotWidthInPixels, height: capture.screenshotHeightInPixels)
         let size = capture.displayFrame.size
         func local(_ pixel: CGPoint) -> CGPoint? {
             guard pixel.x >= 0, pixel.y >= 0, pixel.x < pixels.width, pixel.y < pixels.height else { return nil }
-            return CGPoint(x: pixel.x * size.width / pixels.width, y: pixel.y * size.height / pixels.height)
+            return DrawingGeometry.displayPoint(ofPixel: pixel, pixelSize: pixels, displaySize: size)
         }
         guard let start = local(instruction.start), let end = local(instruction.end) else { return nil }
         self.start = start
         self.end = end
         kind = instruction.kind
         label = instruction.label
+        points = instruction.points.compactMap(local)
+        pointer = instruction.pointer.flatMap(local)
+        ink = instruction.ink
+        thick = instruction.thick
+        dashed = instruction.dashed
+        bend = instruction.bend
+        target = instruction.target
+        step = instruction.step
+    }
+
+    /// The centre of what it marks.
+    var center: CGPoint {
+        switch kind {
+        case .arrow, .curve, .double: end
+        case .path: points.isEmpty ? start : CGPoint(x: points.map(\.x).reduce(0, +) / CGFloat(points.count), y: points.map(\.y).reduce(0, +) / CGFloat(points.count))
+        case .label, .badge, .pulse: pointer ?? start
+        default: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        }
     }
 }
 
@@ -52,35 +85,111 @@ private struct AnimatedScreenMark: View {
     let mark: ScreenMark
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: CGFloat = 0
-    private let nib = LunoDS.Colors.lunoYellow
+    @State private var pulse = false
     private let outline = LunoDS.Colors.ink
+
+    private var nib: Color {
+        switch mark.ink {
+        case .pink?: LunoDS.Colors.writerPink
+        case .cyan?: LunoDS.Colors.coderCyan
+        case .green?: LunoDS.Colors.researchGreen
+        case .red?: LunoDS.Colors.errorRed
+        case .yellow?, nil: LunoDS.Colors.lunoYellow
+        }
+    }
+
+    private var width: CGFloat { mark.thick ? 13 : 9 }
+
+    /// The curve's control point: off to one side by `bend` of its length.
+    private var control: CGPoint {
+        let middle = CGPoint(x: (mark.start.x + mark.end.x) / 2, y: (mark.start.y + mark.end.y) / 2)
+        let dx = mark.end.x - mark.start.x, dy = mark.end.y - mark.start.y
+        return CGPoint(x: middle.x - dy * mark.bend, y: middle.y + dx * mark.bend)
+    }
+
+    private func head(at tip: CGPoint, from tail: CGPoint, into path: inout Path) {
+        let angle = atan2(tip.y - tail.y, tip.x - tail.x)
+        let length = min(18, hypot(tip.x - tail.x, tip.y - tail.y) * 0.35)
+        for offset in [-0.52, 0.52] {
+            path.move(to: tip)
+            path.addLine(to: CGPoint(x: tip.x - length * cos(angle + offset), y: tip.y - length * sin(angle + offset)))
+        }
+    }
 
     private var shape: Path {
         let start = mark.start
         let end = mark.end
-        let rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y),
-                          width: abs(end.x - start.x), height: abs(end.y - start.y))
+        let rect = CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+        var path = Path()
         switch mark.kind {
         case .circle: return Path(ellipseIn: rect)
         case .box, .highlight: return Path(roundedRect: rect, cornerRadius: min(9, min(rect.width, rect.height) / 3))
-        case .arrow:
-            let angle = atan2(end.y - start.y, end.x - start.x)
-            let tip = min(17, hypot(end.x - start.x, end.y - start.y) * 0.35)
-            var path = Path()
+        case .arrow, .double:
             path.move(to: start)
             path.addLine(to: end)
-            for offset in [-0.52, 0.52] {
-                path.move(to: end)
-                path.addLine(to: CGPoint(x: end.x - tip * cos(angle + offset), y: end.y - tip * sin(angle + offset)))
+            head(at: end, from: start, into: &path)
+            if mark.kind == .double { head(at: start, from: end, into: &path) }
+        case .curve:
+            path.move(to: start)
+            path.addQuadCurve(to: end, control: control)
+            // The head follows the curve's last direction.
+            head(at: end, from: control, into: &path)
+        case .underline:
+            path.move(to: start)
+            path.addLine(to: CGPoint(x: end.x, y: start.y))
+        case .bracket:
+            // A bracket along start→end, its ticks pointing away from the content.
+            let dx = end.x - start.x, dy = end.y - start.y
+            let length = max(hypot(dx, dy), 1)
+            let tick = CGPoint(x: -dy / length * 10, y: dx / length * 10)
+            path.move(to: CGPoint(x: start.x + tick.x, y: start.y + tick.y))
+            path.addLine(to: start)
+            path.addLine(to: end)
+            path.addLine(to: CGPoint(x: end.x + tick.x, y: end.y + tick.y))
+        case .path:
+            return inkPath(mark.points)
+        case .label:
+            if let pointer = mark.pointer {
+                path.move(to: start)
+                path.addLine(to: pointer)
             }
-            return path
-        case .label: return Path()
+        case .badge, .pulse:
+            break
         }
+        return path
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let label = mark.label {
+            if mark.kind == .highlight {
+                // A translucent marker, not an outline.
+                shape.fill(nib.opacity(0.38 * progress))
+            } else if mark.kind == .pulse {
+                Circle().strokeBorder(nib, lineWidth: 5)
+                    .background(Circle().fill(nib.opacity(0.25)))
+                    .overlay(Circle().strokeBorder(outline, lineWidth: 2))
+                    .frame(width: 34, height: 34)
+                    .scaleEffect(pulse ? 1.35 : 0.85)
+                    .opacity(pulse ? 0.35 : 1)
+                    .position(mark.start)
+            } else {
+                let stroke = shape.trim(from: 0, to: progress)
+                let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round, dash: mark.dashed ? [width * 1.6, width * 1.4] : [])
+                // Neo brutal marks: a hard shadow, a thick ink outline, a coloured core.
+                stroke.stroke(outline, style: style).offset(x: 3, y: 4)
+                stroke.stroke(outline, style: style)
+                stroke.stroke(nib, style: StrokeStyle(lineWidth: width / 2, lineCap: .round, lineJoin: .round, dash: style.dash))
+            }
+            if mark.kind == .badge, let number = mark.label {
+                Text(verbatim: number)
+                    .font(LunoDS.headingFont(size: 16)).foregroundStyle(LunoDS.Colors.onAccent)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(outline).offset(x: 3, y: 3))
+                    .background(Circle().fill(nib))
+                    .overlay(Circle().strokeBorder(outline, lineWidth: LunoDS.Border.small))
+                    .position(mark.start)
+                    .scaleEffect(progress, anchor: .center)
+            } else if mark.kind == .label, let label = mark.label {
                 GeometryReader { geometry in
                     Text(verbatim: label)
                         .font(LunoDS.bodyFont(size: 13, weight: .bold))
@@ -94,18 +203,25 @@ private struct AnimatedScreenMark: View {
                                 y: min(mark.start.y, max(0, geometry.size.height - 26)))
                         .opacity(progress)
                 }
-            } else {
-                if mark.kind == .highlight { shape.fill(nib.opacity(0.32 * progress)) }
-                let stroke = shape.trim(from: 0, to: progress)
-                // Neo brutal marks: a hard shadow, a thick ink outline, a yellow core.
-                stroke.stroke(outline, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round)).offset(x: 3, y: 4)
-                stroke.stroke(outline, style: StrokeStyle(lineWidth: 9, lineCap: .round, lineJoin: .round))
-                stroke.stroke(nib, style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round))
             }
         }
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.34)) { progress = 1 }
+        .opacity(mark.isRevealed ? (mark.isDimmed ? 0.4 : 1) : 0)
+        .animation(LunoDS.Motion.stateChange, value: mark.isDimmed)
+        .animation(reduceMotion ? nil : .timingCurve(0.23, 1, 0.32, 1, duration: 0.35), value: mark.start)
+        .animation(reduceMotion ? nil : .timingCurve(0.23, 1, 0.32, 1, duration: 0.35), value: mark.end)
+        .onAppear { if mark.isRevealed { enter() } }
+        .onChange(of: mark.isRevealed) { _, revealed in if revealed { enter() } }
+        .onChange(of: mark.replay) { _, _ in
+            progress = 0
+            enter()
         }
+    }
+
+    private func enter() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.38)) { progress = 1 }
+        guard mark.kind == .pulse, !reduceMotion else { return }
+        // Blink twice, then rest.
+        withAnimation(.easeInOut(duration: 0.32).repeatCount(4, autoreverses: true)) { pulse = true }
     }
 }
 
@@ -180,6 +296,11 @@ final class ScreenDrawingController {
 
     private var displays: [Display] = []
     private(set) var isInking = false
+    /// Marks follow their window and fade when its content changes.
+    let anchors = DrawingAnchors()
+    let redrawOffer = RedrawOffer()
+    /// Asked when the user accepts "Redraw?".
+    var onRedraw: (() -> Void)?
     private var acceptsModelDrawings = true
     var marks: [ScreenMark] { displays.flatMap { $0.surface.marks } }
 
@@ -193,6 +314,8 @@ final class ScreenDrawingController {
     private var appSwitchObserver: NSObjectProtocol?
 
     init() {
+        anchors.onMove = { [weak self] ids, delta in self?.move(ids, by: delta) }
+        anchors.onContentChanged = { [weak self] ids in self?.contentChanged(ids) }
         appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] notification in
@@ -205,6 +328,14 @@ final class ScreenDrawingController {
         clear()
         acceptsModelDrawings = true
         modelDrawingsExpire = true
+        revealedStep = Int.max
+        isTeaching = false
+        stepBase = 0
+    }
+
+    /// Keeps the current marks and accepts new ones (walkthrough steps, "next").
+    func continueQuestion() {
+        acceptsModelDrawings = true
     }
 
     /// For walkthrough steps: the marks stay until the next step.
@@ -213,7 +344,42 @@ final class ScreenDrawingController {
         expiryTask?.cancel()
     }
 
+    private func move(_ ids: [UUID], by delta: CGVector) {
+        for display in displays {
+            for index in display.surface.marks.indices where ids.contains(display.surface.marks[index].id) {
+                var mark = display.surface.marks[index]
+                mark.start = CGPoint(x: mark.start.x + delta.dx, y: mark.start.y + delta.dy)
+                mark.end = CGPoint(x: mark.end.x + delta.dx, y: mark.end.y + delta.dy)
+                mark.points = mark.points.map { CGPoint(x: $0.x + delta.dx, y: $0.y + delta.dy) }
+                mark.pointer = mark.pointer.map { CGPoint(x: $0.x + delta.dx, y: $0.y + delta.dy) }
+                display.surface.marks[index] = mark
+            }
+        }
+    }
+
+    /// The content under these marks changed: fade them and offer to redraw.
+    private func contentChanged(_ ids: [UUID]) {
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        var where_: CGPoint?
+        for display in displays {
+            let gone = display.surface.marks.filter { ids.contains($0.id) }
+            if let first = gone.first, where_ == nil {
+                where_ = DrawingGeometry.globalPoint(first.center, displayFrame: display.surface.frame, primaryHeight: primaryHeight)
+            }
+            for index in display.surface.marks.indices where ids.contains(display.surface.marks[index].id) {
+                display.surface.marks[index].isDimmed = true
+                display.surface.marks[index].isRevealed = false
+            }
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            for display in self?.displays ?? [] { display.surface.marks.removeAll { ids.contains($0.id) } }
+        }
+        if let where_, let onRedraw { redrawOffer.show(near: where_, redraw: onRedraw) }
+    }
+
     func clear() {
+        anchors.forgetAll()
         expiryTask?.cancel()
         acceptsModelDrawings = false
         isInking = false
@@ -228,7 +394,8 @@ final class ScreenDrawingController {
     }
 
     private func scheduleExpiry() {
-        guard modelDrawingsExpire else { return }
+        // A spoken explanation keeps its drawings; the clock starts when it ends.
+        guard modelDrawingsExpire, !isTeaching else { return }
         expiryTask?.cancel()
         expiryTask = Task { [weak self] in
             try? await Task.sleep(for: Self.modelDrawingLifetime)
@@ -251,16 +418,118 @@ final class ScreenDrawingController {
         for display in displays { display.surface.marks.removeAll() }
     }
 
+    /// Draws a mark; `revealed: false` waits for its sentence (teaching mode).
+    /// Returns the mark's id (nil if it couldn't be placed).
     @discardableResult
-    func draw(_ instruction: DrawingInstruction, captures: [CompanionScreenCapture]) -> Bool {
-        guard acceptsModelDrawings, captures.indices.contains(instruction.screenNumber - 1) else { return false }
+    func draw(_ instruction: DrawingInstruction, captures: [CompanionScreenCapture], revealed: Bool = true) -> UUID? {
+        guard acceptsModelDrawings, captures.indices.contains(instruction.screenNumber - 1) else { return nil }
         let capture = captures[instruction.screenNumber - 1]
-        guard let mark = ScreenMark(instruction, capture: capture),
-              let screen = NSScreen.screens.first(where: { $0.frame == capture.displayFrame }) else { return false }
-        display(for: screen).surface.marks.append(mark)
+        guard var mark = ScreenMark(instruction, capture: capture),
+              let screen = NSScreen.screens.first(where: { $0.frame == capture.displayFrame }) else { return nil }
+        mark.step += stepBase
+        mark.isRevealed = revealed || mark.step <= revealedStep
+        // A late mark for a step that's already over arrives dimmed.
+        mark.isDimmed = isTeaching && revealedStep >= 0 && mark.step < revealedStep
+        let surface = display(for: screen).surface
+        surface.marks.append(mark)
+        anchors.anchor(mark.id, at: mark.center, on: screen)
         scheduleExpiry()
-        return true
+        return mark.id
     }
+
+    /// Teaching mode: the step whose sentence is playing. Its marks appear;
+    /// earlier steps dim to 40% so the current one stands out.
+    private(set) var revealedStep = -1
+    /// "Next" adds steps after the earlier ones: this turn's step 0 is `stepBase`.
+    private var stepBase = 0
+    /// This explanation's step being spoken; nil once it has finished.
+    var currentStep: Int? { revealedStep == Int.max ? nil : revealedStep - stepBase }
+
+    func reveal(step relativeStep: Int) {
+        let step = relativeStep + stepBase
+        revealedStep = max(revealedStep, step)
+        for display in displays {
+            for index in display.surface.marks.indices {
+                let markStep = display.surface.marks[index].step
+                display.surface.marks[index].isRevealed = markStep <= revealedStep
+                display.surface.marks[index].isDimmed = markStep < step
+            }
+        }
+    }
+
+    /// "Again": replay one step's marks.
+    func replay(step relativeStep: Int) {
+        let step = relativeStep + stepBase
+        for display in displays {
+            for index in display.surface.marks.indices where display.surface.marks[index].step == step {
+                display.surface.marks[index].replay += 1
+                display.surface.marks[index].isRevealed = true
+                display.surface.marks[index].isDimmed = false
+            }
+        }
+    }
+
+    /// True while a spoken explanation reveals its steps.
+    private(set) var isTeaching = false
+
+    /// Marks wait for their sentence until `finishTeaching`. `continuing`: the
+    /// earlier steps stay (dimmed) and this turn's steps come after them.
+    func beginTeaching(continuing: Bool = false) {
+        stepBase = continuing ? (marks.map(\.step).max().map { $0 + 1 } ?? 0) : 0
+        revealedStep = stepBase - 1
+        isTeaching = true
+        expiryTask?.cancel()
+    }
+
+    /// "Again" and "slower": hide this explanation's marks and reveal its steps once more.
+    func restartTeaching() {
+        revealedStep = stepBase - 1
+        isTeaching = true
+        expiryTask?.cancel()
+        for display in displays {
+            for index in display.surface.marks.indices where display.surface.marks[index].step >= stepBase {
+                display.surface.marks[index].isRevealed = false
+                display.surface.marks[index].isDimmed = false
+            }
+        }
+    }
+
+    /// The explanation ended (or speech failed): anything still hidden appears, and the expiry clock starts.
+    func finishTeaching() {
+        guard isTeaching else { return }
+        isTeaching = false
+        for display in displays {
+            for index in display.surface.marks.indices where !display.surface.marks[index].isRevealed {
+                display.surface.marks[index].isRevealed = true
+            }
+        }
+        revealedStep = Int.max
+        if !marks.isEmpty { scheduleExpiry() }
+    }
+
+    /// The mark nearest a global AppKit point, with the screen it's on (for "explain this part").
+    func markNearest(globalAppKitPoint point: CGPoint, within radius: CGFloat = 220) -> ScreenMark? {
+        var best: (mark: ScreenMark, distance: CGFloat)?
+        for display in displays where display.surface.frame.contains(point) {
+            let local = CGPoint(x: point.x - display.surface.frame.minX, y: display.surface.frame.maxY - point.y)
+            for mark in display.surface.marks where mark.isRevealed {
+                let distance = DrawingGeometry.distance(local, mark.center)
+                if distance <= radius, distance < (best?.distance ?? .infinity) { best = (mark, distance) }
+            }
+        }
+        return best?.mark
+    }
+
+    /// Moves a mark to its grounded position (it glides there).
+    func update(_ id: UUID, _ change: (inout ScreenMark) -> Void) {
+        for display in displays {
+            guard let index = display.surface.marks.firstIndex(where: { $0.id == id }) else { continue }
+            change(&display.surface.marks[index])
+            anchors.anchor(id, at: display.surface.marks[index].center, on: nil)
+        }
+    }
+
+    func mark(_ id: UUID) -> ScreenMark? { marks.first { $0.id == id } }
 
     func toggleInk() {
         isInking.toggle()

@@ -158,7 +158,7 @@ nonisolated enum SarvamTTSWireFormat {
         ]
     }
 
-    static func configMessage(ttsLanguageCode: String, speaker: String) -> String {
+    static func configMessage(ttsLanguageCode: String, speaker: String, paceMultiplier: Double = 1) -> String {
         let configObject: [String: Any] = [
             "type": "config",
             "data": [
@@ -168,7 +168,8 @@ nonisolated enum SarvamTTSWireFormat {
                 "speech_sample_rate": sampleRate,
                 "min_buffer_size": 30,
                 // Settings → Voice speed (Sarvam accepts 0.5–2.0).
-                "pace": min(2.0, max(0.5, UserDefaults.standard.object(forKey: "voicePace") as? Double ?? 1.0)),
+                // "Slower" in teaching mode multiplies it for one reply.
+                "pace": min(2.0, max(0.5, (UserDefaults.standard.object(forKey: "voicePace") as? Double ?? 1.0) * paceMultiplier)),
                 // Normalizes numbers, dates and English words for speech.
                 "enable_preprocessing": true,
             ] as [String: Any],

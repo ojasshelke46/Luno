@@ -66,17 +66,35 @@ These rules apply to every change, by every agent, in every session.
 - **Pointing**: replies begin with `[POINT:x,y:label:screenN]` or
   `[POINT:none]`. `PointingStreamParser` emits the target at the closing
   bracket. The overlay maps the labeled JPEG's top-left pixels to AppKit
-  display points. After the header, visual walkthroughs can stream
-  `[DRAW:arrow:screenN:x1,y1:x2,y2]`. Circle, box and highlight take two
-  bounding corners. Labels use `[DRAW:label:screenN:x,y:text]`.
-  `VisualReplyParser` sends only prose to speech. A trailing `[CARD]`
-  introduces the Markdown card body.
+  display points and may snap to an Accessibility element. `VisualReplyParser`
+  sends only prose to speech. A trailing `[CARD]` introduces the Markdown card body.
+- **Drawing is not pointing.** It is ink on a transparent overlay and works on
+  any pixel (images, PDFs, videos, code, empty space); it never touches
+  Accessibility, computer control or safety tiers. Records stream after the
+  header: `[DRAW:shape:screenN:x1,y1:x2,y2|options]` (arrow, curve, double,
+  circle, box, underline, highlight, bracket), `label:…:x,y:text|to=x2,y2`,
+  `badge:…:x,y:3`, `pulse:…:x,y` and `path:…:x,y;x,y;…`. Options: `color=`
+  yellow/pink/cyan/green/red, `bend=`, `thick`, `dashed`, `for=` what it
+  marks. A mark with `for=` is grounded (`Drawing/DrawingGrounder.swift`):
+  snapped to an on-device OCR box that names it, otherwise a precision pass
+  asks the brain for the exact point in a shielded full-resolution crop. All
+  coordinate maps live in `Drawing/DrawingGeometry.swift`.
+- **Teaching mode**: a spoken answer's drawings belong to the sentence being
+  written when they arrive and appear when that sentence starts playing
+  (Sarvam or the system voice, including fallback); earlier steps dim to
+  40%. Afterwards "next", "again", "slower", "clear" and "explain this part"
+  (the mouse picks the part) work on that explanation (`TeachingMode.swift`,
+  `CompanionManager+Teaching.swift`).
 - **Drawing and ink** use a second transparent window on each annotated display
-  so marks outlive transient cursor animations. Control + Shift + D toggles
+  so marks outlive transient cursor animations. Marks follow their window
+  (`DrawingAnchors`); when it scrolls, changes title or closes they fade and a
+  "Redraw?" button asks again on a fresh screenshot. Control + Shift + D toggles
   hand ink. Save ink note exports a vector PDF with one page per inked display.
   Escape and the next question clear freehand and model drawings. Luno's own
-  marks also go when another app becomes active or 45 s after the last mark
-  (walkthrough steps keep theirs until the next step); hand ink stays.
+  marks also go when another app becomes active or 45 s after the explanation
+  ends (walkthrough steps keep theirs until the next step); hand ink stays.
+  The refusal guard holds back "nothing to draw on / only buttons" replies and
+  asks again with drawing forced.
 - **Cards** appear near the cursor for long or structured answers. Pin moves a
   card to that display’s scrollable stack for the current app session. Short
   spoken summaries and detailed card contents both enter turn history.
@@ -425,8 +443,13 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/CodexAppServer.swift` | ~170 | Helper discovery and lifecycle, ordered stdio JSON-RPC, request deadlines and disconnect handling. |
 | `Luno/CodexProvider.swift` | ~240 | ChatGPT sign-in, ephemeral thread prewarming, model selection, multimodal turns and interruption. |
 | `Luno/WorkerBrainProviders.swift` | ~105 | Bedrock and Gemini message formats, authenticated warm-up and streaming text decoders. |
-| `Luno/VisualReplyParser.swift` | ~110 | Streamed drawing records and the boundary between speech and Markdown. |
-| `Luno/ScreenDrawing.swift` | ~330 | Screen mapping, animated strokes, hand ink and vector PDF saving. |
+| `Luno/VisualReplyParser.swift` | ~205 | Streamed drawing records (12 shapes and options), quick actions and the speech/Markdown boundary. |
+| `Luno/ScreenDrawing.swift` | ~580 | Every mark shape, teaching reveal and dimming, hand ink and vector PDF saving. |
+| `Luno/Drawing/DrawingGeometry.swift` | ~55 | Screenshot pixels ↔ display points ↔ global points, precision crops (Retina, several displays). |
+| `Luno/Drawing/DrawingGrounder.swift` | ~205 | OCR anchors and the zoomed precision pass that place each mark on what it names. |
+| `Luno/Drawing/DrawingAnchors.swift` | ~165 | Marks follow their window; scroll or content change fades them and offers "Redraw?". |
+| `Luno/Drawing/TeachingMode.swift` | ~110 | Drawing requests, teaching voice commands and the last explanation's record. |
+| `Luno/Drawing/CompanionManager+Teaching.swift` | ~130 | "Next", "again", "slower", "clear", "explain this part" and redraw. |
 | `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
 | `Luno/WalkthroughSession.swift` | ~470 | Step loop, completion checks, rephrasing, commands, prompts, plan parsing, change detection, input monitor. |

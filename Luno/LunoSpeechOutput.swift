@@ -11,6 +11,7 @@ final class LunoSpeechOutput {
     private var onFirstAudio: ((String) -> Void)?
     private var onFinished: (() -> Void)?
     private var textFinished = false
+    private var pace: Double = 1
 
     init(sarvam: SarvamTTSPlayer) {
         self.sarvam = sarvam
@@ -22,9 +23,11 @@ final class LunoSpeechOutput {
         return sarvam.voiceSettings.model.displayName
     }
 
-    func begin(languageCode: String?, onFirstAudio: @escaping (String) -> Void, onFinished: @escaping () -> Void) {
+    /// `pace` below 1 slows this reply only ("slower" in teaching mode).
+    func begin(languageCode: String?, pace: Double = 1, onFirstAudio: @escaping (String) -> Void, onFinished: @escaping () -> Void) {
         stopSpeaking()
         self.languageCode = languageCode
+        self.pace = pace
         self.onFirstAudio = onFirstAudio
         self.onFinished = onFinished
         textFinished = false
@@ -34,7 +37,7 @@ final class LunoSpeechOutput {
         system.onStarted = { [weak self] in self?.reportFirstAudio("macOS system voice") }
         system.onDrained = { [weak self] in self?.finishSystemIfDrained() }
         guard !usingSystem, let sarvamLanguage else { return }
-        sarvam.beginReply(ttsLanguageCode: sarvamLanguage, callbacks: .init(
+        sarvam.beginReply(ttsLanguageCode: sarvamLanguage, pace: pace, callbacks: .init(
             onFirstAudio: { [weak self] in
                 guard let self else { return }
                 reportFirstAudio(sarvam.activeModelName)
@@ -42,19 +45,20 @@ final class LunoSpeechOutput {
             onFailure: { [weak self] sentences, _ in
                 guard let self else { return }
                 usingSystem = true
-                for sentence in sentences { enqueue(sentence) }
+                for sentence in sentences { enqueue(sentence.text, onStart: sentence.onStart) }
                 finishSystemIfDrained()
             },
             onFinished: { [weak self] in self?.complete() }
         ))
     }
 
-    func enqueue(_ sentence: String) {
+    /// `onStart` runs when this sentence becomes audible, on either engine.
+    func enqueue(_ sentence: String, onStart: (() -> Void)? = nil) {
         guard isSpeaking else { return }
         if usingSystem {
-            system.enqueue(sentence, languageCode: languageCode)
+            system.enqueue(sentence, languageCode: languageCode, pace: pace, onStart: onStart)
         } else {
-            sarvam.enqueueSentence(sentence)
+            sarvam.enqueueSentence(sentence, onStart: onStart)
         }
     }
 
@@ -93,7 +97,7 @@ private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelega
     private let synthesizer = AVSpeechSynthesizer()
     // Retain utterances until playback ends. Late delegate events from a
     // stopped reply cannot affect the replacement reply.
-    private var queued: [ObjectIdentifier: AVSpeechUtterance] = [:]
+    private var queued: [ObjectIdentifier: (utterance: AVSpeechUtterance, onStart: (() -> Void)?)] = [:]
     var onStarted: (() -> Void)?
     var onDrained: (() -> Void)?
     var isEmpty: Bool { queued.isEmpty }
@@ -103,10 +107,11 @@ private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelega
         synthesizer.delegate = self
     }
 
-    func enqueue(_ sentence: String, languageCode: String?) {
+    func enqueue(_ sentence: String, languageCode: String?, pace: Double = 1, onStart: (() -> Void)? = nil) {
         let utterance = AVSpeechUtterance(string: sentence)
         if let languageCode { utterance.voice = AVSpeechSynthesisVoice(language: languageCode) }
-        queued[ObjectIdentifier(utterance)] = utterance
+        if pace != 1 { utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(pace) }
+        queued[ObjectIdentifier(utterance)] = (utterance, onStart)
         synthesizer.speak(utterance)
     }
 
@@ -118,7 +123,9 @@ private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelega
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let identifier = ObjectIdentifier(utterance)
         Task { @MainActor in
-            if queued[identifier] != nil { onStarted?() }
+            guard let entry = queued[identifier] else { return }
+            onStarted?()
+            entry.onStart?()
         }
     }
 

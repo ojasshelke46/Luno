@@ -108,22 +108,31 @@ final class SarvamTTSPlayer {
         /// Audio became audible for the first time in this reply.
         var onFirstAudio: () -> Void
         /// Sarvam failed; these sentences (in order) haven't been fully heard.
-        var onFailure: (_ unplayedSentences: [String], _ reason: String) -> Void
+        var onFailure: (_ unplayedSentences: [UnplayedSentence], _ reason: String) -> Void
         /// Every sentence of the reply has finished playing.
         var onFinished: () -> Void
+    }
+
+    /// A sentence handed to the fallback voice, with its start callback (teaching mode).
+    struct UnplayedSentence {
+        let text: String
+        let onStart: (() -> Void)?
     }
 
     private final class SentenceEntry {
         let text: String
         let cacheKey: String?
+        /// Its first audio became audible (teaching mode reveals that sentence's drawings).
+        let onStart: (() -> Void)?
         var pcmChunks: [Data] = []
         var isAudioComplete = false
         var nextChunkToSchedule = 0
         var playedChunkCount = 0
 
-        init(text: String, cacheKey: String?) {
+        init(text: String, cacheKey: String?, onStart: (() -> Void)?) {
             self.text = text
             self.cacheKey = cacheKey
+            self.onStart = onStart
         }
 
         var isFullyPlayed: Bool { isAudioComplete && playedChunkCount >= pcmChunks.count }
@@ -133,6 +142,8 @@ final class SarvamTTSPlayer {
         let ttsLanguageCode: String
         let speaker: String
         let model: SarvamTTSModel
+        /// 1 is the user's own voice speed; "slower" replays at less.
+        let pace: Double
         let callbacks: ReplyCallbacks
         var entries: [SentenceEntry] = []
         /// Entries sent to Sarvam whose audio hasn't completed, in send order.
@@ -142,10 +153,11 @@ final class SarvamTTSPlayer {
         var scheduledFirstAudio = false
         var progressTimeoutTask: Task<Void, Never>?
 
-        init(ttsLanguageCode: String, speaker: String, model: SarvamTTSModel, callbacks: ReplyCallbacks) {
+        init(ttsLanguageCode: String, speaker: String, model: SarvamTTSModel, pace: Double, callbacks: ReplyCallbacks) {
             self.ttsLanguageCode = ttsLanguageCode
             self.speaker = speaker
             self.model = model
+            self.pace = pace
             self.callbacks = callbacks
         }
     }
@@ -233,7 +245,7 @@ final class SarvamTTSPlayer {
 
     // MARK: Replies
 
-    func beginReply(ttsLanguageCode: String, callbacks: ReplyCallbacks) {
+    func beginReply(ttsLanguageCode: String, pace: Double = 1, callbacks: ReplyCallbacks) {
         stopImmediately()
         warmUp()
         let voice = voiceSettings.voice(forTTSLanguageCode: ttsLanguageCode)
@@ -241,14 +253,16 @@ final class SarvamTTSPlayer {
             ttsLanguageCode: ttsLanguageCode,
             speaker: voice.speaker,
             model: voice.model,
+            pace: pace,
             callbacks: callbacks
         )
     }
 
-    func enqueueSentence(_ sentenceText: String) {
+    func enqueueSentence(_ sentenceText: String, onStart: (() -> Void)? = nil) {
         guard let reply = activeReply else { return }
-        let cacheKey = SarvamPhraseCacheKey.key(for: sentenceText, model: reply.model, speaker: reply.speaker, ttsLanguageCode: reply.ttsLanguageCode)
-        let entry = SentenceEntry(text: sentenceText, cacheKey: cacheKey)
+        // Cached phrases were made at the normal pace.
+        let cacheKey = reply.pace == 1 ? SarvamPhraseCacheKey.key(for: sentenceText, model: reply.model, speaker: reply.speaker, ttsLanguageCode: reply.ttsLanguageCode) : nil
+        let entry = SentenceEntry(text: sentenceText, cacheKey: cacheKey, onStart: onStart)
         reply.entries.append(entry)
 
         if let cacheKey, let cachedAudio = phraseCache.audio(forKey: cacheKey) {
@@ -264,9 +278,9 @@ final class SarvamTTSPlayer {
         }
 
         connectIfNeeded()
-        let languageAndSpeaker = "\(reply.ttsLanguageCode)|\(reply.speaker)"
+        let languageAndSpeaker = "\(reply.ttsLanguageCode)|\(reply.speaker)|\(reply.pace)"
         if configuredLanguageAndSpeaker != languageAndSpeaker {
-            send(SarvamTTSWireFormat.configMessage(ttsLanguageCode: reply.ttsLanguageCode, speaker: reply.speaker))
+            send(SarvamTTSWireFormat.configMessage(ttsLanguageCode: reply.ttsLanguageCode, speaker: reply.speaker, paceMultiplier: reply.pace))
             configuredLanguageAndSpeaker = languageAndSpeaker
         }
         send(SarvamTTSWireFormat.textMessage(sentenceText))
@@ -314,13 +328,17 @@ final class SarvamTTSPlayer {
             let entry = reply.entries[reply.scheduleIndex]
             while entry.nextChunkToSchedule < entry.pcmChunks.count {
                 let chunk = entry.pcmChunks[entry.nextChunkToSchedule]
+                let startsEntry = entry.nextChunkToSchedule == 0
                 entry.nextChunkToSchedule += 1
                 var onStarted: (@MainActor @Sendable () -> Void)?
-                if !reply.scheduledFirstAudio {
+                let startsReply = !reply.scheduledFirstAudio
+                if startsReply || (startsEntry && entry.onStart != nil) {
                     reply.scheduledFirstAudio = true
-                    onStarted = { [weak self, weak reply] in
+                    // The reply's first audio and each sentence's first audio (teaching mode).
+                    onStarted = { [weak self, weak reply, weak entry] in
                         guard let reply, self?.activeReply === reply else { return }
-                        reply.callbacks.onFirstAudio()
+                        if startsReply { reply.callbacks.onFirstAudio() }
+                        if startsEntry { entry?.onStart?() }
                     }
                 }
                 let scheduled = audioOutput.schedulePCM16Audio(chunk, onStarted: onStarted) { [weak self, weak reply, weak entry] in
@@ -352,7 +370,7 @@ final class SarvamTTSPlayer {
         reply.progressTimeoutTask?.cancel()
         audioOutput.stopImmediately()
         activeReply = nil
-        let unplayedSentences = reply.entries.filter { !$0.isFullyPlayed }.map(\.text)
+        let unplayedSentences = reply.entries.filter { !$0.isFullyPlayed }.map { UnplayedSentence(text: $0.text, onStart: $0.onStart) }
         Self.logger.error("Sarvam TTS reply failed: \(reason, privacy: .public)")
         reply.callbacks.onFailure(unplayedSentences, reason)
     }

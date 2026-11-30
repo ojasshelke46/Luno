@@ -16,7 +16,7 @@ import CoreGraphics
 @MainActor
 final class CapabilityRegistry: ObservableObject {
     enum ID: String, CaseIterable, Sendable {
-        case browser, computerControl, backgroundDriver, files, whatsapp, connectedApps, brain, systemControls
+        case drawing, browser, computerControl, backgroundDriver, files, whatsapp, connectedApps, brain, systemControls
     }
 
     struct Capability: Equatable, Sendable {
@@ -49,6 +49,9 @@ final class CapabilityRegistry: ObservableObject {
 
     func capability(_ id: ID) -> Capability {
         switch id {
+        case .drawing:
+            // Ink on a transparent layer: it never needs an element, a permission or an app.
+            return .init(id: id, available: true, summary: Self.drawingSummary, reason: nil)
         case .browser:
             if let name = sources.browserName() {
                 let tabs = sources.tabCount().map { " (\($0) tab\($0 == 1 ? "" : "s") open)" } ?? ""
@@ -84,6 +87,8 @@ final class CapabilityRegistry: ObservableObject {
             return .init(id: id, available: true, summary: "brightness, volume, dark mode, Wi-Fi, Bluetooth, Do Not Disturb, opening apps, URLs and any Settings pane", reason: nil)
         }
     }
+
+    static let drawingSummary = "Drawing: available everywhere on screen, including images, PDFs, videos and empty space. No element needed (arrows, curved arrows, circles, boxes, underlines, highlights, brackets, labels, numbered steps, freehand)"
 
     var all: [Capability] { ID.allCases.map(capability) }
 

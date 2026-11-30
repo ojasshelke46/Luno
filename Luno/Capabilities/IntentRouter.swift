@@ -149,6 +149,8 @@ nonisolated enum IntentRouter {
         }
         if all.contains("send"), let toIndex = list.firstIndex(of: "to"), toIndex + 1 < list.count, !all.contains("email") { return .message }
 
+        // Drawing never needs a tool lane: "mark the nitro group" is ink, not a click.
+        if DrawingRequest.wantsDrawing(transcript) { return .point }
         if pointStarts.contains(where: { sentence.hasPrefix($0) }) { return .point }
         let startsAsQuestion = list.first.map(questionStarts.contains) ?? false
 
@@ -189,6 +191,24 @@ nonisolated enum RefusalGuard {
         #"\b(i|main)\s+(nahi|nahin)\s+kar\s+(sakta|sakti)\b"#, #"(मैं|मै)\s+.*नहीं\s+कर\s+(सकता|सकती)"#, #"\bi('m| am) (just )?a (voice|spoken|desktop) guide\b"#,
         #"\bfrom this view\b"#, #"\bi have no way to\b"#, #"\byou('ll| will) (need|have) to (do|type|click|search) (it|that|this)? ?yourself\b"#,
     ]
+
+    /// "I can only draw on buttons": drawing works on any pixel, so these are never true.
+    static let drawingPatterns = [
+        #"\b(only|just)\s+(draw|mark|annotate|point)\s+(on|at|to)\s+(buttons|controls|elements|interface|ui|clickable)"#,
+        #"\bno\s+(controls|buttons|elements|ui elements)\b.*\b(mark|draw|annotate|point|arrow)"#,
+        #"\b(aren't|are not|isn't|is not|there's no|there are no)\s+(any\s+)?(controls|buttons|elements|interactive)\b"#,
+        #"\bnothing\s+(for me\s+)?to\s+(mark|draw|annotate|point at)\b"#,
+        #"\bflat\s+(image|picture|photo|screenshot)\b"#,
+        #"\b(can't|cannot|can not|unable to|not able to)\s+(draw|annotate|mark up|sketch)\b"#,
+        #"\bdon't\s+have\s+(a\s+)?(drawing|pen|annotation)"#,
+        #"\bcan('t| not|not)\s+(draw|annotate|mark)\s+(on|over)\s+(images|pictures|photos|pdfs|videos|this)"#,
+        #"\buse\s+(whatsapp's|the app's|its|the)\s+(own\s+)?(drawing|markup|pen)\s+tool"#,
+    ]
+
+    static func isDrawingRefusal(_ text: String) -> Bool {
+        let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        return drawingPatterns.contains { lowered.range(of: $0, options: .regularExpression) != nil }
+    }
 
     static func isRefusal(_ text: String) -> Bool {
         let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
