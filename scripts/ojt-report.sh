@@ -45,6 +45,10 @@ if os.path.exists(live_path):
               f"| Stopped by you / declined / refused | {sum(r['outcome']=='stopped' for r in live)} / {sum(r['outcome']=='declined' for r in live)} / {sum(r['outcome']=='refused' for r in live)} |", ""]
 else:
     lines += ["No tasks recorded yet. Run the demo list in `docs/computer-control-demo.md` with the real app, then run `scripts/ojt-report.sh` again.", ""]
-open("docs/ojt-report-data.md", "w").write("\n".join(lines))
+# Keep the sections other scripts write (scripts/test-12e.sh).
+import re
+previous = open("docs/ojt-report-data.md").read() if os.path.exists("docs/ojt-report-data.md") else ""
+kept = re.search(r"\n## Prompt 12E:.*", previous, re.S)
+open("docs/ojt-report-data.md", "w").write("\n".join(lines).rstrip() + "\n" + (kept.group(0) if kept else ""))
 print("\n".join(lines[-14:]))
 PY

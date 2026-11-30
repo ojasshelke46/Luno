@@ -543,6 +543,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
+| `scripts/test-12e.sh`, `scripts/record-ghost-demo.sh` | | 12E acceptance: every 12E suite plus `acceptance-e2e` (search, PDF, WhatsApp twice, three tasks at once, Escape twice); writes the 12E section of `docs/ojt-report-data.md`. The demo recording needs Screen Recording for Terminal. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |

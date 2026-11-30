@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Search results</title></head>
+<body style="font:15px -apple-system;margin:30px">
+<input aria-label="Search" id="q"><h2 id="heading"></h2><div id="results"></div>
+<script>
+const q = new URLSearchParams(location.search).get("q") || "";
+document.getElementById("q").value = q;
+document.title = q + " - Google Search";
+document.getElementById("heading").textContent = "Results for " + q;
+document.getElementById("results").innerHTML = `
+  <p><a href="#1">Wispr Flow | Effortless voice dictation</a><br>Wispr Flow makes you 4x faster than typing by turning speech into clear, polished text in every app.</p>
+  <p><a href="#2">Wispr Flow review (2026)</a><br>A hands-on review of the AI dictation app for Mac, Windows and iPhone.</p>
+  <p><a href="#3">Wispr Flow pricing</a><br>Free plan with 2,000 words a week; Pro unlocks unlimited dictation.</p>`;
+</script></body></html>

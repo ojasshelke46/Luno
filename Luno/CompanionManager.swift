@@ -148,19 +148,7 @@ final class CompanionManager: ObservableObject {
         globalPushToTalkShortcutMonitor.onToggleInk = { [weak self] in self?.screenDrawings.toggleInk() }
         globalPushToTalkShortcutMonitor.onOpenHub = { NotificationCenter.default.post(name: .lunoOpenHub, object: nil) }
         observeSettings()
-        globalPushToTalkShortcutMonitor.onEscape = { [weak self] in
-            guard let self else { return }
-            self.screenDrawings.clear()
-            // Escape twice stops every task; once only clears drawings (background
-            // tasks never take the keyboard, so a single Escape is the user's).
-            let now = Date()
-            if now.timeIntervalSince(self.lastEscapeAt) < 0.6, self.computerTasks.isActive {
-                self.computerTasks.stopAll()
-                self.lastEscapeAt = .distantPast
-            } else {
-                self.lastEscapeAt = now
-            }
-        }
+        globalPushToTalkShortcutMonitor.onEscape = { [weak self] in self?.handleEscape() }
         player.onConnectionStateChange = { [weak self] _ in self?.objectWillChange.send() }
         walkthroughSession.host = self
         _ = walkthroughStepCard
@@ -1589,6 +1577,19 @@ extension CompanionManager {
 // MARK: - Computer control
 
 extension CompanionManager {
+    /// Escape clears drawings; twice within 0.6 s it also stops every task
+    /// (background tasks never take the keyboard, so one Escape is the user's own).
+    func handleEscape(at now: Date = Date()) {
+        screenDrawings.clear()
+        if now.timeIntervalSince(lastEscapeAt) < 0.6, computerTasks.isActive {
+            computerTasks.stopAll()
+            lastEscapeAt = .distantPast
+            speakWhenFree("Stopped everything.")
+        } else {
+            lastEscapeAt = now
+        }
+    }
+
     func makeTaskScheduler() -> TaskScheduler {
         let scheduler = TaskScheduler { [weak self] request in
             guard let self else { throw CancellationError() }

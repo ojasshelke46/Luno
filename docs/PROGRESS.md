@@ -672,7 +672,7 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Agents** get a `make_file` tool, so researched jobs can deliver any format.
 - **Fix:** approval cards now queue instead of overwriting each other.
 - **Tests:**
-  - `scripts/test-files.sh` (31 checks): every format, checked by PDFKit, textutil, an XML parse of every part and Quick Look.
+  - `scripts/test-files.sh` (29 checks): every format, checked by PDFKit, textutil, an XML parse of every part and Quick Look.
   - `scripts/test-agents.sh` passes 3 of 3 runs.
 - **Known limit:** in PDF text extraction (not rendering), the pre-base "ि" vowel sign comes out in visual order. Search for words with it can miss.
 
@@ -719,6 +719,15 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `scripts/test-circle.sh` (13).
   - `CircleGestureTests` (13): what counts as a circle; Retina and second-display pixel mapping.
   - The notch Shortcuts snapshot was re-recorded.
+
+### Prompt 12E Part F: acceptance (2026-11-30)
+
+- **`scripts/test-12e.sh`** runs the new acceptance harness and every 12E suite: 127/127 checks. It writes the 12E section of `docs/ojt-report-data.md`: 10/10 prompt tests, 5/5 end-to-end tasks, 1.7 s average, 0 interference events, 0 clipboard changes.
+- **The harness** goes through the real CompanionManager, router, scheduler, engines and cards, with a stub brain, a throwaway headless Chrome for Testing and local fixture pages. No real Google, WhatsApp or user files are used.
+- **Not done here:**
+  - The screen recording of the three-ghost run. This terminal has no Screen Recording permission. `scripts/record-ghost-demo.sh` records it once Terminal has that permission.
+  - "I type in Notes" during the run. macOS won't let a test bring its own window in front, and the harness never types into real apps. The input-stream check (0 Luno events) covers it.
+- **Before trying it in Chrome:** reload the Luno extension (now 1.1.0, with the `debugger` and `tabGroups` permissions) in `chrome://extensions`.
 
 ## Next
 

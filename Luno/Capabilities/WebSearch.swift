@@ -34,8 +34,11 @@ nonisolated enum WebSearchRequest {
         return text.count >= 2 ? text : nil
     }
 
+    /// Where searches go (tests point it at a local results page).
+    nonisolated(unsafe) static var searchBase = "https://www.google.com/search"
+
     static func url(for query: String) -> String {
-        var components = URLComponents(string: "https://www.google.com/search")!
+        var components = URLComponents(string: searchBase)!
         components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "hl", value: "en")]
         return components.url!.absoluteString
     }

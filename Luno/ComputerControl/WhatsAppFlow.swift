@@ -204,7 +204,8 @@ extension ComputerTaskRunner {
         /// The app to open; nil means WhatsApp Web (in a background tab when the task has one).
         var appName: String?
         /// WhatsApp Web's address (tests point it at a local fixture).
-        var webURL = "https://web.whatsapp.com"
+        nonisolated(unsafe) static var webAddress = "https://web.whatsapp.com"
+        var webURL = WhatsAppTarget.webAddress
         static var installed: WhatsAppTarget {
             let installed = WhatsAppScreen.bundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
             return WhatsAppTarget(appName: installed ? "WhatsApp" : nil)
