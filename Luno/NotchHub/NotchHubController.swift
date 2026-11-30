@@ -31,7 +31,7 @@ final class NotchHubController {
     var noticeDuration: Duration = .seconds(6)
     private let focus = FocusMonitor()
     private var isPointerInside = false
-    private var resizeStartSize: CGSize?
+    private var resizeStart: (size: CGSize, pointer: CGPoint)?
     private var knownRunningJobIDs: Set<String> = []
     private var knownQuestionJobIDs: Set<String> = []
 
@@ -51,7 +51,11 @@ final class NotchHubController {
     func start() {
         NotchHubGallery.register()
         let window = NotchHubWindow()
-        window.contentView = NSHostingView(rootView: NotchHubRootView(model: model).lunoThemed())
+        let hostingView = NSHostingView(rootView: NotchHubRootView(model: model).lunoThemed())
+        // The controller sizes the window. Left alone, the hosting view also
+        // constrains it to the content's size and fights a shrinking resize.
+        hostingView.sizingOptions = []
+        window.contentView = hostingView
         self.window = window
         updateGeometry()
         window.orderFrontRegardless()
@@ -65,6 +69,14 @@ final class NotchHubController {
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .lunoCollapseHub)
             .sink { [weak self] _ in self?.collapse() }
+            .store(in: &cancellables)
+        // The hub and the menu bar panel hang from the same place: one at a time.
+        // Only the open hub folds; a driving chip or a confirm card stays.
+        NotificationCenter.default.publisher(for: .lunoMenuPanelDidOpen)
+            .sink { [weak self] _ in
+                guard let self, self.model.mode == .expanded else { return }
+                self.collapse()
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .lunoOpenSettings)
             .sink { [weak self] notification in
@@ -110,6 +122,7 @@ final class NotchHubController {
         if model.mode != .expanded {
             setWindowFrame(for: .expanded)
             model.mode = .expanded
+            NotificationCenter.default.post(name: .lunoHubDidOpen, object: nil)
         }
         if reason == .click || reason == .request { window?.makeKey() }
         scheduleIdleCollapse()
@@ -178,7 +191,7 @@ final class NotchHubController {
 
     private func scheduleIdleCollapse() {
         idleTask?.cancel()
-        guard model.mode == .expanded, !model.isPinned, !model.isPoppedOut, !isPointerInside else { return }
+        guard model.mode == .expanded, !model.isPinned, !model.isPoppedOut, !isPointerInside, resizeStart == nil else { return }
         idleTask = Task { [weak self] in
             try? await Task.sleep(for: self?.idleCollapseDelay ?? .seconds(8))
             guard let self, !Task.isCancelled, !self.isPointerInside, self.model.jobsNeedingYou.isEmpty else { return }
@@ -192,6 +205,7 @@ final class NotchHubController {
         if model.isPoppedOut {
             idleTask?.cancel()
             model.mode = .expanded
+            NotificationCenter.default.post(name: .lunoHubDidOpen, object: nil)
             guard let screen = currentScreen else { return }
             let size = CGSize(width: model.hubSize.width + 2 * NotchGeometry.windowMargin, height: model.hubSize.height + 2 * NotchGeometry.windowMargin)
             let visible = screen.visibleFrame
@@ -321,29 +335,45 @@ final class NotchHubController {
             let output = job.outputs.first ?? job.report
             NSWorkspace.shared.open(output)
         }
-        model.onResize = { [weak self] translation in
-            guard let self, let screen = self.currentScreen else { return }
-            if self.resizeStartSize == nil { self.resizeStartSize = self.model.hubSize }
-            let start = self.resizeStartSize ?? self.model.hubSize
-            // Docked, the hub grows from its centre, so a drag of x widens it by 2x.
-            let widthChange = self.model.isPoppedOut ? translation.width : translation.width * 2
-            let proposed = CGSize(width: start.width + widthChange, height: start.height + translation.height)
-            self.model.hubSize = NotchGeometry.clampedHubSize(proposed, on: NotchScreenInfo(screen))
-            if self.model.isPoppedOut, let window = self.window {
-                var frame = window.frame
-                let newSize = CGSize(width: self.model.hubSize.width + 2 * NotchGeometry.windowMargin, height: self.model.hubSize.height + 2 * NotchGeometry.windowMargin)
-                frame.origin.y += frame.height - newSize.height
-                frame.size = newSize
-                window.setFrame(frame, display: true)
-            } else {
-                self.setWindowFrame(for: .expanded)
-            }
-        }
-        model.onResizeEnded = { [weak self] in
-            guard let self else { return }
-            self.resizeStartSize = nil
-            UserDefaults.standard.set([self.model.hubSize.width, self.model.hubSize.height], forKey: Self.hubSizeKey)
-        }
+        model.onResizeBegan = { [weak self] pointer in self?.beginResize(at: pointer) }
+        model.onResize = { [weak self] pointer in self?.resize(to: pointer) }
+        model.onResizeEnded = { [weak self] in self?.endResize() }
+    }
+
+    // MARK: Resizing
+
+    private func beginResize(at pointer: CGPoint) {
+        resizeStart = (model.hubSize, pointer)
+        idleTask?.cancel()
+        guard !model.isPoppedOut, let window, let screen = currentScreen else { return }
+        // Docked: make the window as large as the hub can get, once. While
+        // dragging only SwiftUI changes, so window and content never disagree.
+        let info = NotchScreenInfo(screen)
+        let largest = NotchGeometry.clampedHubSize(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude), on: info)
+        window.setFrame(NotchGeometry.hangingWindowFrame(contentSize: largest, notch: NotchGeometry.notchRect(on: info), screen: info),
+                        display: true, animate: false)
+    }
+
+    private func resize(to pointer: CGPoint) {
+        guard let start = resizeStart, let screen = currentScreen else { return }
+        // Docked, the hub grows from its centre, so a drag of x widens it by 2x.
+        // Screen y goes up: dragging down makes the hub taller.
+        let widthChange = (pointer.x - start.pointer.x) * (model.isPoppedOut ? 1 : 2)
+        let proposed = CGSize(width: start.size.width + widthChange, height: start.size.height + start.pointer.y - pointer.y)
+        model.hubSize = NotchGeometry.clampedHubSize(proposed, on: NotchScreenInfo(screen))
+        guard model.isPoppedOut, let window else { return }
+        // Popped out: the top-left corner stays where it is.
+        let size = CGSize(width: model.hubSize.width + 2 * NotchGeometry.windowMargin, height: model.hubSize.height + 2 * NotchGeometry.windowMargin)
+        window.setFrame(CGRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height), display: true)
+    }
+
+    private func endResize() {
+        guard resizeStart != nil else { return }
+        resizeStart = nil
+        UserDefaults.standard.set([model.hubSize.width, model.hubSize.height], forKey: Self.hubSizeKey)
+        // A hub that collapsed mid-drag shrinks through its own path.
+        if model.mode == .expanded, !model.isPoppedOut { setWindowFrame(for: .expanded) }
+        scheduleIdleCollapse()
     }
 
     /// Shows or clears the driving chip (the expanded or popped-out hub keeps its place).

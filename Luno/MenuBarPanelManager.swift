@@ -18,12 +18,26 @@ import SwiftUI
 extension Notification.Name {
     static let lunoDismissPanel = Notification.Name("lunoDismissPanel")
     static let lunoPanelContentSizeChanged = Notification.Name("lunoPanelContentSizeChanged")
+    static let lunoMenuPanelDidOpen = Notification.Name("lunoMenuPanelDidOpen")
+    static let lunoHubDidOpen = Notification.Name("lunoHubDidOpen")
 }
 
 /// Custom NSPanel subclass that can become the key window even with
 /// .nonactivatingPanel style, allowing text fields to receive focus.
 private class KeyablePanel: NSPanel {
     override var canBecomeKey: Bool { true }
+    /// Escape closes the panel. The menu bar icon can hide behind the notch on
+    /// a crowded menu bar, so clicking it can't be the only way out.
+    override func cancelOperation(_ sender: Any?) {
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+    }
+}
+
+/// How tall the panel may be: from the menu bar down to the Dock.
+@MainActor
+final class MenuPanelLayout: ObservableObject {
+    @Published var maximumHeight: CGFloat
+    init(maximumHeight: CGFloat = .infinity) { self.maximumHeight = maximumHeight }
 }
 
 @MainActor
@@ -42,6 +56,9 @@ final class MenuBarPanelManager: NSObject {
     private let galleryWindowController = LunoGalleryWindowController()
     private let panelWidth: CGFloat = CompanionPanelView.panelWidth
     private let panelHeight: CGFloat = 380
+    private let panelLayout = MenuPanelLayout()
+    private let gapBelowMenuBar: CGFloat = 4
+    nonisolated(unsafe) private var hubOpenObserver: NSObjectProtocol?
 
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
@@ -57,6 +74,18 @@ final class MenuBarPanelManager: NSObject {
             // Delivered on the main queue, as requested above.
             MainActor.assumeIsolated {
                 self?.hidePanel()
+            }
+        }
+
+        hubOpenObserver = NotificationCenter.default.addObserver(
+            forName: .lunoHubDidOpen,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // During permission setup the panel stays: it is where the grants are.
+                guard let self, self.companionManager.allPermissionsGranted else { return }
+                self.hidePanel()
             }
         }
 
@@ -80,6 +109,9 @@ final class MenuBarPanelManager: NSObject {
             NotificationCenter.default.removeObserver(observer)
         }
         if let observer = panelContentSizeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = hubOpenObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -174,6 +206,8 @@ final class MenuBarPanelManager: NSObject {
     // MARK: - Panel Lifecycle
 
     private func showPanel() {
+        NotificationCenter.default.post(name: .lunoMenuPanelDidOpen, object: nil)
+        updateMaximumHeight()
         if panel == nil {
             createPanel()
         }
@@ -191,7 +225,7 @@ final class MenuBarPanelManager: NSObject {
     }
 
     private func createPanel() {
-        let companionPanelView = CompanionPanelView(companionManager: companionManager)
+        let companionPanelView = CompanionPanelView(companionManager: companionManager, layout: panelLayout)
             .frame(width: panelWidth)
 
         let hostingView = NSHostingView(rootView: companionPanelView)
@@ -222,20 +256,27 @@ final class MenuBarPanelManager: NSObject {
         panel = menuBarPanel
     }
 
+    private func updateMaximumHeight() {
+        guard let buttonWindow = statusItem?.button?.window, let screen = buttonWindow.screen ?? NSScreen.main else { return }
+        panelLayout.maximumHeight = max(buttonWindow.frame.minY - gapBelowMenuBar - screen.visibleFrame.minY - 8, panelHeight)
+    }
+
     private func positionPanelBelowStatusItem() {
         guard let panel else { return }
         guard let buttonWindow = statusItem?.button?.window else { return }
 
         let statusItemFrame = buttonWindow.frame
-        let gapBelowMenuBar: CGFloat = 4
 
         // Calculate the panel's content height from the hosting view's fitting size
         // so the panel snugly wraps the SwiftUI content instead of using a fixed height.
         let fittingSize = panel.contentView?.fittingSize ?? CGSize(width: panelWidth, height: panelHeight)
-        let actualPanelHeight = fittingSize.height
+        let actualPanelHeight = min(fittingSize.height, panelLayout.maximumHeight)
 
-        // Horizontally center the panel beneath the status item icon
-        let panelOriginX = statusItemFrame.midX - (panelWidth / 2)
+        // Horizontally center the panel beneath the status item icon, on screen
+        var panelOriginX = statusItemFrame.midX - (panelWidth / 2)
+        if let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame {
+            panelOriginX = min(max(panelOriginX, visible.minX), visible.maxX - panelWidth)
+        }
         let panelOriginY = statusItemFrame.minY - actualPanelHeight - gapBelowMenuBar
 
         panel.setFrame(

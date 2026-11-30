@@ -7,6 +7,7 @@
 //  is held, and the full hub. Everything is drawn with LunoDS.
 //
 
+import AppKit
 import SwiftUI
 
 struct NotchHubRootView: View {
@@ -333,7 +334,7 @@ struct NotchHubPanelContent: View {
 
 /// Drag the bottom-right corner to resize the hub.
 private struct NotchResizeGrip: View {
-    @ObservedObject var model: NotchHubModel
+    let model: NotchHubModel
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
@@ -341,13 +342,43 @@ private struct NotchResizeGrip: View {
             .font(LunoDS.bodyFont(size: 10, weight: .bold))
             .foregroundStyle(palette.secondaryText)
             .frame(width: 22, height: 22)
-            .contentShape(Rectangle())
+            .overlay { NotchResizeHandle(model: model) }
             .padding(6)
-            .gesture(DragGesture(minimumDistance: 1)
-                .onChanged { model.onResize($0.translation) }
-                .onEnded { _ in model.onResizeEnded() })
-            .onHover { inside in (inside ? NSCursor.crosshair : NSCursor.arrow).set() }
             .accessibilityLabel("Resize")
+    }
+}
+
+/// AppKit, not a SwiftUI drag: it reads the pointer in screen coordinates and
+/// stops a popped-out window from moving while it is being resized.
+private struct NotchResizeHandle: NSViewRepresentable {
+    let model: NotchHubModel
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.model = model
+        return view
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) { view.model = model }
+
+    final class HandleView: NSView {
+        var model: NotchHubModel?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { model?.onResizeBegan(NSEvent.mouseLocation) }
+        override func mouseDragged(with event: NSEvent) { model?.onResize(NSEvent.mouseLocation) }
+        override func mouseUp(with event: NSEvent) { model?.onResizeEnded() }
+
+        // Tracking areas, because cursor rects only apply in the key window.
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { NSCursor.crosshair.set() }
+        override func mouseExited(with event: NSEvent) { NSCursor.arrow.set() }
     }
 }
 

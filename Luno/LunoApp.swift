@@ -87,9 +87,11 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         companionManager.stop()
     }
 
-    /// Handles luno:// links. luno://auth/callback finishes Google sign-in;
-    /// every link also opens the panel so the user sees the result.
+    /// Handles luno:// links. luno://auth/callback finishes Google sign-in and
+    /// opens the panel so the user sees the result; a connected app shows in
+    /// the hub's settings instead (opening both stacked them on each other).
     func application(_ application: NSApplication, open urls: [URL]) {
+        var showsPanel = false
         for url in urls {
             if url.host == "connections" {
                 // Back from connecting an app in the browser.
@@ -97,11 +99,12 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
                 companionManager.showSettings(tab: .connections)
                 continue
             }
+            showsPanel = true
             let wasSignInCallback = companionManager.authManager.handleCallbackURL(url)
             // Never log the callback URL itself: it carries a one-time sign-in code.
             print("🌙 Luno: opened via \(wasSignInCallback ? "sign-in callback" : "URL \(url.absoluteString)")")
         }
-        menuBarPanelManager?.showPanelFromExternalRequest()
+        if showsPanel { menuBarPanelManager?.showPanelFromExternalRequest() }
     }
 
     /// Registers the app as a login item so it launches automatically on

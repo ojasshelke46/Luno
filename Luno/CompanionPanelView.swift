@@ -15,23 +15,53 @@ import SwiftUI
 struct CompanionPanelView: View {
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject private var agents: AgentCenter
+    @ObservedObject private var layout: MenuPanelLayout
     @Environment(\.lunoPalette) private var palette
 
     /// Content width; the panel adds room on the right and bottom for the shadow.
     static let contentWidth: CGFloat = 360
     static let panelWidth: CGFloat = contentWidth + LunoDS.Shadow.large.width + 2
 
-    init(companionManager: CompanionManager) {
+    init(companionManager: CompanionManager, layout: MenuPanelLayout? = nil) {
         self.companionManager = companionManager
+        _layout = ObservedObject(wrappedValue: layout ?? MenuPanelLayout())
         _agents = ObservedObject(wrappedValue: companionManager.agents)
     }
 
     private var isReady: Bool { companionManager.hasCompletedOnboarding && companionManager.allPermissionsGranted }
 
     var body: some View {
+        // Taller than the screen allows, the content scrolls inside the outline.
+        CappedHeight(maximum: layout.maximumHeight - LunoDS.Shadow.large.height - 2) {
+            ScrollView(.vertical) {
+                content
+                    .padding(LunoDS.Spacing.lg)
+                    .frame(width: Self.contentWidth, alignment: .leading)
+            }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .clipShape(RoundedRectangle(cornerRadius: LunoDS.Radius.panel, style: .continuous))
+        }
+        .frame(width: Self.contentWidth)
+        .lunoSurface(fill: palette.background, radius: LunoDS.Radius.panel, border: LunoDS.Border.large, shadow: LunoDS.Shadow.large)
+        .padding(.trailing, LunoDS.Shadow.large.width + 2)
+        .padding(.bottom, LunoDS.Shadow.large.height + 2)
+        .background(
+            // Report height changes (permissions granted, backend check
+            // results) so the panel can re-anchor under the menu bar icon.
+            GeometryReader { geometry in
+                Color.clear.onChange(of: geometry.size.height) {
+                    NotificationCenter.default.post(name: .lunoPanelContentSizeChanged, object: nil)
+                }
+            }
+        )
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
             header
             Text("Ask anything.\nSee it done.").lunoText(.display).foregroundStyle(palette.text)
+                .fixedSize(horizontal: false, vertical: true)
             introCopy
             if isReady {
                 shortcutChips
@@ -57,20 +87,6 @@ struct CompanionPanelView: View {
             AccountSectionView(authManager: companionManager.authManager, backendClient: companionManager.backendClient)
             footer
         }
-        .padding(LunoDS.Spacing.lg)
-        .frame(width: Self.contentWidth, alignment: .leading)
-        .lunoSurface(fill: palette.background, radius: LunoDS.Radius.panel, border: LunoDS.Border.large, shadow: LunoDS.Shadow.large)
-        .padding(.trailing, LunoDS.Shadow.large.width + 2)
-        .padding(.bottom, LunoDS.Shadow.large.height + 2)
-        .background(
-            // Report height changes (permissions granted, backend check
-            // results) so the panel can re-anchor under the menu bar icon.
-            GeometryReader { geometry in
-                Color.clear.onChange(of: geometry.size.height) {
-                    NotificationCenter.default.post(name: .lunoPanelContentSizeChanged, object: nil)
-                }
-            }
-        )
     }
 
     // MARK: - Header
@@ -140,12 +156,17 @@ struct CompanionPanelView: View {
         }
     }
 
+    // Two rows: four chips are wider than the panel.
     private var shortcutChips: some View {
-        HStack(spacing: LunoDS.Spacing.xs) {
-            LunoChip(title: "⌃⌥ talk", systemImage: "mic.fill", fill: LunoDS.Colors.lunoYellow)
-            LunoChip(title: "⌃⇧Space dictate")
-            LunoChip(title: "⌃⇧D draw")
-            LunoChip(title: "Esc clear")
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.xs) {
+            HStack(spacing: LunoDS.Spacing.xs) {
+                LunoChip(title: "⌃⌥ talk", systemImage: "mic.fill", fill: LunoDS.Colors.lunoYellow)
+                LunoChip(title: "⌃⇧Space dictate")
+            }
+            HStack(spacing: LunoDS.Spacing.xs) {
+                LunoChip(title: "⌃⇧D draw")
+                LunoChip(title: "Esc clear")
+            }
         }
     }
 
@@ -368,5 +389,20 @@ struct BrainSettingsView: View {
                 .transition(.opacity)
             }
         }
+    }
+}
+
+/// As tall as its content, up to `maximum`.
+private struct CappedHeight: Layout {
+    let maximum: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // No proposed height: a scroll view then answers with its content's.
+        let natural = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: natural.width, height: min(natural.height, maximum))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

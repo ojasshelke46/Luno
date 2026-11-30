@@ -132,7 +132,10 @@ final class NotchHubModel: ObservableObject {
     var onDismissNotice: () -> Void = {}
     var onDecideConfirmation: (Bool) -> Void = { _ in }
     var onPick: (Int?) -> Void = { _ in }
-    var onResize: (CGSize) -> Void = { _ in }
+    /// Resize drags report the pointer in screen coordinates: the window moves
+    /// and grows under the pointer, so view coordinates would feed back.
+    var onResizeBegan: (CGPoint) -> Void = { _ in }
+    var onResize: (CGPoint) -> Void = { _ in }
     var onResizeEnded: () -> Void = {}
 
     var runningJobs: [JobSummary] { jobs.filter { $0.isRunning && $0.question == nil } }

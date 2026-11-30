@@ -620,6 +620,21 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **To check on your Mac:** macOS may only grant Focus status to apps with the Communication Notifications capability. If Settings never asks, the dot mode stays off. Everything else still works.
 - **12C is complete.** Not done: syncing chats and memories to Supabase. It needs new tables and a decision on who holds the encryption key.
 
+### Fix: hub resizing and the stuck menu panel (2026-11-30)
+
+- **Resizing the hub glitched.** The SwiftUI drag measured the pointer in view coordinates while the window grew under it, so each frame fed back into the next. The grip is now an AppKit view that reads screen coordinates. Docked, the window grows to its largest size once when the drag starts, and only the SwiftUI content changes while dragging. Popped out, the top-left corner stays put. Idle collapse waits until the drag ends.
+- **A stuck panel over the hub.** On a crowded menu bar the Luno icon hides behind the notch. The menu panel could still open (the Integrations callback opened it), then stay stuck with no way to close it. It also sat on top of the hub. Now:
+  - Opening one closes the other. During permission setup the panel stays open.
+  - Escape closes the panel.
+  - The panel stays on screen and never runs taller than the space above the Dock. Extra content scrolls inside the outline.
+  - The shortcut chips wrap onto two rows.
+  - The Integrations callback (`luno://connections`) opens only the hub's settings.
+- **Tests:** `scripts/test-notch.sh` covers:
+  - A real mouse-down, drag and mouse-up on the grip.
+  - The resize returning to its exact size when the pointer comes back, with no drift.
+  - The hub and the panel never showing at once.
+  - The panel's height cap.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

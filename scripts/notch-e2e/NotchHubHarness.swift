@@ -24,7 +24,7 @@ struct NotchHubHarness {
         LunoDS.FontFace.registerBundledFonts(in: repo.appendingPathComponent("Luno/Fonts"))
         do {
             try snapshots(repo: repo, mode: mode, output: output)
-            try await behaviour()
+            try await behaviour(output: output)
         } catch {
             print("FAIL  \(error)")
             exit(1)
@@ -163,7 +163,7 @@ struct NotchHubHarness {
 
     // MARK: Behaviour
 
-    static func behaviour() async throws {
+    static func behaviour(output: URL) async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-notch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = CompanionManager(codexProvider: CodexProvider(), sentRequests: SentRequestLog(directory: root.appendingPathComponent("sent")),
@@ -259,15 +259,82 @@ struct NotchHubHarness {
         try check(!model.isPoppedOut && abs(window.frame.maxY - screen.frame.maxY) < 0.5, "docks back under the notch")
         print("PASS  pop-out: floats centred and movable, ignores collapse, docks back")
 
+        hub.expand(.click)
+        try await Task.sleep(for: .milliseconds(600))
+        // The real event path: a click on the corner lands on the grip's view.
+        let corner = CGPoint(x: window.frame.width / 2 + model.hubSize.width / 2 - 17, y: NotchGeometry.windowMargin + 17)
+        let hit = window.contentView?.hitTest(corner)
+        try check(hit.map { String(describing: type(of: $0)).contains("HandleView") } == true, "the corner belongs to the resize grip (got \(String(describing: hit)))")
+        let handlers = (model.onResizeBegan, model.onResize, model.onResizeEnded)
+        var events: [String] = []
+        model.onResizeBegan = { _ in events.append("began") }
+        model.onResize = { _ in events.append("moved") }
+        model.onResizeEnded = { events.append("ended") }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: corner, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        }
+        (model.onResizeBegan, model.onResize, model.onResizeEnded) = handlers
+        try check(events == ["began", "moved", "ended"], "dragging the grip drives the resize (got \(events))")
         let before = model.hubSize
-        model.onResize(CGSize(width: 40, height: 30))
+        let grip = CGPoint(x: window.frame.maxX - 30, y: window.frame.minY + 30)
+        let dragged = CGPoint(x: grip.x + 40, y: grip.y - 30)
+        model.onResizeBegan(grip)
+        let frameWhileDragging = window.frame
+        try check(frameWhileDragging.width > before.width + 2 * NotchGeometry.windowMargin, "docked: the window makes room when a drag starts")
+        for _ in 0..<3 {
+            model.onResize(dragged)
+            try check(model.hubSize == CGSize(width: before.width + 80, height: before.height + 30), "resize follows the pointer (got \(model.hubSize))")
+            model.onResize(grip)
+            try check(model.hubSize == before, "back at the start point is back to the start size (got \(model.hubSize))")
+            try check(window.frame == frameWhileDragging, "docked: the window holds still while dragging")
+        }
+        model.onResize(dragged)
         model.onResizeEnded()
-        try check(model.hubSize == CGSize(width: before.width + 80, height: before.height + 30), "resize grows the hub (got \(model.hubSize))")
+        try check(abs(window.frame.width - (model.hubSize.width + 2 * NotchGeometry.windowMargin)) < 1
+                  && abs(window.frame.height - (model.hubSize.height + NotchGeometry.windowMargin)) < 1,
+                  "the window fits the hub after the drag (\(window.frame.size))")
         try check((UserDefaults.standard.array(forKey: "notchHubSize") as? [Double]) == [model.hubSize.width, model.hubSize.height], "size is remembered")
-        model.onResize(CGSize(width: -5000, height: -5000))
+        model.onResizeBegan(grip)
+        model.onResize(CGPoint(x: grip.x - 5000, y: grip.y + 5000))
         model.onResizeEnded()
         try check(model.hubSize == NotchGeometry.minimumHubSize, "never smaller than the minimum")
-        print("PASS  resize: drag grows it, it's remembered, and it stops at 600×440")
+        try check(abs(window.frame.width - (model.hubSize.width + 2 * NotchGeometry.windowMargin)) < 1, "the window shrinks with it")
+        model.onTogglePopOut()
+        let floating = window.frame
+        let size = model.hubSize
+        model.onResizeBegan(grip)
+        model.onResize(dragged)
+        try check(model.hubSize == CGSize(width: size.width + 40, height: size.height + 30), "popped out: width follows the pointer one to one")
+        try check(window.frame.minX == floating.minX && window.frame.maxY == floating.maxY, "popped out: the top-left corner stays put")
+        model.onResizeEnded()
+        model.onTogglePopOut()
+        print("PASS  resize: follows the pointer without drift, window steady while dragging, remembered, stops at 600×440, pop-out keeps its corner")
+
+        hub.collapse()
+        var hubOpenings = 0
+        let observer = NotificationCenter.default.addObserver(forName: .lunoHubDidOpen, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { hubOpenings += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        hub.expand(.click)
+        try check(hubOpenings == 1, "opening the hub announces it (the menu panel closes)")
+        NotificationCenter.default.post(name: .lunoMenuPanelDidOpen, object: nil)
+        try check(model.mode == .collapsed, "opening the menu panel folds the hub")
+        hub.setConfirmation(ConfirmationCard(kind: .send, appName: "WhatsApp", recipientName: "Rahul", recipientHandle: nil, text: "hi", detail: "Send"))
+        NotificationCenter.default.post(name: .lunoMenuPanelDidOpen, object: nil)
+        try check(model.mode == .confirm, "a confirm card stays when the menu panel opens")
+        hub.setConfirmation(nil)
+        print("PASS  one at a time: the hub and the menu panel never stack, confirm cards stay")
+
+        let tall = NSHostingView(rootView: CompanionPanelView(companionManager: manager).lunoThemed().frame(width: CompanionPanelView.panelWidth))
+        let capped = NSHostingView(rootView: CompanionPanelView(companionManager: manager, layout: MenuPanelLayout(maximumHeight: 500))
+            .lunoThemed().frame(width: CompanionPanelView.panelWidth))
+        try check(tall.fittingSize.height > 600, "the whole panel is taller than the cap used here (\(tall.fittingSize.height))")
+        try check(abs(capped.fittingSize.height - 500) < 1, "the panel never grows past the screen (\(capped.fittingSize.height))")
+        try render(CompanionPanelView(companionManager: manager, layout: MenuPanelLayout(maximumHeight: 500)).lunoPalette(.light),
+                   size: CGSize(width: CompanionPanelView.panelWidth, height: 500)).write(to: output.appendingPathComponent("menu-panel-capped.png"))
+        print("PASS  menu panel: \(Int(tall.fittingSize.height)) pt of content scrolls inside a 500 pt limit")
         UserDefaults.standard.removeObject(forKey: "notchHubSize")
         hub.stop()
     }
