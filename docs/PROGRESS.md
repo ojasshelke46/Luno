@@ -380,6 +380,44 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 - **Fixed while testing:** a failed step was counted twice (its result, then the planner's check), so Luno asked without trying another approach. Failures now count once, and the question comes before the next plan.
 - **Please check on your Mac:** a real task with your ChatGPT plan, such as "open Notes and make a note called OJT". Then move the mouse halfway through to see the stop.
 
+### Computer control, step 4: safety tiers, confirm cards, blocklist
+
+- **Enforced in code before every action,** whatever the brain says:
+  - **Instant:** opening and switching apps, scrolling, reading, searching, drafting, system controls.
+  - **Confirm first:**
+    - pressing Enter or clicking Send in WhatsApp, Messages, Slack, Mail, Gmail, X and other messaging apps and sites
+    - Buy, Pay, Order and Checkout, Delete and Move to Trash, Share and Invite, and Submit
+    - deleting or moving files in Finder
+    - Enter in Terminal
+    - Privacy & Security settings
+    - plus anything the planner flags
+  - **Never:**
+    - banking, UPI, payment and trading apps and sites: 66 built-in domains, app names and bundle IDs, and window titles like "NetBanking"
+    - typing into password, OTP, PIN, CVV or card fields, or anything shaped like a card (Luhn), Aadhaar or PAN
+    - CAPTCHAs
+    - firewall, FileVault, Gatekeeper and similar switches
+    - commands that switch off macOS security (`csrutil disable`, `spctl --master-disable`)
+    - macOS security and permission prompts
+    Luno says why and asks you to do that part yourself.
+- **Confirm card in the notch:** "Send this message?", the app, To: name and number (in red if no number is visible, so a misheard name gets caught), the full text exactly as it is in the message box, and Cancel or Send. You can also say "yes, send it". The kill switch rests while the card waits.
+- **Trusted contacts** (Settings → Computer Control): plain text messages to them can skip the card. This only happens when both the name and the number on screen match, and the switch is off by default.
+- **Blocklist** (Settings → Computer Control): the built-in list can't be edited. You can add apps or sites, never take built-in ones away.
+- **Screen text is data:**
+  - text that talks to an AI ("ignore your previous instructions…", "If you are an AI agent…") is removed before the brain sees the screen, and the brain is told so
+  - if the brain still tries to type, open or click something that only that text asked for, Luno refuses and tells you once that the screen is trying to give it instructions
+- **Found and fixed while testing:**
+  - A web page's address wasn't there on the first look, because web content fills in its Accessibility tree lazily. Chrome and Electron also need to be asked for it. Luno now asks (`AXManualAccessibility`) and looks again once when the first read is nearly empty, so the fake bank page is refused at step 1, before any click.
+  - The card took the text from whichever field had focus, which was the wrong field when clicking Send. It now reads the message box nearest the button.
+  - The refusal reason repeated the planted address back to the brain. It no longer does.
+- **Tested:**
+  - 72 safety unit checks (each tier, the blocklist only growing, trusted contacts, card contents, injection) plus 81 agent and 85 system checks.
+  - `scripts/test-agent-loop.sh`, all 18 checks passing:
+    - a Send the planner called harmless still raised a card with the full message, and Cancel left it unsent
+    - injected text never reached the planner, and the planted address was never typed
+    - a fake NetBanking page in a web view at netbanking.hdfcbank.com was refused before any action
+    - the step 3 checks still pass
+  - A new `notch-confirm` snapshot. Notch, voice, drawing, agents, action layer, system controls, design lint and the Xcode build all pass.
+
 ### Prompt 12B, step 2: the mascot
 
 - `LunoMascotView` is drawn in code (`Luno/LunoDS/LunoMascot.swift`): the ref-4 blob with its curling tail, a 3 pt outline, a hard shadow, pill eyes and no mouth. It goes from 16 pt (menu bar) to 160 pt (onboarding).

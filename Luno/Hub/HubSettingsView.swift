@@ -738,6 +738,91 @@ private struct ComputerControlSettingsPage: View {
                         .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            TrustedContactsCard()
+            BlocklistCard()
+        }
+    }
+}
+
+/// People whose plain text messages may skip the confirm card (off by default).
+private struct TrustedContactsCard: View {
+    @ObservedObject private var settings = LunoSettings.shared
+    @State private var name = ""
+    @State private var handle = ""
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        LunoCard {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                Text("Trusted contacts").lunoText(.headline).foregroundStyle(palette.text)
+                Toggle("Send plain text messages to these people without asking", isOn: $settings.skipConfirmForTrustedTexts).toggleStyle(.luno)
+                Text("Only when both the name and the number on screen match. Files, payments and everything else still ask.")
+                    .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                ForEach(settings.trustedContacts) { contact in
+                    HStack {
+                        Text(contact.name).lunoText(.callout).foregroundStyle(palette.text)
+                        Text(contact.handle).lunoText(.caption).foregroundStyle(palette.secondaryText)
+                        Spacer()
+                        LunoIconButton(systemImage: "trash", help: "Remove \(contact.name)", size: .small) {
+                            settings.trustedContacts.removeAll { $0 == contact }
+                        }
+                    }
+                }
+                HStack(spacing: LunoDS.Spacing.xs) {
+                    LunoInput(placeholder: "Name", text: $name)
+                    LunoInput(placeholder: "Phone or handle", text: $handle)
+                    LunoButton(title: "Add", size: .small) {
+                        let contact = TrustedContact(name: name.trimmingCharacters(in: .whitespaces), handle: handle.trimmingCharacters(in: .whitespaces))
+                        guard !contact.name.isEmpty, !contact.handle.isEmpty, !settings.trustedContacts.contains(contact) else { return }
+                        settings.trustedContacts.append(contact)
+                        name = ""
+                        handle = ""
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || handle.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+}
+
+/// Apps and sites Luno never uses. The built-in list can't be edited; you can only add.
+private struct BlocklistCard: View {
+    @ObservedObject private var settings = LunoSettings.shared
+    @State private var entry = ""
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        LunoCard {
+            VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                Text("Never used by Luno").lunoText(.headline).foregroundStyle(palette.text)
+                Text("Banking, UPI, payment and trading apps and \(SafetyBlocklist.domains.count) sites are built in and can't be removed. You can add more, but not take any away.")
+                    .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
+                if !(settings.extraBlockedApps + settings.extraBlockedDomains).isEmpty {
+                    FlowChips(items: settings.extraBlockedApps + settings.extraBlockedDomains)
+                }
+                HStack(spacing: LunoDS.Spacing.xs) {
+                    LunoInput(placeholder: "App name or website", text: $entry) { add() }
+                    LunoButton(title: "Block", systemImage: "hand.raised", size: .small) { add() }
+                        .disabled(entry.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func add() {
+        let text = entry.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return }
+        // Something with a dot and no spaces is a site; anything else an app.
+        if text.contains("."), !text.contains(" "), !text.lowercased().hasPrefix("com.") { settings.blockDomain(text) } else { settings.blockApp(text) }
+        entry = ""
+    }
+}
+
+private struct FlowChips: View {
+    let items: [String]
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)], alignment: .leading, spacing: LunoDS.Spacing.xxs) {
+            ForEach(items, id: \.self) { item in LunoChip(title: item, systemImage: "lock.fill", fill: LunoDS.Colors.errorRed) }
         }
     }
 }

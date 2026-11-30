@@ -260,6 +260,30 @@ These rules apply to every change, by every agent, in every session.
     the talk shortcut stops it too. It ignores events carrying
     `ComputerController.eventTag` or posted by Luno's own process ID. It
     rests while Luno waits for an answer, when global Escape still cancels.
+- **Safety tiers** (`ComputerSafety.review`, run before every action in code,
+  whatever the planner says):
+  - **never**: blocked apps and sites (built-in `SafetyBlocklist`; Settings
+    can only add to it); unmistakable banking window titles; secure fields,
+    credential-labelled fields, card (Luhn), Aadhaar or PAN text; CAPTCHAs;
+    security features in System Settings; dangerous Terminal commands; macOS
+    security-prompt apps. Leaving or reading stays allowed.
+  - **confirm**: Enter or Send in messaging apps and sites; buy, delete,
+    share and submit words on clicked controls; Finder deletes and drags;
+    Enter in terminals; Privacy & Security windows; planner shortcuts not
+    asked for; plus any planner `risk`. `ConfirmationCard.make` reads the
+    real draft (the focused field when typing or pressing a key, otherwise
+    the filled box nearest the button) and shows the recipient's name and
+    number. The notch `.confirm` card resolves through
+    `ComputerTaskRunner.decide`, and a spoken "yes" works too.
+  - **trusted contacts** skip the card only for plain messages, only when
+    both name and number match, and only with the toggle on (off by default).
+  - **injection**: `InjectionGuard` drops instruction-like AX and OCR text
+    from what the planner sees, then refuses typing, links or clicks taken
+    from that text unless the user's goal names them. Luno warns the user
+    once.
+  - **web pages**: `readScreen` sets `AXManualAccessibility` and re-reads a
+    nearly empty tree once, so the page URL (`ScreenSummary.url`, from
+    `AXWebArea`'s `AXURL`) is there on the first step.
 - **Chat history and storage** (`Luno/Hub/`): every voice turn, typed hub
   question and helper result is saved into the current chat in
   `~/Library/Application Support/Luno/luno.db` (built-in SQLite, no
@@ -425,9 +449,10 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/ComputerPlanner.swift` | ~330 | Planner instructions, JSON schema and parser, step input, `CaptureGeometry`, lanes, `ComputerTaskTrigger`. |
 | `Luno/ComputerControl/ComputerTaskRunner.swift` | ~400 | The observe → decide → act → check loop, limits, asking, risk gate, report and closing line. |
 | `Luno/ComputerControl/ComputerUseAdapters.swift` | ~150 | Claude computer tool and Gemini computer-use calls → `ComputerAction`s. |
+| `Luno/ComputerControl/ComputerSafety.swift` | ~430 | Tiers, blocklist, messaging, terminal and Finder contexts, confirm cards, trusted contacts, injection guard. |
 | `Luno/ComputerControl/KillSwitchMonitor.swift` | ~130 | Listen-only tap that tells the user's input from Luno's and stops a task. |
 | `Luno/ComputerControl/TakeOverOverlay.swift` | ~150 | Red border with hard shadow on every display and the Operator driving cursor. |
-| `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner, including the kill switch tripped by another process. |
+| `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner: kill switch tripped by another process, code-enforced confirm card, injected instructions, a fake NetBanking page. |
 | `scripts/test-system-controls.sh` + `scripts/system-e2e/` | | Real volume, mute and brightness changes, all restored; Shortcuts signing; timeouts; Settings pane ids (`--all` flips dark mode). |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |
 | `Luno/Hub/LunoDatabase.swift` | ~210 | luno.db (system SQLite): schema (chats, messages, attachments, memories, ideas, jobs), AES-GCM sealing of all user text with a Keychain key. |

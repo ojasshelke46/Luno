@@ -233,6 +233,7 @@ final class NotchHubController {
         case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
         case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
         case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize, notch: notch, screen: info)
+        case .confirm: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.confirmSize, notch: notch, screen: info)
         case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
         }
         window.setFrame(frame, display: true, animate: false)
@@ -359,7 +360,27 @@ final class NotchHubController {
         }
     }
 
+    /// Shows the confirm card over everything but the open hub.
+    func setConfirmation(_ card: ConfirmationCard?) {
+        model.confirmation = card
+        if card != nil {
+            guard !model.isPoppedOut, model.mode != .expanded else { return }
+            noticeTask?.cancel()
+            shrinkTask?.cancel()
+            setWindowFrame(for: .confirm)
+            model.mode = .confirm
+        } else if model.mode == .confirm {
+            model.mode = .collapsed
+            if let driving = model.driving { setDriving(driving) } else { shrinkWindowAfterAnimation() }
+        }
+    }
+
     private func observeCompanion() {
+        model.onDecideConfirmation = { [weak self] approved in self?.companionManager.computerTasks.decide(approved) }
+        companionManager.computerTasks.$pendingCard
+            .removeDuplicates()
+            .sink { [weak self] card in self?.setConfirmation(card) }
+            .store(in: &cancellables)
         companionManager.computerTasks.$status
             .removeDuplicates()
             .sink { [weak self] status in

@@ -99,6 +99,10 @@ struct NotchHubHarness {
              CGSize(width: 480, height: 150)),
             ("notch-needs-you", sampleModel { $0.jobs = [sampleJobs[0]] }, CGSize(width: 320, height: 60)),
             ("notch-driving", sampleModel { $0.mode = .driving; $0.driving = .init(step: 3, activity: "typing the message") }, CGSize(width: 480, height: 130)),
+            ("notch-confirm", sampleModel { $0.mode = .confirm
+                $0.confirmation = ConfirmationCard(kind: .send, appName: "WhatsApp", recipientName: "Rahul", recipientHandle: "+91 98765 43210",
+                                                   text: "Reaching in 10 mins, start without me 🙏", detail: "Luno will press enter in WhatsApp.") },
+             CGSize(width: 520, height: 320)),
             ("notch-chat", sampleModel { $0.mode = .expanded; $0.tab = .chat; $0.chatStore = sampleChats }, CGSize(width: 800, height: 600)),
             ("notch-settings-general", sampleModel { $0.mode = .expanded; $0.tab = .settings; $0.settingsSection = .general; $0.companionManager = snapshotManager },
              CGSize(width: 800, height: 600)),

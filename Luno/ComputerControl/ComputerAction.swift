@@ -158,14 +158,21 @@ nonisolated struct ScreenSummary: Equatable, Sendable {
     let bundleID: String?
     let windowTitle: String?
     let windowFrame: CGRect?
-    let elements: [ScreenElement]
+    var elements: [ScreenElement]
     /// OCR text of the front window, credential-looking text redacted.
     var recognizedText: [String] = []
     var truncated = false
+    /// The page address when a browser (or web view) is in front.
+    var url: String?
+    /// The focused field's full text (not shown to the planner; used by confirm cards).
+    var focusedText: String?
+
+    var host: String? { url.flatMap { URL(string: $0)?.host?.lowercased() } }
 
     /// The text the planner reads.
     var text: String {
         var lines = ["App: \(appName)" + (bundleID.map { " (\($0))" } ?? ""), "Window: \(windowTitle ?? "none")"]
+        if let url { lines.append("Page: \(url.count > 200 ? String(url.prefix(200)) + "…" : url)") }
         lines.append("Elements:")
         lines.append(contentsOf: elements.map { "  " + $0.line })
         if truncated { lines.append("  … more elements not listed") }

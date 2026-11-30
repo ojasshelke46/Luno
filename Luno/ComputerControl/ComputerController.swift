@@ -26,6 +26,8 @@ actor ComputerController {
 
     /// Elements from the latest read, by id.
     private var elementsByID: [String: AXUIElement] = [:]
+    /// Apps already asked to expose their full tree (AXManualAccessibility).
+    private var manualAccessibilityRequested: Set<pid_t> = []
     private var lastSummary: ScreenSummary?
 
     enum Failure: Error, LocalizedError, Equatable {
@@ -55,6 +57,12 @@ actor ComputerController {
         guard let app = Self.frontApplication() else { throw Failure.noFrontApp }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, 0.25)
+        // Chrome and Electron apps only build their web content's tree once
+        // an assistive app asks for it.
+        if !manualAccessibilityRequested.contains(app.processIdentifier) {
+            manualAccessibilityRequested.insert(app.processIdentifier)
+            AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
         let window = Self.element(application, "AXFocusedWindow") ?? Self.elements(application, "AXWindows").first
         let windowTitle = window.flatMap { Self.string($0, "AXTitle") }
         let windowFrame = window.flatMap(Self.frame)
@@ -62,12 +70,21 @@ actor ComputerController {
 
         var collected: [(AXUIElement, ScreenElement)] = []
         var truncated = false
+        var pageURL: String?
         if let window {
-            (collected, truncated) = Self.walk(window, focused: focused, limit: maximumElements)
+            (collected, truncated, pageURL) = Self.walk(window, focused: focused, limit: maximumElements)
+            // Web content fills its tree in lazily: a nearly empty first read gets one more look.
+            if collected.count < 4 {
+                try? await Task.sleep(for: .milliseconds(200))
+                (collected, truncated, pageURL) = Self.walk(window, focused: focused, limit: maximumElements)
+            }
         }
         elementsByID = Dictionary(uniqueKeysWithValues: collected.map { ($0.1.id, $0.0) })
         var summary = ScreenSummary(appName: app.localizedName ?? "Unknown app", bundleID: app.bundleIdentifier,
                                     windowTitle: windowTitle, windowFrame: windowFrame, elements: collected.map(\.1), truncated: truncated)
+        summary.url = pageURL
+        // The whole draft in the focused field (never a password), for confirm cards.
+        if let focused, !Self.isSecure(focused), let text = Self.string(focused, "AXValue") { summary.focusedText = String(text.prefix(4000)) }
         if includeText, let windowFrame {
             summary.recognizedText = (try? await Self.recognizeText(inWindowOf: app.processIdentifier, frame: windowFrame)) ?? []
         }
@@ -81,7 +98,8 @@ actor ComputerController {
         "AXCell", "AXStaticText", "AXImage", "AXIncrementor", "AXColorWell", "AXSwitch", "AXToggle", "AXHeading",
     ]
 
-    private static func walk(_ root: AXUIElement, focused: AXUIElement?, limit: Int) -> ([(AXUIElement, ScreenElement)], Bool) {
+    private static func walk(_ root: AXUIElement, focused: AXUIElement?, limit: Int) -> ([(AXUIElement, ScreenElement)], Bool, String?) {
+        var pageURL: String?
         let deadline = ContinuousClock.now + .milliseconds(900)
         var results: [(AXUIElement, ScreenElement)] = []
         var stack: [(AXUIElement, Int)] = [(root, 0)]
@@ -91,6 +109,13 @@ actor ComputerController {
             guard visited < 4000, ContinuousClock.now < deadline else { truncated = true; break }
             visited += 1
             let attributes = readAttributes(element)
+            // Browsers expose the page's address on the web area.
+            if pageURL == nil, attributes.role == "AXWebArea" {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, "AXURL" as CFString, &value) == .success {
+                    pageURL = (value as? URL)?.absoluteString ?? (value as? String)
+                }
+            }
             if let frame = attributes.frame, frame.width < 1 || frame.height < 1 {
                 // Hidden or collapsed: its children aren't visible either.
                 if attributes.role != "AXGroup" && attributes.role != "AXScrollArea" { continue }
@@ -112,7 +137,7 @@ actor ComputerController {
             guard depth < 45 else { continue }
             for child in attributes.children.reversed() { stack.append((child, depth + 1)) }
         }
-        return (results, truncated)
+        return (results, truncated, pageURL)
     }
 
     private struct Attributes {

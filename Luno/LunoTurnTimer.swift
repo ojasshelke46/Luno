@@ -46,6 +46,7 @@ final class LunoTurnTimer {
         case computerTaskStarted = "computer_task_started"
         case computerStepPlanned = "computer_step_planned"
         case computerStepActed = "computer_step_acted"
+        case computerSafety = "computer_safety"
         case computerTaskFinished = "computer_task_finished"
         case turnCancelled = "turn_cancelled"
         case turnFailed = "turn_failed"

@@ -23,6 +23,7 @@ struct NotchHubRootView: View {
         case .peek: return NotchGeometry.peekSize
         case .notice: return NotchGeometry.noticeSize
         case .driving: return NotchGeometry.drivingSize
+        case .confirm: return NotchGeometry.confirmSize
         case .expanded: return model.hubSize
         }
     }
@@ -69,6 +70,10 @@ struct NotchHubRootView: View {
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.12)))
         } else if model.mode == .notice, let notice = model.notice {
             NotchNoticeContent(notice: notice, model: model)
+                .padding(.top, model.notchSize.height)
+                .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
+        } else if model.mode == .confirm, let card = model.confirmation {
+            NotchConfirmContent(card: card, model: model)
                 .padding(.top, model.notchSize.height)
                 .transition(.opacity.animation(LunoDS.Motion.hover.delay(0.08)))
         } else if model.mode == .driving, let driving = model.driving {
@@ -547,6 +552,56 @@ private struct NotchNeedsYouPulse: View {
                 withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { bright = true }
             }
             .allowsHitTesting(false)
+    }
+}
+
+/// A risky step, exactly as it will happen: the app, who it goes to (name
+/// and number, so a misheard name is caught) and the full text.
+private struct NotchConfirmContent: View {
+    let card: ConfirmationCard
+    @ObservedObject var model: NotchHubModel
+    @Environment(\.lunoPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LunoDS.Spacing.xs) {
+            HStack(spacing: LunoDS.Spacing.sm) {
+                SubagentMascotView(kind: .operator, phase: .needsYou, size: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(card.title).lunoText(.headline).foregroundStyle(palette.text)
+                    Text("In \(card.appName)").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                }
+                Spacer()
+            }
+            if let name = card.recipientName ?? card.recipientHandle {
+                HStack(spacing: LunoDS.Spacing.xxs) {
+                    Text("To").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                    Text(name).lunoText(.callout).fontWeight(.semibold).foregroundStyle(palette.text)
+                    if card.recipientName != nil {
+                        Text(card.recipientHandle ?? "number not shown: check the name")
+                            .lunoText(.caption).foregroundStyle(card.recipientHandle == nil ? LunoDS.Colors.errorRed : palette.secondaryText)
+                    }
+                }
+            }
+            ScrollView {
+                Text(card.text ?? card.detail)
+                    .lunoText(.callout).foregroundStyle(palette.text).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(LunoDS.Spacing.xs)
+            }
+            .frame(maxHeight: 76)
+            .lunoSurface(radius: LunoDS.Radius.small, border: LunoDS.Border.small, shadow: .zero)
+            HStack(spacing: LunoDS.Spacing.xs) {
+                Text("or say \u{201C}yes, \(card.kind.verb.lowercased()) it\u{201D}").lunoText(.caption).foregroundStyle(palette.secondaryText)
+                Spacer()
+                LunoButton(title: "Cancel", size: .small) { model.onDecideConfirmation(false) }
+                    .keyboardShortcut(.cancelAction)
+                LunoButton(title: card.kind.verb, systemImage: "checkmark", kind: .primary, size: .small) { model.onDecideConfirmation(true) }
+            }
+        }
+        .padding(.horizontal, LunoDS.Spacing.md)
+        .padding(.vertical, LunoDS.Spacing.xs)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onHover { model.onHoverPanel($0) }
     }
 }
 

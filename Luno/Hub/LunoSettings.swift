@@ -115,6 +115,10 @@ final class LunoSettings: ObservableObject {
         notchAutoCollapseSeconds = defaults.object(forKey: "notchAutoCollapseSeconds") as? Double ?? 8
         computerMaxSteps = min(max(defaults.object(forKey: "computerMaxSteps") as? Int ?? 40, 5), 100)
         computerTimeLimitMinutes = min(max(defaults.object(forKey: "computerTimeLimitMinutes") as? Double ?? 3, 1), 15)
+        trustedContacts = (defaults.data(forKey: "trustedContacts")).flatMap { try? JSONDecoder().decode([TrustedContact].self, from: $0) } ?? []
+        skipConfirmForTrustedTexts = defaults.bool(forKey: "skipConfirmForTrustedTexts")
+        extraBlockedApps = defaults.stringArray(forKey: "extraBlockedApps") ?? []
+        extraBlockedDomains = defaults.stringArray(forKey: "extraBlockedDomains") ?? []
         spokenLanguage = defaults.string(forKey: "spokenLanguage") ?? "auto"
         voicePace = defaults.object(forKey: "voicePace") as? Double ?? 1.0
         speakTypedAnswers = defaults.object(forKey: "hubSpeakAnswers") as? Bool ?? false
@@ -147,6 +151,30 @@ final class LunoSettings: ObservableObject {
     @Published var computerMaxSteps: Int { didSet { defaults.set(computerMaxSteps, forKey: "computerMaxSteps") } }
     /// Longest one task may run, in minutes (1–15).
     @Published var computerTimeLimitMinutes: Double { didSet { defaults.set(computerTimeLimitMinutes, forKey: "computerTimeLimitMinutes") } }
+    @Published var trustedContacts: [TrustedContact] { didSet { defaults.set(try? JSONEncoder().encode(trustedContacts), forKey: "trustedContacts") } }
+    /// Off by default: every message gets a card.
+    @Published var skipConfirmForTrustedTexts: Bool { didSet { defaults.set(skipConfirmForTrustedTexts, forKey: "skipConfirmForTrustedTexts") } }
+    /// Added by the user on top of the built-in blocklist, which can't be edited.
+    @Published private(set) var extraBlockedApps: [String] { didSet { defaults.set(extraBlockedApps, forKey: "extraBlockedApps") } }
+    @Published private(set) var extraBlockedDomains: [String] { didSet { defaults.set(extraBlockedDomains, forKey: "extraBlockedDomains") } }
+
+    /// The blocklist only ever grows from Settings (stricter, never looser).
+    func blockApp(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !extraBlockedApps.contains(where: { $0.lowercased() == trimmed.lowercased() }) else { return }
+        extraBlockedApps.append(trimmed)
+    }
+
+    func blockDomain(_ domain: String) {
+        let host = SafetyBlocklist.host(of: domain.trimmingCharacters(in: .whitespaces)) ?? domain.lowercased()
+        guard !host.isEmpty, !extraBlockedDomains.contains(host) else { return }
+        extraBlockedDomains.append(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
+    }
+
+    var safetyPolicy: SafetyPolicy {
+        SafetyPolicy(extraBlockedApps: extraBlockedApps, extraBlockedDomains: extraBlockedDomains,
+                     trustedContacts: trustedContacts, skipConfirmForTrustedTexts: skipConfirmForTrustedTexts)
+    }
 
     /// The palette for the current theme (System follows macOS).
     var palette: LunoPalette {
