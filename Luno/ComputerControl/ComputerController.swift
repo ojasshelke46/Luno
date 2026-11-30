@@ -24,6 +24,35 @@ actor ComputerController {
     /// "LUNO" in the user-data field of every event Luno posts.
     static let eventTag: Int64 = 0x4C55_4E4F
 
+    /// Which app this controller drives. `.frontmost` is foreground control
+    /// (the real cursor and keyboard, used only in borrow mode); `.process`
+    /// drives one app in the background: Accessibility first, then events
+    /// posted to that process only, so the user's cursor and focus are untouched.
+    enum Target: Equatable, Sendable {
+        case frontmost
+        case process(pid_t, windowID: CGWindowID?)
+    }
+    private(set) var target: Target
+
+    init(target: Target = .frontmost) {
+        self.target = target
+    }
+
+    func setTarget(_ target: Target) {
+        self.target = target
+        elementsByID = [:]
+    }
+
+    var isBackground: Bool { target != .frontmost }
+
+    /// The app being driven.
+    func targetApplication() -> NSRunningApplication? {
+        switch target {
+        case .frontmost: Self.frontApplication()
+        case .process(let pid, _): NSRunningApplication(processIdentifier: pid)
+        }
+    }
+
     /// Elements from the latest read, by id.
     private var elementsByID: [String: AXUIElement] = [:]
     /// Apps already asked to expose their full tree (AXManualAccessibility).
@@ -36,6 +65,8 @@ actor ComputerController {
         case unknownElement(String)
         case secureField
         case timedOut(String)
+        /// Only the real cursor can do this (drag and drop, canvas apps): borrow mode.
+        case needsBorrow(String)
 
         var errorDescription: String? {
             switch self {
@@ -43,6 +74,7 @@ actor ComputerController {
             case .noFrontApp: "No app is in front."
             case .unknownElement(let id): "\(id) isn't on screen any more; read the screen again."
             case .secureField: "That's a password field. Luno never types passwords: you type it."
+            case .needsBorrow(let what): "\(what) needs the real cursor (borrow mode)."
             case .timedOut(let what): "Timed out waiting for \(what)."
             }
         }
@@ -54,7 +86,7 @@ actor ComputerController {
     /// `includeText` adds OCR of the window (slower; needs Screen Recording).
     func readScreen(includeText: Bool = true, maximumElements: Int = 350) async throws -> ScreenSummary {
         guard AXIsProcessTrusted() else { throw Failure.notTrusted }
-        guard let app = Self.frontApplication() else { throw Failure.noFrontApp }
+        guard let app = targetApplication() else { throw Failure.noFrontApp }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, 0.25)
         // Chrome and Electron apps only build their web content's tree once
@@ -63,7 +95,7 @@ actor ComputerController {
             manualAccessibilityRequested.insert(app.processIdentifier)
             AXUIElementSetAttributeValue(application, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         }
-        let window = Self.element(application, "AXFocusedWindow") ?? Self.elements(application, "AXWindows").first
+        let window = targetWindow(of: application)
         let windowTitle = window.flatMap { Self.string($0, "AXTitle") }
         let windowFrame = window.flatMap(Self.frame)
         let focused = Self.element(application, "AXFocusedUIElement")
@@ -86,7 +118,7 @@ actor ComputerController {
         // The whole draft in the focused field (never a password), for confirm cards.
         if let focused, !Self.isSecure(focused), let text = Self.string(focused, "AXValue") { summary.focusedText = String(text.prefix(4000)) }
         if includeText, let windowFrame {
-            summary.recognizedText = (try? await Self.recognizeText(inWindowOf: app.processIdentifier, frame: windowFrame)) ?? []
+            summary.recognizedText = (try? await Self.recognizeText(inWindowOf: app.processIdentifier, frame: windowFrame, onScreenOnly: !isBackground)) ?? []
         }
         lastSummary = summary
         return summary
@@ -196,6 +228,9 @@ actor ComputerController {
 
     private func run(_ action: ComputerAction) async throws -> ComputerActionResult {
         guard AXIsProcessTrusted() else { throw Failure.notTrusted }
+        if case .process(let pid, let windowID) = target {
+            return try await runInBackground(action, pid: pid, windowID: windowID)
+        }
         switch action {
         case .click(let target):
             if case .element(let id) = target {
@@ -223,7 +258,7 @@ actor ComputerController {
                 AXUIElementSetAttributeValue(element, "AXFocused" as CFString, kCFBooleanTrue)
                 try await Task.sleep(for: .milliseconds(60))
             }
-            if Self.focusedElementIsSecure() { throw Failure.secureField }
+            if focusedElementIsSecure() { throw Failure.secureField }
             try await Self.type(text)
             return ComputerActionResult(succeeded: true, summary: "typed \(text.count) character\(text.count == 1 ? "" : "s")", route: .events)
         case .setValue(let id, let text):
@@ -262,17 +297,17 @@ actor ComputerController {
         }
     }
 
-    private func element(_ id: String) throws -> AXUIElement {
+    func element(_ id: String) throws -> AXUIElement {
         guard let element = elementsByID[id] else { throw Failure.unknownElement(id) }
         return element
     }
 
-    private func label(of id: String) -> String {
+    func label(of id: String) -> String {
         let label = lastSummary?.elements.first { $0.id == id }?.label ?? ""
         return label.isEmpty ? id : "\u{201C}\(label)\u{201D}"
     }
 
-    private func targetName(_ target: ActionTarget) -> String {
+    func targetName(_ target: ActionTarget) -> String {
         switch target {
         case .element(let id): label(of: id)
         case .point(_, let label?): "\u{201C}\(label)\u{201D}"
@@ -281,13 +316,13 @@ actor ComputerController {
     }
 
     /// An element's centre, or a point snapped onto the control its label names.
-    private func point(for target: ActionTarget) async throws -> CGPoint {
+    func point(for target: ActionTarget) async throws -> CGPoint {
         switch target {
         case .element(let id):
             guard let frame = Self.frame(try element(id)) else { throw Failure.unknownElement(id) }
             return CGPoint(x: frame.midX, y: frame.midY)
         case .point(let point, let label?):
-            guard let app = Self.frontApplication() else { return point }
+            guard let app = targetApplication() else { return point }
             let candidates = AccessibilityElementLocator.candidates(in: PointSnapper.accessibilitySearchRect(around: point),
                                                                     processID: app.processIdentifier, hitTestPoint: point)
             return PointSnapper.snap(rawPoint: point, label: label, candidates: candidates).snappedPoint
@@ -310,7 +345,8 @@ actor ComputerController {
     private func isMet(_ condition: WaitCondition) async throws -> Bool {
         switch condition {
         case .appFrontmost(let name):
-            guard let app = Self.frontApplication() else { return false }
+            // In the background the app never comes to the front: "running" is enough.
+            guard let app = isBackground ? targetApplication() : Self.frontApplication() else { return false }
             let query = name.lowercased()
             return app.localizedName?.lowercased() == query || app.bundleIdentifier?.lowercased() == query
         case .windowTitled(let title):
@@ -335,21 +371,21 @@ actor ComputerController {
         } ?? front
     }
 
-    private static func press(_ element: AXUIElement) -> Bool {
+    static func press(_ element: AXUIElement) -> Bool {
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success, let actions = names as? [String], actions.contains("AXPress") else { return false }
         return AXUIElementPerformAction(element, "AXPress" as CFString) == .success
     }
 
-    private static func isSecure(_ element: AXUIElement) -> Bool {
+    static func isSecure(_ element: AXUIElement) -> Bool {
         string(element, "AXRole") == "AXSecureTextField" || string(element, "AXSubrole") == "AXSecureTextField"
     }
 
-    private static func focusedElementIsSecure() -> Bool {
-        guard let app = frontApplication() else { return false }
+    private func focusedElementIsSecure() -> Bool {
+        guard let app = targetApplication() else { return false }
         let application = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(application, 0.2)
-        return element(application, "AXFocusedUIElement").map(isSecure) ?? false
+        return Self.element(application, "AXFocusedUIElement").map(Self.isSecure) ?? false
     }
 
     static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
@@ -380,7 +416,7 @@ actor ComputerController {
         return CGRect(origin: point, size: extent)
     }
 
-    private static func axValue<Value>(_ object: AnyObject, _: Value.Type, _ type: AXValueType) -> Value? {
+    static func axValue<Value>(_ object: AnyObject, _: Value.Type, _ type: AXValueType) -> Value? {
         guard CFGetTypeID(object) == AXValueGetTypeID() else { return nil }
         let value = object as! AXValue
         guard AXValueGetType(value) == type else { return nil }
@@ -400,7 +436,7 @@ actor ComputerController {
         event.post(tap: .cghidEventTap)
     }
 
-    private static var source: CGEventSource? { CGEventSource(stateID: .hidSystemState) }
+    static var source: CGEventSource? { CGEventSource(stateID: .hidSystemState) }
 
     static func postClick(at point: CGPoint, button: MouseButton, count: Int) {
         let (down, up, mouseButton): (CGEventType, CGEventType, CGMouseButton) =
@@ -495,8 +531,8 @@ actor ComputerController {
 
     /// Text in the given app's window (ScreenCaptureKit, then Vision), with
     /// credential-looking text redacted.
-    static func recognizeText(inWindowOf processID: pid_t, frame: CGRect) async throws -> [String] {
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+    static func recognizeText(inWindowOf processID: pid_t, frame: CGRect, onScreenOnly: Bool = true) async throws -> [String] {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenOnly)
         guard let window = content.windows.first(where: {
             $0.owningApplication?.processID == processID && $0.windowLayer == 0 && abs($0.frame.minX - frame.minX) < 4 && abs($0.frame.width - frame.width) < 4
         }) ?? content.windows.first(where: { $0.owningApplication?.processID == processID && $0.windowLayer == 0 && $0.isOnScreen }) else { return [] }

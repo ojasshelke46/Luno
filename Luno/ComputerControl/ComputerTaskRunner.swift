@@ -76,7 +76,11 @@ final class ComputerTaskRunner: ObservableObject {
     }
     var isActive: Bool { status != .idle }
 
-    let session: ComputerSession
+    /// What this task drives: a background tab or window, or (borrow mode) the real cursor.
+    var session: any ComputerSurface
+    /// The kill switch (real mouse and keys stop the task) only matters while
+    /// the real cursor is borrowed; background engines leave the user alone.
+    private var usesKillSwitch: Bool { session.engine == .borrow }
     let killSwitch = KillSwitchMonitor()
     /// One planning call (the brain router with failover).
     var plan: (LunoBrainRequest) async throws -> (text: String, providerName: String)
@@ -99,7 +103,7 @@ final class ComputerTaskRunner: ObservableObject {
     private var timedOut = false
     private var answerContinuation: CheckedContinuation<String?, Never>?
 
-    init(session: ComputerSession, plan: @escaping (LunoBrainRequest) async throws -> (text: String, providerName: String)) {
+    init(session: any ComputerSurface, plan: @escaping (LunoBrainRequest) async throws -> (text: String, providerName: String)) {
         self.session = session
         self.plan = plan
         killSwitch.onTrigger = { [weak self] reason in
@@ -166,7 +170,7 @@ final class ComputerTaskRunner: ObservableObject {
             status = .confirming(activity)
             killSwitch.stop()
             let approved = await confirm(Confirmation(goal: goal, action: action, card: card, activity: activity, screen: screen))
-            if !Task.isCancelled { killSwitch.start() }
+            if !Task.isCancelled, usesKillSwitch { killSwitch.start() }
             return approved
         }
         pendingCard = card
@@ -213,7 +217,7 @@ final class ComputerTaskRunner: ObservableObject {
         }
         let answer: String? = Task.isCancelled ? nil : await withCheckedContinuation { continuation in answerContinuation = continuation }
         timer.cancel()
-        if !Task.isCancelled, answer != nil { killSwitch.start() }
+        if !Task.isCancelled, answer != nil, usesKillSwitch { killSwitch.start() }
         return answer
     }
 
@@ -240,8 +244,8 @@ final class ComputerTaskRunner: ObservableObject {
         var outcome: Report.Outcome = .stepLimit
         var closing = ""
         var warnedAboutScreenInstructions = false
-        onMark(.computerTaskStarted, "\(lane.rawValue) lane · up to \(maximum) steps")
-        killSwitch.start()
+        onMark(.computerTaskStarted, "\(lane.rawValue) lane · up to \(maximum) steps · \(session.engine.displayName)")
+        if usesKillSwitch { killSwitch.start() }
 
         // The demo case has a fixed, fast route; anything unexpected falls through to the planner.
         var finishedByFlow = false
@@ -371,7 +375,7 @@ final class ComputerTaskRunner: ObservableObject {
                 }
                 let number = history.count + 1
                 status = .running(step: number, activity: reply.activity)
-                if let point = Self.point(of: action, on: screen) { cursorPoint = point }
+                if let point = session.ghostPoint(for: action, on: screen) { cursorPoint = point }
                 let acted = ContinuousClock.now
                 let step = await session.perform(action, screenshot: false)
                 onMark(.computerStepActed, "step \(number) · \(step.result.summary) · \(Self.milliseconds(ContinuousClock.now - acted)) ms")

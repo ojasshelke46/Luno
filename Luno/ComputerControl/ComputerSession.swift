@@ -24,7 +24,9 @@ final class ComputerSession {
     let systemControls = SystemControls()
     /// How long the UI gets to react before the after-screenshot.
     var settleDelay: Duration = .milliseconds(350)
-    var captureScreens: () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
+    var screenCapturer: () async throws -> [CompanionScreenCapture] = CompanionScreenCaptureUtility.captureAllScreensAsJPEG
+
+    func captureScreens() async throws -> [CompanionScreenCapture] { try await screenCapturer() }
 
     func perform(_ action: ComputerAction, screenshot: Bool = true) async -> ComputerStep {
         let result: ComputerActionResult
@@ -47,7 +49,7 @@ final class ComputerSession {
         var screenshots: [CompanionScreenCapture] = []
         if screenshot {
             try? await Task.sleep(for: settleDelay)
-            screenshots = (try? await captureScreens()) ?? []
+            screenshots = (try? await screenCapturer()) ?? []
         }
         return ComputerStep(action: action, result: result, screenshots: screenshots)
     }
