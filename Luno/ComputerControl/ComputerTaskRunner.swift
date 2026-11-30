@@ -55,7 +55,9 @@ final class ComputerTaskRunner: ObservableObject {
         let screen: ScreenSummary?
     }
 
-    @Published private(set) var status: Status = .idle
+    @Published private(set) var status: Status = .idle {
+        didSet { if status != oldValue { LunoLog.note(LunoLog.controller, "controller", "task status → \(status)") } }
+    }
     /// Where Luno last acted (global CG point), for the driving cursor.
     @Published private(set) var cursorPoint: CGPoint?
     /// The confirm card waiting for a click or a spoken yes.
@@ -100,7 +102,10 @@ final class ComputerTaskRunner: ObservableObject {
     init(session: ComputerSession, plan: @escaping (LunoBrainRequest) async throws -> (text: String, providerName: String)) {
         self.session = session
         self.plan = plan
-        killSwitch.onTrigger = { [weak self] reason in self?.stop(reason) }
+        killSwitch.onTrigger = { [weak self] reason in
+            LunoLog.note(LunoLog.controller, "controller", "kill switch fired: \(reason.rawValue)")
+            self?.stop(reason)
+        }
     }
 
     // MARK: Control

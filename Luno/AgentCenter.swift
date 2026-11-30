@@ -178,6 +178,8 @@ final class AgentCenter: ObservableObject {
             let instructions = AgentInstructions.developerInstructions(jobFolder: folder)
                 + AgentInstructions.capabilities(connectedApps: config["mcp_servers"].flatMap { ($0 as? [String: Any])?["luno_apps"] } == nil ? [] : connectedAppNames(),
                                                  browserConnected: browser?.isConnected == true)
+            let toolNames = (AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : [])).compactMap { $0["name"] as? String }
+            LunoLog.note(LunoLog.tools, "tools", "agent thread · sandbox workspace-write · approval on-request · network off · tools: \(toolNames.joined(separator: ", "))")
             let started = try await server.request("thread/start", [
                 "modelProvider": "openai", "cwd": folder.path, "sandbox": "workspace-write", "approvalPolicy": "on-request",
                 "developerInstructions": instructions, "ephemeral": true, "config": config,

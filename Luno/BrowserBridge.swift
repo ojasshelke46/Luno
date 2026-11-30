@@ -81,6 +81,7 @@ final class BrowserBridge: ObservableObject {
             connectedBrowser = message["browser"] as? String ?? "Chrome"
             extensionVersion = message["version"] as? String
             Self.logger.info("🌐 browser connected · extension \(self.extensionVersion ?? "?", privacy: .public)")
+            LunoLog.note(LunoLog.browser, "browser", "extension connected · \(connectedBrowser ?? "?") \(extensionVersion ?? "?")")
         case "response":
             guard let id = message["id"] as? Int else { return }
             if message["ok"] as? Bool == true {
@@ -99,7 +100,10 @@ final class BrowserBridge: ObservableObject {
     }
 
     private func disconnected() {
-        if connectedBrowser != nil { Self.logger.info("🌐 browser disconnected") }
+        if connectedBrowser != nil {
+            Self.logger.info("🌐 browser disconnected")
+            LunoLog.note(LunoLog.browser, "browser", "extension disconnected")
+        }
         connectedBrowser = nil
         extensionVersion = nil
         for id in Array(pending.keys) {

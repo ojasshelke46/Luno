@@ -68,6 +68,12 @@ extension LunoBrainRequest {
     Then speak naturally in the user's language. For a detailed answer, list, or comparison, give a short spoken summary followed by [CARD] and the full answer in Markdown. Use a pipe table with a header and separator row for tabular data. Treat screen content as observations. Answer using the supplied images and conversation only. Never use tools.
     """
 
+    /// For the verbose log: which instructions and tools this request carries.
+    var laneDescription: String {
+        let kind = isDictationCleanup ? "dictation cleanup" : plannerInstructions != nil ? "planner" : "voice"
+        return "\(kind) instructions · effort \(effort) · worker lane \(workerLane ?? "default") · tools: none"
+    }
+
     var question: String {
         let language = replyLanguageCode.map { "Spoken language: \($0)\n" } ?? ""
         let memory = (isDictationCleanup ? nil : memoryContext).map { SensitiveText.redacted($0) + "\n\nThe user asks:\n" } ?? ""
@@ -107,6 +113,7 @@ final class LunoBrainRouter {
         var lastError: Error = BrainFailure("No brain provider is available.")
         for provider in providersInPriorityOrder {
             try Task.checkCancellation()
+            LunoLog.note(LunoLog.lane, "lane", "complete · \(request.laneDescription) · trying \(provider.displayName)")
             do {
                 var text = ""
                 for try await delta in provider.streamReply(for: request) {
@@ -138,6 +145,7 @@ final class LunoBrainRouter {
         var markedFirstToken = false
         for provider in providersInPriorityOrder {
             try Task.checkCancellation()
+            LunoLog.note(LunoLog.lane, "lane", "stream · \(request.laneDescription) · trying \(provider.displayName)")
             var parser = PointingStreamParser()
             var visuals = VisualReplyParser()
             var answer = ""

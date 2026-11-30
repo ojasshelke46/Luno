@@ -174,6 +174,7 @@ final class CodexAppServer {
     private func write(_ message: Object) throws {
         guard let input, let child else { throw BrainFailure("Codex disconnected") }
         var bytes = try JSONSerialization.data(withJSONObject: message)
+        LunoLog.rpc("→", message, bytes: bytes.count)
         bytes.append(10)
         let frame = bytes
         writer.async { [weak self] in
@@ -187,6 +188,7 @@ final class CodexAppServer {
 
     private func receive(_ frame: Data) {
         guard let message = try? JSONSerialization.jsonObject(with: frame) as? Object else { return }
+        LunoLog.rpc("←", message, bytes: frame.count)
         if let method = message["method"] as? String {
             if let rawID = message["id"] {
                 if configuration.acceptsServerRequests, let id = RequestID(rawID), let onServerRequest {

@@ -661,8 +661,10 @@ final class CompanionManager: ObservableObject {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
-        if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { return }
-        if attachment == .none, routeComputerTask(question, source: .typed, chatID: chatID) { return }
+        let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "typed → \(decision)", detail: question) }
+        if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { route("system command"); return }
+        if attachment == .none, routeComputerTask(question, source: .typed, chatID: chatID) { route("computer task (planner)"); return }
+        route("brain, voice lane (no tools)")
         var prompt = question
         if case .file(let url) = attachment {
             let contents = (try? String(contentsOf: url, encoding: .utf8)).map { String($0.prefix(20_000)) }
@@ -793,11 +795,13 @@ final class CompanionManager: ObservableObject {
                                 self.voiceState = .idle
                                 return
                             }
-                            if self.routeMemoryCommand(finalTranscript) { return }
-                            if self.routeSystemCommand(finalTranscript, source: .voice) { return }
-                            if self.routeAgentTranscript(finalTranscript, screens: screens) { return }
-                            if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { return }
-                            if self.routeComputerTask(finalTranscript, source: .voice) { return }
+                            let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "voice → \(decision)", detail: finalTranscript) }
+                            if self.routeMemoryCommand(finalTranscript) { route("memory command"); return }
+                            if self.routeSystemCommand(finalTranscript, source: .voice) { route("system command"); return }
+                            if self.routeAgentTranscript(finalTranscript, screens: screens) { route("agent job (slow lane, tools)"); return }
+                            if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { route("walkthrough"); return }
+                            if self.routeComputerTask(finalTranscript, source: .voice) { route("computer task (planner)"); return }
+                            route("brain, voice lane (no tools)")
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                         } else if let destination {
                             queueDictation(finalTranscript, destination: destination, clean: shouldClean, timer: turnTimer)
