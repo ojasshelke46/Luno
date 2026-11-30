@@ -729,6 +729,13 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - "I type in Notes" during the run. macOS won't let a test bring its own window in front, and the harness never types into real apps. The input-stream check (0 Luno events) covers it.
 - **Before trying it in Chrome:** reload the Luno extension (now 1.1.0, with the `debugger` and `tabGroups` permissions) in `chrome://extensions`.
 
+### Prompt 12F: draw anywhere on screen (2026-11-30)
+
+- **Diagnosis** ([docs/bugs/draw-only-on-elements.md](bugs/draw-only-on-elements.md)): the voice prompt said to draw only on "visible controls", so a flat image had nothing to mark.
+- **Fix:** drawing is separate from pointing (ink on any pixel, no Accessibility). New shapes, colours and options. Marks are grounded by OCR or a zoomed precision pass and follow their window. Teaching mode reveals each step as its sentence plays; "next", "again", "slower", "clear" and "explain this part" work afterwards. The capability block and refusal guard know drawing works everywhere.
+- **Tests:** `scripts/test-draw-anywhere.sh` 26/26, live run passed, `DrawAnywhereTests` 95/95. Pixel error is in `docs/ojt-report-data.md`. `test-brain-pipeline.sh --drawing`, `test-walkthrough.sh`, `test-tts-pipeline.sh` (its file list now includes `LunoLog.swift`, missing since 12E), `IntentRouterTests`, `TaskSchedulerTests` and `CircleGestureTests` still pass, and the Xcode build succeeds.
+- **Not tested:** two displays, window title and scroll changes (need Screen Recording for the terminal), and the reveal timing with the real Sarvam voice.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -40,3 +40,8 @@ The prompt taught the model that drawing means pointing at controls. Images, PDF
 - **Anchoring:** drawings follow their window and fade with a "redraw?" when the content changes.
 - **Capability block:** says drawing works everywhere, with no element needed.
 - **Refusal guard:** catches "only draw on buttons / no controls to mark" and retries with drawing forced.
+
+## Result
+
+- The original request ("can you explain this photo with drawing feature?") on an image now draws. If a reply still says there is nothing to mark, it is held back and asked again with drawing forced (tested).
+- Numbers and what wasn't tested are in `docs/ojt-report-data.md`, under Prompt 12F.

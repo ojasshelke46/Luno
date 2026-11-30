@@ -12,6 +12,8 @@ final class LunoSpeechOutput {
     private var onFinished: (() -> Void)?
     private var textFinished = false
     private var pace: Double = 1
+    /// Test harnesses time real system speech without making a sound.
+    var systemVoiceVolume: Float = 1
 
     init(sarvam: SarvamTTSPlayer) {
         self.sarvam = sarvam
@@ -56,7 +58,7 @@ final class LunoSpeechOutput {
     func enqueue(_ sentence: String, onStart: (() -> Void)? = nil) {
         guard isSpeaking else { return }
         if usingSystem {
-            system.enqueue(sentence, languageCode: languageCode, pace: pace, onStart: onStart)
+            system.enqueue(sentence, languageCode: languageCode, pace: pace, volume: systemVoiceVolume, onStart: onStart)
         } else {
             sarvam.enqueueSentence(sentence, onStart: onStart)
         }
@@ -107,10 +109,12 @@ private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelega
         synthesizer.delegate = self
     }
 
-    func enqueue(_ sentence: String, languageCode: String?, pace: Double = 1, onStart: (() -> Void)? = nil) {
+    func enqueue(_ sentence: String, languageCode: String?, pace: Double = 1, volume: Float = 1, onStart: (() -> Void)? = nil) {
         let utterance = AVSpeechUtterance(string: sentence)
+        utterance.volume = volume
         if let languageCode { utterance.voice = AVSpeechSynthesisVoice(language: languageCode) }
-        if pace != 1 { utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(pace) }
+        // The synthesizer's rate scale is far from linear: squaring makes 0.75 clearly slower.
+        if pace != 1 { utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(pace * pace) }
         queued[ObjectIdentifier(utterance)] = (utterance, onStart)
         synthesizer.speak(utterance)
     }

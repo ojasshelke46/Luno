@@ -78,3 +78,40 @@ _Generated 2026-11-30 by `scripts/test-12e.sh`. Stub brain, headless Chrome for 
 | `scheduler` | 18 | 0 | 54 |
 | `circle` | 13 | 0 | 68 |
 | `agents` | 7 | 0 | 63 |
+
+## Prompt 12F: draw anywhere on screen
+
+Run with `scripts/test-draw-anywhere.sh` (stub brain) and `scripts/test-draw-anywhere.sh --live` (the signed-in ChatGPT plan), on a 1512×982-point Retina display (2×), 30 Nov 2026. The pictures are drawn by the test (an NCERT-style resonance page, a bar chart, a real PDF page in a viewer, a paused video frame and an empty desktop). None has anything clickable in it.
+
+### What was checked
+
+| Check | Result |
+|---|---|
+| Draws on a flat image, a chart, a PDF page, a paused video and an empty desktop | 5/5 (stub and live) |
+| NCERT explanation in 4 steps: each step appears when its sentence starts playing (real system voice, muted) | steps at 0.31 s, 5.30 s, 8.35 s and 11.77 s; 0 marks shown early; earlier steps dimmed |
+| "Only buttons / no controls to mark" reply | held back, never spoken or saved, retried with drawing forced, drew |
+| "Again", "slower" (4.57 s vs 3.53 s), "next", "explain this part", "clear" | 5/5 |
+| Drawings follow another app's window as it moves (120, 80 points) | moved exactly 120, 80 |
+| The window under a drawing closes | drawing faded, "Redraw?" offered |
+| Unit tests: format, Retina and multi-display maps, OCR matching, commands, refusals | 95/95 |
+| Harness checks | 26/26 (stub), all live checks passed |
+
+### Pixel error, before and after grounding
+
+Error is the distance from where a mark should be, in points (×2 for Retina pixels).
+
+| Run | Marks measured | Before grounding | After grounding | Worst after |
+|---|---|---|---|---|
+| Stub brain: first guesses moved 12–27 pt on purpose; precision answers are the true spot inside the crop | 9 | 17.9 pt (36 px) | 1.1 pt (2 px) | 3.4 pt (7 px) |
+| Live ChatGPT | 7 | 1.0 pt (2 px) | 1.5 pt (3 px) | 5.2 pt (10 px) |
+
+What this shows:
+- With the stub, grounding (6 marks by on-device OCR, 3 by the zoomed precision pass) brings every mark within 10 px. This tests Luno's own chain (OCR, Retina crops, every coordinate map), not a model's eyesight.
+- On these clean, high-contrast pictures, ChatGPT's first guesses were already within about 1 pt. Grounding helped where the target was large (the tallest bar: 2.2 → 0.4 pt). It moved some underlines by 2–3 pt, partly because OCR's text box is a little larger than the glyph box used as truth.
+- Not measured: real photos, blurry screenshots, handwriting or crowded diagrams, where first guesses are likely to be worse.
+
+### Not tested here
+
+- Two displays: only one is connected. The multi-display maps (offset and negative origins) are unit tested.
+- Title changes and scrolling under a drawing: this terminal has no Screen Recording permission, so macOS hides other apps' window titles from it. The window-closing path was tested instead.
+- Sarvam voice timing: the reveal was timed with the system voice. The Sarvam path uses the same per-sentence callback and passes the speech pipeline test.

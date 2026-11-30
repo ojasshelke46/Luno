@@ -71,7 +71,12 @@ lines += [f"| `{r[0]}` | {r[1]} | {r[2]} | {r[3]} |" for r in rows]
 section = "\n".join(lines) + "\n"
 report = pathlib.Path("docs/ojt-report-data.md")
 text = report.read_text() if report.exists() else "# OJT report data\n"
-text = re.sub(r"\n## Prompt 12E:.*", "", text, flags=re.S).rstrip() + "\n\n" + section
+# Replace only the 12E section (up to the next prompt's section), in place.
+pattern = re.compile(r"\n## Prompt 12E:.*?(?=\n## Prompt |\Z)", re.S)
+if pattern.search(text):
+    text = pattern.sub(lambda _: "\n" + section.rstrip() + "\n", text, count=1)
+else:
+    text = text.rstrip() + "\n\n" + section
 report.write_text(text)
 print("wrote the Prompt 12E section of docs/ojt-report-data.md")
 PY

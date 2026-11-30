@@ -985,7 +985,10 @@ final class CompanionManager: ObservableObject {
         currentTurnPointedTarget = nil
         speechOutput.stopSpeaking()
 
+        // A turn started without a press (typed, a harness) still owns a timer:
+        // late speech and grounding callbacks check it to know they're current.
         let turnTimer = currentTurnTimer ?? LunoTurnTimer()
+        currentTurnTimer = turnTimer
 
         var firstAudioMarked = false
         func beginSpeech() {

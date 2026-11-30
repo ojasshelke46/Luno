@@ -72,22 +72,58 @@ final class DrawingGrounder {
         text.lowercased().split { !($0.isLetter || $0.isNumber || "+−-()".contains($0)) }.map(String.init).filter { !$0.isEmpty }
     }
 
-    /// The OCR box that a mark's target names, near the mark.
+    nonisolated static let stopWords: Set<String> = ["the", "a", "an", "in", "of", "on", "at", "to", "and", "or", "between", "with", "for", "its",
+                                                     "this", "that", "is", "from", "near", "into", "by"]
+
+    /// The words of a target that say what it is ("bond between N+ and the ring" → bond, n+, ring).
+    nonisolated static func meaningfulTokens(_ target: String) -> Set<String> {
+        Set(tokens(target).filter { ($0.count >= 2 || "+−-".contains($0)) && !stopWords.contains($0) })
+    }
+
+    /// The OCR box that a mark's target names, near the mark. At least half of
+    /// the target's words must be in it: "bond between N+ and the ring" is not the text "N+".
     nonisolated static func match(target: String, near center: CGPoint, in boxes: [OCRBox], radius: CGFloat = 170) -> OCRBox? {
-        let wanted = Set(tokens(target).filter { $0.count >= 2 || "+−-".contains($0) })
+        let wanted = meaningfulTokens(target)
         guard !wanted.isEmpty else { return nil }
-        var best: (box: OCRBox, score: Int, distance: CGFloat)?
+        let needed = max(1, (wanted.count + 1) / 2)
+        // Most named words, then the tightest box (fewest extra words), then the nearest.
+        var best: (box: OCRBox, score: Int, extra: Int, distance: CGFloat)?
         for box in boxes {
-            let have = Set(tokens(box.text))
+            let have = meaningfulTokens(box.text)
             guard !have.isEmpty else { continue }
-            let score = wanted.intersection(have).count
+            // A long target may arrive cut short ("deactiva"): a long word counts if the box has a word starting with it.
+            let score = wanted.filter { word in have.contains(word) || (word.count >= 5 && have.contains { $0.hasPrefix(word) }) }.count
             // The box must be mostly what the target names, not a long line that merely contains it.
-            guard score > 0, have.count <= wanted.count + 2 else { continue }
+            guard score >= needed, have.count <= wanted.count + 2 else { continue }
             let distance = DrawingGeometry.distance(center, CGPoint(x: box.rect.midX, y: box.rect.midY))
             guard distance <= radius else { continue }
-            if best == nil || score > best!.score || (score == best!.score && distance < best!.distance) { best = (box, score, distance) }
+            let extra = have.count - score
+            if let current = best, (current.score, -current.extra, -current.distance) >= (score, -extra, -distance) { continue }
+            best = (box, score, extra, distance)
         }
-        return best?.box
+        return best?.box ?? phrase(wanted, needed: needed, near: center, in: boxes, radius: radius)
+    }
+
+    /// Part of a line ("The nitro group withdraws electrons" in a longer caption):
+    /// the word boxes of one line that the target names, joined.
+    nonisolated static func phrase(_ wanted: Set<String>, needed: Int, near center: CGPoint, in boxes: [OCRBox], radius: CGFloat) -> OCRBox? {
+        guard needed >= 2 else { return nil }
+        let words = boxes.filter { box in
+            let have = meaningfulTokens(box.text)
+            return have.count == 1 && have.contains { token in wanted.contains { $0 == token || ($0.count >= 5 && token.hasPrefix($0)) } }
+                && DrawingGeometry.distance(center, CGPoint(x: box.rect.midX, y: box.rect.midY)) <= radius * 2
+        }
+        var best: OCRBox?
+        var bestCount = 0
+        for anchor in words {
+            let line = words.filter { abs($0.rect.midY - anchor.rect.midY) < anchor.rect.height * 0.6 }
+            let distinct = Set(line.flatMap { meaningfulTokens($0.text) })
+            guard distinct.count >= needed, distinct.count > bestCount else { continue }
+            bestCount = distinct.count
+            let rect = line.dropFirst().reduce(line[0].rect) { $0.union($1.rect) }
+            best = OCRBox(text: line.sorted { $0.rect.minX < $1.rect.minX }.map(\.text).joined(separator: " "), rect: rect)
+        }
+        return best
     }
 
     /// The mark redrawn around (or pointing at) an OCR box.
@@ -147,15 +183,18 @@ final class DrawingGrounder {
     You locate one thing in a cropped, zoomed-in part of a screen. Reply with only JSON: {"x": integer, "y": integer} for the pixel at the centre of the thing named, measured from the top left of this image; or {"x": null, "y": null} if it isn't in the image.
     """
 
-    /// Exact point of `target` near `center` (display-local), or nil.
-    func precisePoint(of target: String, near center: CGPoint, on capture: CompanionScreenCapture) async -> CGPoint? {
+    /// Exact point of `target` near `center` (display-local), or nil. The crop
+    /// grows with the mark (up to 640 points) so a big thing is all in view.
+    func precisePoint(of target: String, near center: CGPoint, extent: CGSize = .zero, on capture: CompanionScreenCapture) async -> CGPoint? {
         guard precisionPassEnabled else { return nil }
-        let crop = DrawingGeometry.cropRect(around: center, side: cropSide, displaySize: capture.displayFrame.size)
+        let side = min(max(cropSide, max(extent.width, extent.height) * 1.3), 640)
+        let crop = DrawingGeometry.cropRect(around: center, side: side, displaySize: capture.displayFrame.size)
         guard let image = try? await regionImage(capture, crop) else { return nil }
         let primaryHeight = NSScreen.screens.first?.frame.height ?? capture.displayFrame.maxY
         let global = CGRect(origin: DrawingGeometry.globalPoint(crop.origin, displayFrame: capture.displayFrame, primaryHeight: primaryHeight), size: crop.size)
         guard let protected = try? PrivacyShield.protect(image, display: global, secureFields: []) else { return nil }
-        let cropCapture = CompanionScreenCapture(protectedImage: protected, label: "screen1 · zoomed crop · \(protected.width)×\(protected.height) pixels",
+        let where_ = "zoomed crop of the screen at \(Int(crop.minX)),\(Int(crop.minY)) points, \(Int(crop.width))×\(Int(crop.height)) points"
+        let cropCapture = CompanionScreenCapture(protectedImage: protected, label: "screen1 · \(where_) · \(protected.width)×\(protected.height) pixels",
                                                  isCursorScreen: false, displayWidthInPoints: Int(crop.width), displayHeightInPoints: Int(crop.height),
                                                  displayFrame: CGRect(origin: .zero, size: crop.size),
                                                  screenshotWidthInPixels: protected.width, screenshotHeightInPixels: protected.height)
@@ -179,9 +218,11 @@ final class DrawingGrounder {
     func ground(_ mark: ScreenMark, on capture: CompanionScreenCapture, boxes: [OCRBox], precision: Bool = true) async -> ScreenMark? {
         guard let target = mark.target else { return nil }
         if let box = Self.match(target: target, near: mark.center, in: boxes) { return Self.snap(mark, to: box) }
-        guard precision, let point = await precisePoint(of: target, near: mark.center, on: capture) else { return nil }
+        let extent = [.circle, .box, .highlight, .underline, .bracket].contains(mark.kind)
+            ? CGSize(width: abs(mark.end.x - mark.start.x), height: abs(mark.end.y - mark.start.y)) : .zero
+        guard precision, let point = await precisePoint(of: target, near: mark.center, extent: extent, on: capture) else { return nil }
         // A "refinement" far from the first guess is more likely a mistake.
-        guard DrawingGeometry.distance(point, mark.center) <= cropSide * 0.75 else { return nil }
+        guard DrawingGeometry.distance(point, mark.center) <= max(cropSide, max(extent.width, extent.height)) * 0.75 else { return nil }
         return Self.moved(mark, to: point)
     }
 

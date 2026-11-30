@@ -566,6 +566,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
+| `scripts/test-draw-anywhere.sh` (`scripts/draw-e2e/`) | | 12F: drawing on an NCERT page, a chart, a real PDF page, a paused video and an empty desktop; OCR and precision grounding with pixel error; teaching reveal timed by the real (muted) system voice; voice commands; the drawing refusal guard; marks following another process's window. `--live` uses the signed-in ChatGPT plan. |
+| `LunoTests/DrawAnywhereTests.swift` | ~210 | Drawing format, Retina and multi-display maps, OCR matching, commands, drawing refusals. |
 | `scripts/test-12e.sh`, `scripts/record-ghost-demo.sh` | | 12E acceptance: every 12E suite plus `acceptance-e2e` (search, PDF, WhatsApp twice, three tasks at once, Escape twice); writes the 12E section of `docs/ojt-report-data.md`. The demo recording needs Screen Recording for Terminal. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |

@@ -48,7 +48,8 @@ else:
 # Keep the sections other scripts write (scripts/test-12e.sh).
 import re
 previous = open("docs/ojt-report-data.md").read() if os.path.exists("docs/ojt-report-data.md") else ""
-kept = re.search(r"\n## Prompt 12E:.*", previous, re.S)
+# Keep every prompt's own section (12E, 12F, …) that its test script wrote.
+kept = re.search(r"\n## Prompt \d+[A-Z]?:.*", previous, re.S)
 open("docs/ojt-report-data.md", "w").write("\n".join(lines).rstrip() + "\n" + (kept.group(0) if kept else ""))
 print("\n".join(lines[-14:]))
 PY
