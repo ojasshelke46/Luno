@@ -1,0 +1,231 @@
+//
+//  CompanionManager+Intents.swift
+//  Luno
+//
+//  Routes every voice and typed request by intent: answers and pointing stay
+//  on the voice lane, everything else goes to a lane with tools. Also runs
+//  the voice lane's quick [DO:] actions, resolves "him" from the chat, and
+//  turns a refusal Luno doesn't mean into a retry on the tool lane.
+//
+
+import AppKit
+import Foundation
+
+extension CompanionManager {
+    /// Live sources for the capability registry (called once at start).
+    func configureCapabilities() {
+        capabilities.sources.browserName = { [weak self] in self?.browserBridge.connectedBrowser }
+        capabilities.sources.tabCount = { [weak self] in
+            self?.refreshTabCountIfStale()
+            return self?.cachedTabCount
+        }
+        capabilities.sources.connectedApps = { [weak self] in self?.connections?.connectedApps.map(\.name) ?? [] }
+        capabilities.sources.brains = { [weak self] in
+            guard let self else { return [] }
+            let signedIn: Bool = { if case .signedIn = self.authManager.state { return true } else { return false } }()
+            return providerOrder.map { provider in
+                switch provider {
+                case .codex: (provider.rawValue, codexProvider.accountStatus == "ChatGPT connected")
+                case .bedrock, .gemini: (provider.rawValue, signedIn)
+                }
+            }
+        }
+        agents.capabilityBlock = { [weak self] in self?.capabilities.promptBlock() }
+    }
+
+    private func refreshTabCountIfStale() {
+        guard browserBridge.isConnected, Date().timeIntervalSince(tabCountRefreshed) > 20 else {
+            if !browserBridge.isConnected { cachedTabCount = nil }
+            return
+        }
+        tabCountRefreshed = Date()
+        Task { [weak self] in
+            guard let self, let reply = try? await browserBridge.send("tabs.list", timeout: .seconds(3)) else { return }
+            cachedTabCount = (reply["tabs"] as? [Any])?.count
+        }
+    }
+
+    // MARK: Referents
+
+    func referents(for chatID: String?) -> ConversationReferents {
+        referentsByChat[chatID ?? chatStore?.currentChatID ?? ""] ?? referentsByChat[""] ?? ConversationReferents()
+    }
+
+    func updateReferents(for chatID: String?, _ change: (inout ConversationReferents) -> Void) {
+        var current = referents(for: chatID)
+        change(&current)
+        referentsByChat[chatID ?? chatStore?.currentChatID ?? ""] = current
+        referentsByChat[""] = current
+    }
+
+    // MARK: Routing
+
+    /// True when a lane with tools took the request. `forcedIntent` comes from
+    /// the refusal guard (it skips classification and never escalates again).
+    @discardableResult
+    func routeIntent(_ transcript: String, source: ChatMessage.Source, chatID: String? = nil,
+                     screens: Task<[CompanionScreenCapture], Error>? = nil, forcedIntent: Intent? = nil) -> Bool {
+        // A message for a follow-up that had none ("send another to him" → "What should I say?").
+        if forcedIntent == nil, let contact = pendingMessageRecipient {
+            pendingMessageRecipient = nil
+            let intent = IntentRouter.classify(transcript)
+            if intent == .answer || intent == .message {
+                let text = transcript.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'“”"))
+                return startComputerTask("send \(contact.handle ?? contact.name) \"\(text)\" on \(contact.app)", source: source, chatID: chatID)
+            }
+        }
+        let referents = referents(for: chatID)
+        let resolved = referents.resolve(transcript)
+        let intent = forcedIntent ?? IntentRouter.classify(resolved)
+        LunoLog.note(LunoLog.router, "router", "intent \(intent.name)\(resolved == transcript ? "" : " (resolved a pronoun)")\(forcedIntent == nil ? "" : " · forced by the refusal guard")", detail: resolved)
+        guard intent.needsTools, intent != .circleQuery else { return false }
+        if intent == .systemSetting { return routeSystemCommand(resolved, source: source, chatID: chatID) }
+
+        captureTask?.cancel()
+        captureTask = nil
+        voiceState = .idle
+        if let blocker = capabilities.blocker(for: intent) {
+            speakWhenFree("I can't do that right now: \(blocker).")
+            return true
+        }
+        if let toolLaneObserver {
+            toolLaneObserver(intent, resolved)
+            return true
+        }
+        switch intent {
+        case .message:
+            if WhatsAppRequest.parse(resolved) != nil { return startComputerTask(resolved, source: source, chatID: chatID) }
+            if let contact = referents.contact, resolved != transcript {
+                // "Send another to him": who is known, what isn't.
+                pendingMessageRecipient = contact
+                speakWhenFree("What should I send \(contact.name)?")
+                return true
+            }
+            return startComputerTask(resolved, source: source, chatID: chatID)
+        case .appTask:
+            return startComputerTask(resolved, source: source, chatID: chatID)
+        case .makeFile(let format):
+            return startFileTask(resolved, format: format, source: source, chatID: chatID)
+        case .browserTask:
+            return startBrowserTask(resolved, source: source, chatID: chatID)
+        case .job:
+            agents.start(task: resolved)
+            speakWhenFree("On it. I'll work on that in the background.")
+            return true
+        case .answer, .point, .systemSetting, .circleQuery:
+            return false
+        }
+    }
+
+    /// A computer task (planner or the WhatsApp flow), whatever the trigger words.
+    @discardableResult
+    func startComputerTask(_ goal: String, source: ChatMessage.Source, chatID: String?) -> Bool {
+        guard AXIsProcessTrusted() else {
+            speakWhenFree("To do that I need Accessibility access. Turn on Luno in System Settings, Privacy and Security, Accessibility.")
+            return true
+        }
+        guard !computerTasks.isActive else {
+            speakWhenFree("I'm still working on the last task. Press Escape to stop it.")
+            return true
+        }
+        computerTaskOrigin = (goal, source, chatID, currentTurnTimer)
+        guard NSRunningApplication.current.isActive else {
+            computerTasks.start(goal: goal)
+            return true
+        }
+        NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
+        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
+        NSApp.deactivate()
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            computerTasks.start(goal: goal)
+        }
+        return true
+    }
+
+    /// Files: a background job that writes and renders the file.
+    func startFileTask(_ request: String, format: FileFormat, source: ChatMessage.Source, chatID: String?) -> Bool {
+        agents.start(task: request + "\n\nDeliver a \(format.displayName) (.\(format.fileExtension)). Save it on the user's Desktop unless they named another folder.")
+        speakWhenFree("On it. I'll make the \(format.displayName) and tell you when it's ready.")
+        return true
+    }
+
+    /// The web: a background job with the browser tools and web search.
+    func startBrowserTask(_ request: String, source: ChatMessage.Source, chatID: String?) -> Bool {
+        agents.start(task: request + "\n\nWork in background tabs; never switch the user's tab or window. Finish with a short summary of what you found.")
+        speakWhenFree("On it. I'll do that in the background.")
+        return true
+    }
+
+    // MARK: Quick actions from the voice lane
+
+    func runQuickAction(_ action: QuickAction) {
+        LunoLog.note(LunoLog.tools, "tools", "quick action \(action.kind.rawValue)", detail: action.value)
+        switch action.kind {
+        case .openURL:
+            if let url = URL(string: action.value) { NSWorkspace.shared.open(url) }
+        case .openApp:
+            // Opens it (in front: the user asked for it by voice).
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: action.value)
+                ?? AppLocator.url(forName: action.value) {
+                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+            }
+        case .system:
+            if let command = SystemCommandParser.parse(action.value) {
+                Task { _ = await systemControls.perform(command) }
+            }
+        case .search:
+            _ = startBrowserTask("Search the web for: \(action.value)", source: .voice, chatID: nil)
+        }
+    }
+
+    // MARK: Refusal guard
+
+    /// The voice lane said "I can't" to something Luno can do: retry once on
+    /// the tool lane with tools forced, or say the real reason.
+    func escalateRefusal(_ transcript: String, source: ChatMessage.Source, chatID: String?) {
+        let classified = IntentRouter.classify(referents(for: chatID).resolve(transcript))
+        let forced = classified.needsTools && classified != .circleQuery ? classified : IntentRouter.forcedToolIntent(transcript)
+        LunoLog.note(LunoLog.router, "router", "refusal guard: held back a refusal, retrying as \(forced.name)", detail: transcript)
+        if let blocker = capabilities.blocker(for: forced) {
+            speakWhenFree("I can't do that right now: \(blocker).")
+            return
+        }
+        if !routeIntent(transcript, source: source, chatID: chatID, forcedIntent: forced) {
+            speakWhenFree("I couldn't start that. The request didn't match any of my tools, so try saying what app or site to use.")
+        }
+    }
+}
+
+extension IntentRouter {
+    /// The best tool lane for a request the voice lane refused.
+    static func forcedToolIntent(_ transcript: String) -> Intent {
+        if let format = fileFormat(in: transcript) { return .makeFile(format) }
+        let all = Set(content(transcript))
+        if !all.isDisjoint(with: messageWords) { return .message }
+        if !all.isDisjoint(with: browserWords) || !all.isDisjoint(with: ["weather", "score", "news", "price", "stock", "latest", "today", "live", "current"]) {
+            return .browserTask
+        }
+        if let first = content(transcript).first, appVerbs.contains(first) { return .appTask }
+        return .job
+    }
+}
+
+/// Finds an installed app by its name ("Spotify", "VS Code").
+nonisolated enum AppLocator {
+    static let aliases = ["vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "chrome": "Google Chrome", "settings": "System Settings",
+                          "whatsapp": "WhatsApp", "music": "Music", "notes": "Notes", "finder": "Finder", "mail": "Mail", "messages": "Messages"]
+
+    static func url(forName rawName: String) -> URL? {
+        let name = aliases[rawName.lowercased()] ?? rawName
+        let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
+                       FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path, "/System/Library/CoreServices"]
+        for folder in folders {
+            let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name + ".app")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        // Case-insensitive match in /Applications.
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []
+        return entries.first { $0.lowercased() == name.lowercased() + ".app" }.map { URL(fileURLWithPath: "/Applications").appendingPathComponent($0) }
+    }
+}

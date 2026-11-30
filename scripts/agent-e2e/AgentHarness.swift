@@ -35,8 +35,10 @@ struct AgentHarness {
         }
         try await waitUntil("the laptop job starts", seconds: 5) { center.jobs.count == 1 }
         if !live {
+            center.approvalTimeout = .seconds(2)
             center.start(task: "delete files older than a year from my Downloads folder")
             center.start(task: "keep watching prices for a week")
+            center.start(task: "unattended: tidy my hosts file")
         }
         try await waitUntil("the HUD appears", seconds: 5) {
             NSApp.windows.contains { $0 is AgentHUDPanel && $0.isVisible }
@@ -44,6 +46,7 @@ struct AgentHarness {
         print("PASS  \(center.jobs.count) job(s) running at once; HUD visible")
 
         var answered: Set<String> = []
+        var sawApprovalCard = false
         var stopped = false
         var sawPlan = false
         let deadline = ContinuousClock.now + .seconds(live ? 900 : 60)
@@ -52,6 +55,11 @@ struct AgentHarness {
             try await Task.sleep(for: .milliseconds(100))
             for job in center.jobs {
                 if !job.plan.isEmpty && !sawPlan { sawPlan = true; print("PASS  live plan in HUD: \(job.plan.map(\.text))") }
+                if job.task.contains("unattended") {
+                    // Left alone on purpose: the 60 s rule (2 s here) must answer it.
+                    if job.needsYou != nil, center.approvalPrompt?.jobID == job.id { sawApprovalCard = true }
+                    continue
+                }
                 guard let request = job.needsYou, !answered.contains(job.id + request.detail) else { continue }
                 answered.insert(job.id + request.detail)
                 print("NEEDS \(job.title): \(request.title) \(request.detail)")
@@ -113,6 +121,11 @@ struct AgentHarness {
                 throw BrainFailure("Stop didn't interrupt the third job")
             }
             print("PASS  approvals pulsed + spoken (command approved, delete declined); stop interrupted a running job; escape path refused")
+            guard let unattended = center.jobs.first(where: { $0.task.contains("unattended") }), unattended.status == .finished,
+                  sawApprovalCard, spoken.contains(where: { $0.contains("nobody answered") }) else {
+                throw BrainFailure("An unanswered approval should show the notch card, then be declined after the timeout")
+            }
+            print("PASS  approvals: a safe command in the job folder was approved at once; an unanswered one showed the notch card and was declined after the timeout")
         } else {
             print("INFO  PDF: \(pdfURL.path)")
             print("INFO  report.md:\n\(report.prefix(1500))")

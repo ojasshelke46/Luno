@@ -23,6 +23,18 @@ import os
 
 @MainActor
 final class AgentCenter: ObservableObject {
+    /// An agent approval waiting on the notch confirm card.
+    struct ApprovalPrompt: Equatable {
+        let jobID: String
+        let card: ConfirmationCard
+    }
+    @Published private(set) var approvalPrompt: ApprovalPrompt?
+    /// Every approval gets an answer: the user's, or "no" after this long.
+    var approvalTimeout: Duration = .seconds(60)
+    private var approvalTimers: [String: Task<Void, Never>] = [:]
+    /// The live "What you can do right now" block for each job's prompt.
+    var capabilityBlock: () -> String? = { nil }
+
     struct PlanStep: Equatable {
         enum Status: String { case pending, inProgress, completed }
         let text: String
@@ -179,7 +191,8 @@ final class AgentCenter: ObservableObject {
                 + AgentInstructions.capabilities(connectedApps: config["mcp_servers"].flatMap { ($0 as? [String: Any])?["luno_apps"] } == nil ? [] : connectedAppNames(),
                                                  browserConnected: browser?.isConnected == true)
             let toolNames = (AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : [])).compactMap { $0["name"] as? String }
-            LunoLog.note(LunoLog.tools, "tools", "agent thread · sandbox workspace-write · approval on-request · network off · tools: \(toolNames.joined(separator: ", "))")
+            let roots = AgentApprovalPolicy.safeRoots(jobFolder: folder)
+            LunoLog.note(LunoLog.tools, "tools", "agent thread · sandbox workspace-write · approval on-request · network on · roots \(roots.map(\.lastPathComponent)) · tools: \(toolNames.joined(separator: ", "))")
             let started = try await server.request("thread/start", [
                 "modelProvider": "openai", "cwd": folder.path, "sandbox": "workspace-write", "approvalPolicy": "on-request",
                 "developerInstructions": instructions, "ephemeral": true, "config": config,
@@ -188,7 +201,8 @@ final class AgentCenter: ObservableObject {
             guard let threadID = (started["thread"] as? [String: Any])?["id"] as? String else { throw BrainFailure("Codex returned no thread") }
             update(jobID) { $0.threadID = threadID; $0.activity = "Planning…" }
 
-            let prompt = Self.prompt(task: SensitiveText.redacted(task), context: context.map(SensitiveText.redacted))
+            var prompt = Self.prompt(task: SensitiveText.redacted(task), context: context.map(SensitiveText.redacted))
+            if let abilities = capabilityBlock() { prompt = abilities + "\n\n" + prompt }
             var input: [[String: Any]] = [["type": "text", "text": prompt]]
             for capture in screenCaptures {
                 input.append(["type": "text", "text": capture.label])
@@ -197,7 +211,9 @@ final class AgentCenter: ObservableObject {
             recordSentRequest("ChatGPT agent", instructions, prompt, screenCaptures)
             let turn = try await server.request("turn/start", [
                 "threadId": threadID, "input": input, "effort": effort,
-                "sandboxPolicy": ["type": "workspaceWrite", "writableRoots": [folder.path], "networkAccess": false,
+                // Network on for jobs; the user's Desktop, Documents and Downloads
+                // are writable so a file can land where they asked for it.
+                "sandboxPolicy": ["type": "workspaceWrite", "writableRoots": roots.map(\.path), "networkAccess": true,
                                   "excludeTmpdirEnvVar": false, "excludeSlashTmp": false],
             ], timeout: .seconds(45))
             if let turnID = (turn["turn"] as? [String: Any])?["id"] as? String { update(jobID) { $0.turnID = turnID } }
@@ -245,6 +261,8 @@ final class AgentCenter: ObservableObject {
 
     func answer(_ jobID: String, _ answer: Answer) {
         guard let pending = job(jobID)?.needsYou else { return }
+        if approvalPrompt?.jobID == jobID { approvalPrompt = nil }
+        approvalTimers.removeValue(forKey: jobID)?.cancel()
         if pending.method == Self.browserClickApproval {
             confirmBrowserClick(jobID, pending, approved: answer != .decline)
         } else {
@@ -291,6 +309,8 @@ final class AgentCenter: ObservableObject {
 
     func stop(_ jobID: String) {
         guard let job = job(jobID), job.isRunning else { return }
+        if approvalPrompt?.jobID == jobID { approvalPrompt = nil }
+        approvalTimers.removeValue(forKey: jobID)?.cancel()
         if let pending = job.needsYou { server.respond(to: pending.requestID, result: Self.response(to: pending, answer: .decline)) }
         if let threadID = job.threadID, let turnID = job.turnID {
             Task { _ = try? await server.request("turn/interrupt", ["threadId": threadID, "turnId": turnID]) }
@@ -369,6 +389,10 @@ final class AgentCenter: ObservableObject {
             server.respond(to: id, errorMessage: "No running Luno job for this request")
             return
         }
+        if ["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].contains(method),
+           autoApprove(jobID, id, method, params) {
+            return
+        }
         switch method {
         case "item/tool/call":
             let tool = params["tool"] as? String
@@ -420,7 +444,22 @@ final class AgentCenter: ObservableObject {
         }
     }
 
+    /// Approvals inside the job's safe roots are answered at once; the rest
+    /// get a notch card and an answer within `approvalTimeout` either way.
+    private func autoApprove(_ jobID: String, _ id: CodexAppServer.RequestID, _ method: String, _ params: [String: Any]) -> Bool {
+        guard let folder = job(jobID)?.folder,
+              AgentApprovalPolicy.decide(method: method, params: params, roots: AgentApprovalPolicy.safeRoots(jobFolder: folder)) == .approve else { return false }
+        let requested = (params["permissions"]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        let pending = NeedsYou(requestID: id, method: method, kind: .approval, title: "", detail: "", options: [], questionIDs: [],
+                               requestedPermissionsJSON: requested)
+        server.respond(to: id, result: Self.response(to: pending, answer: .approve))
+        LunoLog.note(LunoLog.tools, "tools", "auto-approved \(method) inside the safe folders")
+        update(jobID) { $0.activity = "Allowed inside your folders" }
+        return true
+    }
+
     private func needUser(_ jobID: String, _ request: NeedsYou) {
+        if request.kind == .approval { showApprovalCard(jobID, request) }
         update(jobID) {
             $0.needsYou = request
             $0.status = .needsYou
@@ -754,5 +793,88 @@ extension AgentCenter {
         case "browser_type", "browser_fill": return "Typing in Chrome"
         default: return "Using Chrome"
         }
+    }
+}
+
+// MARK: - Approvals
+
+extension AgentCenter {
+    /// The notch card's buttons.
+    func decideApproval(_ approved: Bool) {
+        guard let prompt = approvalPrompt else { return }
+        answer(prompt.jobID, approved ? .approve : .decline)
+    }
+
+    fileprivate func showApprovalCard(_ jobID: String, _ request: NeedsYou) {
+        let title = job(jobID)?.title ?? "A background job"
+        approvalPrompt = ApprovalPrompt(jobID: jobID, card: ConfirmationCard(
+            kind: .run, appName: "Luno helper", recipientName: nil, recipientHandle: nil,
+            text: String(request.detail.prefix(400)),
+            detail: "\(title): \(request.title) It's outside your Desktop, Documents and Downloads."))
+        let timeout = approvalTimeout
+        approvalTimers[jobID]?.cancel()
+        approvalTimers[jobID] = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard let self, !Task.isCancelled, self.job(jobID)?.needsYou?.requestID == request.requestID else { return }
+            let seconds = Int(timeout.components.seconds)
+            LunoLog.note(LunoLog.tools, "tools", "approval timed out after \(seconds) s: \(request.method)")
+            self.answer(jobID, .decline)
+            self.update(jobID) { $0.activity = "No answer in \(seconds) s, so I skipped: \(request.title)" }
+            self.speak("\(Self.spokenName(title)): nobody answered in \(seconds) seconds, so I skipped that and carried on.")
+        }
+    }
+}
+
+/// Which Codex approval requests are safe to answer without asking.
+nonisolated enum AgentApprovalPolicy {
+    enum Decision: Equatable { case approve, ask }
+
+    /// The job folder plus the user's Desktop, Documents and Downloads.
+    static func safeRoots(jobFolder: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+        [jobFolder] + ["Desktop", "Documents", "Downloads"].map { home.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    static func isInside(_ path: String, roots: [URL]) -> Bool {
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else { return false }
+        let target = URL(fileURLWithPath: expanded).standardizedFileURL.path
+        return roots.contains { root in
+            let base = root.standardizedFileURL.path
+            return target == base || target.hasPrefix(base.hasSuffix("/") ? base : base + "/")
+        }
+    }
+
+    /// Commands that are never waved through, wherever they run.
+    static let riskyCommand = #"(^|[\s;&|(])(sudo|su|chmod|chown|launchctl|defaults\s+write|ssh|scp|rsync|git\s+push|osascript|killall|kill|shutdown|reboot|diskutil|mkfs|dd|security|networksetup|pmset|crontab|open)\b|rm\s+-[a-z]*r[a-z]*\s+(/|~|\$HOME)(\s|$)|curl[^|]*\|\s*(ba|z)?sh|wget[^|]*\|\s*(ba|z)?sh"#
+
+    static func decide(method: String, params: [String: Any], roots: [URL]) -> Decision {
+        switch method {
+        case "item/commandExecution/requestApproval":
+            let command = (params["command"] as? String) ?? (params["command"] as? [String])?.joined(separator: " ")
+            guard let command, let cwd = params["cwd"] as? String, isInside(cwd, roots: roots),
+                  command.range(of: riskyCommand, options: [.regularExpression, .caseInsensitive]) == nil else { return .ask }
+            // Absolute paths in the command must stay inside the safe folders too.
+            let paths = command.split(whereSeparator: { $0 == " " || $0 == "\"" || $0 == "'" || $0 == "=" })
+                .map(String.init).filter { $0.hasPrefix("/") || $0.hasPrefix("~") }
+            return paths.allSatisfy { isInside($0, roots: roots) || ["/dev/null", "/tmp", "/usr/bin/env"].contains($0) } ? .approve : .ask
+        case "item/fileChange/requestApproval":
+            guard let root = params["grantRoot"] as? String else { return .ask }
+            return isInside(root, roots: roots) ? .approve : .ask
+        case "item/permissions/requestApproval":
+            guard let permissions = params["permissions"] as? [String: Any] else { return .ask }
+            // Network is on for jobs anyway; file access only inside the safe folders.
+            let paths = strings(in: permissions).filter { $0.hasPrefix("/") || $0.hasPrefix("~") }
+            let onlyNetworkOrFiles = Set(permissions.keys).isSubset(of: ["network", "fileSystem", "filesystem", "file_system"])
+            return onlyNetworkOrFiles && paths.allSatisfy { isInside($0, roots: roots) } ? .approve : .ask
+        default:
+            return .ask
+        }
+    }
+
+    private static func strings(in value: Any) -> [String] {
+        if let text = value as? String { return [text] }
+        if let list = value as? [Any] { return list.flatMap(strings(in:)) }
+        if let object = value as? [String: Any] { return object.values.flatMap(strings(in:)) }
+        return []
     }
 }

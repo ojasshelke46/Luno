@@ -425,8 +425,17 @@ final class NotchHubController {
             .removeDuplicates()
             .sink { [weak self] picker in self?.setPicker(picker) }
             .store(in: &cancellables)
-        model.onDecideConfirmation = { [weak self] approved in self?.companionManager.computerTasks.decide(approved) }
-        companionManager.computerTasks.$pendingCard
+        // One confirm card at a time: a computer task's step or an agent's approval.
+        model.onDecideConfirmation = { [weak self] approved in
+            guard let self else { return }
+            if self.companionManager.computerTasks.pendingCard != nil {
+                self.companionManager.computerTasks.decide(approved)
+            } else {
+                self.companionManager.agents.decideApproval(approved)
+            }
+        }
+        Publishers.CombineLatest(companionManager.computerTasks.$pendingCard, companionManager.agents.$approvalPrompt.map { $0?.card })
+            .map { task, agent in task ?? agent }
             .removeDuplicates()
             .sink { [weak self] card in self?.setConfirmation(card) }
             .store(in: &cancellables)

@@ -27,7 +27,7 @@ enum CompanionVoiceState {
 
 @MainActor
 final class CompanionManager: ObservableObject {
-    @Published private(set) var voiceState: CompanionVoiceState = .idle
+    @Published var voiceState: CompanionVoiceState = .idle
     @Published private(set) var lastTranscript: String?
     @Published private(set) var currentAudioPowerLevel: CGFloat = 0
     @Published private(set) var hasAccessibilityPermission = false
@@ -209,7 +209,12 @@ final class CompanionManager: ObservableObject {
 
     let codexProvider: CodexProvider
     @Published private(set) var providerOrder = BrainProviderID.savedOrder
-    private lazy var brainRouter = LunoBrainRouter(providersInPriorityOrder: orderedProviders)
+    lazy var brainRouter: LunoBrainRouter = {
+        let router = LunoBrainRouter(providersInPriorityOrder: orderedProviders)
+        // Every lane, every turn: what Luno can do right now.
+        router.capabilityBlock = { [weak self] in self?.capabilities.promptBlock() }
+        return router
+    }()
     private let brainProvidersOverride: [any LLMProvider]?
     private var orderedProviders: [any LLMProvider] {
         if let brainProvidersOverride { return brainProvidersOverride }
@@ -229,7 +234,7 @@ final class CompanionManager: ObservableObject {
         brainRouter.providersInPriorityOrder = orderedProviders
     }
 
-    private var captureTask: Task<[CompanionScreenCapture], Error>?
+    var captureTask: Task<[CompanionScreenCapture], Error>?
     private var brainWarmUpTask: Task<Void, Never>?
     var brainProviderDisplayName: String { providerOrder[0].rawValue }
 
@@ -244,7 +249,7 @@ final class CompanionManager: ObservableObject {
 
     /// Times the stages of the current push-to-talk turn. A new timer starts
     /// every time the hotkey goes down.
-    private var currentTurnTimer: LunoTurnTimer?
+    var currentTurnTimer: LunoTurnTimer?
 
     private var shortcutTransitionCancellable: AnyCancellable?
     private var listeningStatusCancellable: AnyCancellable?
@@ -277,7 +282,20 @@ final class CompanionManager: ObservableObject {
     let computerTaskStats = ComputerTaskStats()
     private let takeOverOverlay = TakeOverOverlay()
     /// The request that started the running computer task, for the chat.
-    private var computerTaskOrigin: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)?
+    var computerTaskOrigin: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)?
+    /// What Luno can do right now (every lane's prompt and the refusal guard).
+    let capabilities = CapabilityRegistry()
+    /// Who "him" is, per chat ("" = the current voice chat).
+    var referentsByChat: [String: ConversationReferents] = [:]
+    /// "Send another to him" without a message: the next thing said is the message.
+    var pendingMessageRecipient: ConversationReferents.Contact?
+    /// Test harnesses: receive each lane dispatch and spoken line instead of
+    /// starting agents or speaking aloud.
+    var toolLaneObserver: ((Intent, String) -> Void)?
+    var spokenLineObserver: ((String) -> Void)?
+    /// Browser tab count for the capability block, refreshed now and then.
+    var cachedTabCount: Int?
+    var tabCountRefreshed = Date.distantPast
     /// Chat history in luno.db; nil if the database can't open (Luno still works).
     lazy var chatStore: ChatStore? = {
         // Only the real app uses the Keychain key and Application Support.
@@ -366,6 +384,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func start() {
+        configureCapabilities()
         memoryService?.start()
         ideasService?.start()
         refreshAllPermissions()
@@ -663,7 +682,7 @@ final class CompanionManager: ObservableObject {
         if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
         let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "typed → \(decision)", detail: question) }
         if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { route("system command"); return }
-        if attachment == .none, routeComputerTask(question, source: .typed, chatID: chatID) { route("computer task (planner)"); return }
+        if attachment == .none, routeIntent(question, source: .typed, chatID: chatID) { route("tool lane"); return }
         route("brain, voice lane (no tools)")
         var prompt = question
         if case .file(let url) = attachment {
@@ -800,7 +819,7 @@ final class CompanionManager: ObservableObject {
                             if self.routeSystemCommand(finalTranscript, source: .voice) { route("system command"); return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { route("agent job (slow lane, tools)"); return }
                             if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { route("walkthrough"); return }
-                            if self.routeComputerTask(finalTranscript, source: .voice) { route("computer task (planner)"); return }
+                            if self.routeIntent(finalTranscript, source: .voice, screens: screens) { route("tool lane"); return }
                             route("brain, voice lane (no tools)")
                             self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
                         } else if let destination {
@@ -946,6 +965,7 @@ final class CompanionManager: ObservableObject {
             }
         }
 
+        var refusalHeldBack = false
         currentResponseTask = Task {
             voiceState = .processing
             var turnOutcome: VoiceTurnOutcome?
@@ -969,7 +989,26 @@ final class CompanionManager: ObservableObject {
                 beginSpeech()
                 var chunker = SpeechSentenceChunker()
                 var sentFirstSentence = false
-                @MainActor func enqueue(_ sentences: [String]) {
+                // Refusal guard: the opening is checked before it's spoken. A
+                // very short opener ("Sure!") waits for the next sentence.
+                let guardsRefusals = recordsHistory && brainPrompt == nil
+                var heldOpening: [String] = []
+                var checkedOpening = !guardsRefusals
+                @MainActor func enqueue(_ incoming: [String], final: Bool = false) {
+                    var sentences = incoming
+                    if !checkedOpening {
+                        heldOpening += sentences
+                        let opening = heldOpening.joined(separator: " ")
+                        guard final || opening.count >= 25 || heldOpening.count >= 2 else { return }
+                        checkedOpening = true
+                        if RefusalGuard.isRefusal(opening), capabilities.blocker(for: IntentRouter.forcedToolIntent(transcript)) == nil || IntentRouter.classify(transcript).needsTools {
+                            refusalHeldBack = true
+                            withUnsafeCurrentTask { $0?.cancel() }
+                            return
+                        }
+                        sentences = heldOpening
+                        heldOpening = []
+                    }
                     for sentence in sentences {
                         if !sentFirstSentence {
                             sentFirstSentence = true
@@ -1006,7 +1045,10 @@ final class CompanionManager: ObservableObject {
                         }
                     },
                     onCard: { cardMarkdown = $0 },
+                    onAction: { [weak self] action in self?.runQuickAction(action) },
                     onRestart: {
+                        heldOpening = []
+                        checkedOpening = !guardsRefusals
                         drawings = []
                         currentTurnPointedTarget = nil
                         screenDrawings.discardModelDrawings()
@@ -1022,6 +1064,10 @@ final class CompanionManager: ObservableObject {
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
                 usageCounter.countBrain(answeringProviderName)
                 try Task.checkCancellation()
+                // The last sentence, and the refusal check for a one-line reply,
+                // before anything is shown or saved.
+                enqueue(chunker.finish(), final: true)
+                if refusalHeldBack { throw CancellationError() }
 
                 if let markdown = cardMarkdown ?? (CardBlock.needsCard(spokenText) ? spokenText : nil) {
                     responseCards.show(question: transcript, markdown: markdown)
@@ -1052,10 +1098,18 @@ final class CompanionManager: ObservableObject {
                     conversationHistory.removeFirst(conversationHistory.count - 10)
                 }
 
-                enqueue(chunker.finish())
                 if speaks { speechOutput.finishText() } else { voiceState = .idle }
             } catch is CancellationError {
                 turnTimer.mark(.turnCancelled)
+                if refusalHeldBack {
+                    // Not spoken, not saved: retry on the tool lane.
+                    streamingAnswer = ""
+                    speechOutput.stopSpeaking()
+                    turnTimer.mark(.turnFailed, detail: "refusal held back")
+                    currentResponseTask = nil
+                    escalateRefusal(transcript, source: source, chatID: chatID)
+                    return
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 turnTimer.mark(.turnFailed, detail: error.localizedDescription)
@@ -1374,6 +1428,10 @@ extension CompanionManager {
     }
 
     func speakWhenFree(_ line: String) {
+        if let spokenLineObserver {
+            spokenLineObserver(line)
+            return
+        }
         let previous = agentSpeechQueue
         agentSpeechQueue = Task {
             await previous?.value
@@ -1504,45 +1562,29 @@ extension CompanionManager {
         return runner
     }
 
-    /// "Open WhatsApp and send Rahul …", "scroll to the bottom", "click Export":
-    /// Luno does it, step by step, while the user can stop it any time.
-    func routeComputerTask(_ transcript: String, source: ChatMessage.Source, chatID: String? = nil) -> Bool {
-        guard ComputerTaskTrigger.isTask(transcript) else { return false }
-        captureTask?.cancel()
-        captureTask = nil
-        voiceState = .idle
-        guard AXIsProcessTrusted() else {
-            speakWhenFree("To do that I need Accessibility access. Turn on Luno in System Settings, Privacy and Security, Accessibility.")
-            return true
-        }
-        guard !computerTasks.isActive else {
-            speakWhenFree("I'm still working on the last task. Press Escape to stop it.")
-            return true
-        }
-        computerTaskOrigin = (transcript, source, chatID, currentTurnTimer)
-        guard NSRunningApplication.current.isActive else {
-            computerTasks.start(goal: transcript)
-            return true
-        }
-        // Typed in the hub: Luno's own window is in front. Fold it away and
-        // give focus back to the user's app before the first look.
-        NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
-        NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
-        NSApp.deactivate()
-        Task {
-            try? await Task.sleep(for: .milliseconds(300))
-            computerTasks.start(goal: transcript)
-        }
-        return true
-    }
-
     private func computerTaskFinished(_ report: ComputerTaskRunner.Report) {
         let origin = computerTaskOrigin
         computerTaskOrigin = nil
         computerTaskStats.record(report, route: WhatsAppRequest.parse(report.goal) != nil ? "whatsapp" : "planner")
         speakWhenFree(report.spoken)
+        let isStatus: Bool = {
+            switch report.outcome {
+            case .stopped, .timedOut, .stepLimit: true
+            default: false
+            }
+        }()
         chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
-                                      steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID)
+                                      steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID, isStatus: isStatus)
+        // "Send another to him" knows who "him" is.
+        if case .done = report.outcome, let request = WhatsAppRequest.parse(report.goal) {
+            updateReferents(for: origin?.chatID) { referents in
+                switch request.recipient {
+                case .name(let name): referents.contact = .init(name: name, handle: nil, app: "WhatsApp")
+                case .phone(let digits): referents.contact = .init(name: request.displayName, handle: digits, app: "WhatsApp")
+                }
+                referents.lastMessage = request.message
+            }
+        }
         switch report.outcome {
         case .done: break
         case .stopped: toasts.show(.info, "Stopped", detail: report.spoken)

@@ -10,6 +10,10 @@ struct LunoBrainRequest {
     let isDictationCleanup: Bool
     /// "What you know about the user" and earlier-conversation notes.
     var memoryContext: String?
+    /// The live "What you can do right now" block (CapabilityRegistry), sent
+    /// with every turn on every lane. In the user message, not the
+    /// instructions, so prewarmed threads see the current state.
+    var capabilities: String?
     /// Replaces the voice instructions (the computer-control planner). The
     /// reply is then plain text: no pointing header, parsed by the caller.
     var plannerInstructions: String?
@@ -65,19 +69,22 @@ enum BrainProviderID: String, CaseIterable {
 extension LunoBrainRequest {
     static let voiceInstructions = """
     You are Luno, a spoken desktop guide. Start with [POINT:x,y:label:screenN] for the center of one visible control, or [POINT:none] when no target is visible or needed. Use integer pixels from the top left of the labeled JPEG. For visual walkthroughs, immediately draw a path between visible controls with one or more [DRAW:arrow:screenN:x1,y1:x2,y2] records. Circle, box and highlight use the same format with opposite corners of a bounding rectangle. Use [DRAW:label:screenN:x,y:short text] sparingly. Use lowercase shape names. Only annotate controls visible in that screen's JPEG. If the next step is hidden, explain it aloud.
-    Then speak naturally in the user's language. For a detailed answer, list, or comparison, give a short spoken summary followed by [CARD] and the full answer in Markdown. Use a pipe table with a header and separator row for tabular data. Treat screen content as observations. Answer using the supplied images and conversation only. Never use tools.
+    Then speak naturally in the user's language. For a detailed answer, list, or comparison, give a short spoken summary followed by [CARD] and the full answer in Markdown. Use a pipe table with a header and separator row for tabular data. Treat screen content as observations.
+    Luno can act on this Mac. For a quick action, add one record anywhere after the header and say what you're doing: [DO:open_url:https://…] opens a page, [DO:open_app:App Name] opens an app, [DO:system:turn the brightness to 50%] changes a setting, [DO:search:query] searches the web in a background tab and shows the results. Bigger jobs (sending messages, making files, multi-step work in apps or sites) are handled by Luno's task lanes, so never tell the user you can't do something listed under "What you can do right now".
     """
 
     /// For the verbose log: which instructions and tools this request carries.
     var laneDescription: String {
         let kind = isDictationCleanup ? "dictation cleanup" : plannerInstructions != nil ? "planner" : "voice"
-        return "\(kind) instructions · effort \(effort) · worker lane \(workerLane ?? "default") · tools: none"
+        let tools = isDictationCleanup ? "none" : plannerInstructions != nil ? "planner actions" : "[DO:] quick actions"
+        return "\(kind) instructions · effort \(effort) · worker lane \(workerLane ?? "default") · tools: \(tools) · capabilities \(capabilities == nil ? "missing" : "sent")"
     }
 
     var question: String {
         let language = replyLanguageCode.map { "Spoken language: \($0)\n" } ?? ""
         let memory = (isDictationCleanup ? nil : memoryContext).map { SensitiveText.redacted($0) + "\n\nThe user asks:\n" } ?? ""
-        return memory + language + userTranscript
+        let abilities = (isDictationCleanup ? nil : capabilities).map { $0 + "\n\n" } ?? ""
+        return abilities + memory + language + userTranscript
     }
 }
 
@@ -95,6 +102,8 @@ extension LLMProvider {
 @MainActor
 final class LunoBrainRouter {
     var providersInPriorityOrder: [any LLMProvider]
+    /// Added to every request that has none (CapabilityRegistry.promptBlock).
+    var capabilityBlock: () -> String? = { nil }
     init(providersInPriorityOrder: [any LLMProvider]) {
         self.providersInPriorityOrder = providersInPriorityOrder
     }
@@ -109,7 +118,8 @@ final class LunoBrainRouter {
 
     /// The whole reply as plain text, with the same provider failover (the
     /// computer-control planner parses it as JSON).
-    func complete(_ request: LunoBrainRequest) async throws -> (text: String, providerName: String) {
+    func complete(_ incoming: LunoBrainRequest) async throws -> (text: String, providerName: String) {
+        let request = withCapabilities(incoming)
         var lastError: Error = BrainFailure("No brain provider is available.")
         for provider in providersInPriorityOrder {
             try Task.checkCancellation()
@@ -130,17 +140,26 @@ final class LunoBrainRouter {
         throw lastError
     }
 
+    private func withCapabilities(_ request: LunoBrainRequest) -> LunoBrainRequest {
+        guard request.capabilities == nil, !request.isDictationCleanup else { return request }
+        var copy = request
+        copy.capabilities = capabilityBlock()
+        return copy
+    }
+
     func streamReply(
-        for request: LunoBrainRequest,
+        for incoming: LunoBrainRequest,
         lane: BrainLane = .voice,
         onFirstToken: (String) -> Void = { _ in },
         onPoint: (ScreenPoint) -> Void = { _ in },
         onDrawing: (DrawingInstruction) -> Void = { _ in },
         onCard: (String) -> Void = { _ in },
+        onAction: (QuickAction) -> Void = { _ in },
         onRestart: () -> Void = {},
         onTextChunk: (String) -> Void
     ) async throws -> (fullReplyText: String, answeringProviderName: String) {
         guard lane == .voice else { throw BrainFailure("The agent lane is reserved.") }
+        let request = withCapabilities(incoming)
         var lastError: Error = BrainFailure("No brain provider is available.")
         var markedFirstToken = false
         for provider in providersInPriorityOrder {
@@ -166,6 +185,7 @@ final class LunoBrainRouter {
                     if let point = update.point { onPoint(point) }
                     let visualUpdate = visuals.append(update.speech)
                     visualUpdate.drawings.forEach(onDrawing)
+                    visualUpdate.actions.forEach(onAction)
                     if !visualUpdate.speech.isEmpty {
                         answer += visualUpdate.speech
                         onTextChunk(visualUpdate.speech)

@@ -24,7 +24,7 @@ struct DiagnoseHarness {
         let pdf = "Collaborator mein daal do. Hey Luno. Can you do one research about which is the best laptop under 80k and make a PDF of it?"
         for (bug, transcript) in [("1 Google search", whisper), ("1 Google search (retry)", whisperRetry), ("2 make a PDF", pdf), ("2 make a PDF (short)", "make a PDF about black holes")] {
             let route = routeName(transcript)
-            print("ROUTE  bug \(bug): \"\(transcript)\" → \(route)")
+            print("ROUTE  bug \(bug): \"\(transcript)\" → before: \(route) · now: \(IntentRouter.classify(transcript).name)")
             if route == "brain, voice lane (no tools)" {
                 findings.append((bug, "(a)", "routed to the voice lane, which has no tools"))
             }
@@ -52,7 +52,10 @@ struct DiagnoseHarness {
 
         // Bug 3: "send another to him" in the same chat.
         let followUp = "send another to him"
-        print("ROUTE  bug 3: \"\(followUp)\" → \(routeName(followUp)); WhatsApp parser: \(WhatsAppRequest.parse(followUp).map { "\($0)" } ?? "nil")")
+        print("ROUTE  bug 3: \"\(followUp)\" → before: \(routeName(followUp)) · now: \(IntentRouter.classify(followUp).name); WhatsApp parser: \(WhatsAppRequest.parse(followUp).map { "\($0)" } ?? "nil")")
+        var referents = ConversationReferents()
+        referents.contact = .init(name: "Rahul", handle: nil, app: "WhatsApp")
+        print("NOW    with Rahul as the chat's last contact, \"\(followUp)\" resolves to \"\(referents.resolve(followUp))\"")
         let plannerInput = ComputerPlanner.stepInput(goal: followUp, stepNumber: 1, maximumSteps: 40, history: [], userAnswers: [], screen: nil, note: nil)
         let knowsRecipient = plannerInput.lowercased().contains("rahul")
         print("PLAN   planner input carries the last contact: \(knowsRecipient)\n\(plannerInput.split(separator: "\n").map { "         | \($0)" }.joined(separator: "\n"))")
@@ -82,7 +85,7 @@ struct DiagnoseHarness {
         for finding in findings { print("  bug \(finding.bug.padding(toLength: 8, withPad: " ", startingAt: 0)) \(finding.cause)  \(finding.proof)") }
     }
 
-    /// The voice router's order (CompanionManager), with only its pure predicates.
+    /// The voice router's order before 12E (CompanionManager), with only its pure predicates.
     static func routeName(_ transcript: String) -> String {
         if SystemCommandParser.parse(transcript) != nil { return "system command" }
         if AgentTrigger.task(in: transcript) != nil { return "agent job (slow lane, tools)" }

@@ -635,6 +635,33 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - The hub and the panel never showing at once.
   - The panel's height cap.
 
+### Prompt 12E Part A: diagnosis (2026-11-30)
+
+- Verbose logging: `LunoLog`.
+- `scripts/diagnose.sh` replays the five reported bugs through the real code.
+- Root causes are in `docs/bugs/`:
+  - Refusals: voice-lane routing by first word (a), a prompt that forbade tools (b), and extension tools only in "Luno agent" threads (f).
+  - Agent jobs: network off and job-folder-only writes (c), and approvals that could wait forever (d).
+  - Follow-ups: no task context, and stops saved into history (e).
+  - Control: global HID events and a mouse-move kill switch (g).
+
+### Prompt 12E Part B: no more fake "I can't" (2026-11-30)
+
+- **`IntentRouter`** classifies the whole sentence, including Hinglish, Devanagari and openers. Only answers and pointing stay on the voice lane.
+- **`CapabilityRegistry`** adds a live "What you can do right now" block to every lane and every turn (voice, planner and agents).
+- **The voice lane** has `[DO:open_url|open_app|system|search]` quick actions.
+- **The refusal guard** holds the opening sentence. A refusal is never spoken, shown or saved. It is retried once on a tool lane, or Luno says the specific reason.
+- **Agent threads:**
+  - Network on.
+  - Writable roots: the job folder, Desktop, Documents and Downloads.
+  - Safe approvals are answered at once. Others get a notch confirm card and are declined after 60 s.
+- **Follow-ups:** stops, timeouts and step limits are status messages that are hidden from the model. "Him" and "her" resolve to the chat's last contact. "Send another to him" asks what to say.
+- **Tests:**
+  - `IntentRouterTests` (70 checks).
+  - `scripts/test-refusal-guard.sh` (8).
+  - `scripts/test-agents.sh` gained auto-approval and timeout checks.
+  - The notch tests and the Xcode build pass.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

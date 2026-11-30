@@ -519,6 +519,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/PointingTargetRefiner.swift` | ~170 | Runs AX + OCR in parallel under a deadline for one point; logs raw vs snapped. |
 | `bench/pointing/` | | Capture tool, 30-case list, raw vs snapped runner, synthetic self-test; results in `docs/pointing-benchmark.md`. |
 | `LunoTests/PointSnappingTests.swift` | ~85 | Snapper matching, radius, containers, Vision box conversion. |
+| `Luno/LunoLog.swift` | ~60 | Verbose diagnostic logging (router, lane, tools, codex-rpc, browser, controller, tasks); on in Debug. |
+| `Luno/Capabilities/IntentRouter.swift` | ~240 | Intent classification for every request (answer, point, system, make file, browser, app, message, job, circle), `RefusalGuard`, `ConversationReferents` ("send another to him"). |
+| `Luno/Capabilities/CapabilityRegistry.swift` | ~150 | Live "What you can do right now" block sent on every lane every turn; the real reason when something is unavailable. |
+| `Luno/Capabilities/CompanionManager+Intents.swift` | ~230 | Dispatches intents to tool lanes, runs `[DO:]` quick actions, escalates held-back refusals. |
+| `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
 | `scripts/tts-e2e/StubBrainProvider.swift` | ~30 | Deterministic word stream used by the standalone TTS harness. |

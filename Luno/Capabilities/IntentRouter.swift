@@ -1,0 +1,228 @@
+//
+//  IntentRouter.swift
+//  Luno
+//
+//  What the user wants, decided from the whole sentence rather than its first
+//  word (which is how "हे Luno, can you search on Chrome…" ended up on the
+//  voice lane). Everything except answering and pointing goes to a lane with
+//  tools. Pure and English/Hinglish/Devanagari aware, so it's unit tested.
+//
+
+import Foundation
+
+nonisolated enum FileFormat: String, CaseIterable, Sendable {
+    case pdf, docx, pptx, xlsx, csv, png, markdown
+
+    var fileExtension: String { self == .markdown ? "md" : rawValue }
+    var displayName: String {
+        switch self {
+        case .pdf: "PDF"
+        case .docx: "Word document"
+        case .pptx: "PowerPoint deck"
+        case .xlsx: "Excel spreadsheet"
+        case .csv: "CSV"
+        case .png: "chart image"
+        case .markdown: "Markdown note"
+        }
+    }
+}
+
+nonisolated enum Intent: Equatable, Sendable {
+    /// A question to answer by voice.
+    case answer
+    /// "Where is…", "explain this": answer while pointing or drawing.
+    case point
+    case systemSetting
+    case makeFile(FileFormat)
+    /// Anything on the web: search, a site, a form.
+    case browserTask
+    /// Doing something in a Mac app.
+    case appTask
+    /// Message someone (WhatsApp, Messages, Slack…).
+    case message
+    /// Research, comparisons and other multi-step work for a background agent.
+    case job
+    /// Circle to Search (the gesture sets this, never the words).
+    case circleQuery
+
+    var needsTools: Bool { self != .answer && self != .point }
+
+    var name: String {
+        switch self {
+        case .answer: "answer"
+        case .point: "point/explain"
+        case .systemSetting: "system setting"
+        case .makeFile(let format): "make file (\(format.rawValue))"
+        case .browserTask: "browser task"
+        case .appTask: "app task"
+        case .message: "message someone"
+        case .job: "multi-step job"
+        case .circleQuery: "circle query"
+        }
+    }
+}
+
+nonisolated enum IntentRouter {
+    /// Openers and politeness in English, Hinglish and Devanagari.
+    static let fillers: Set<String> = [
+        "hey", "hi", "hello", "ok", "okay", "so", "and", "but", "also", "now", "then", "please", "pls", "plz", "kindly", "just", "quickly",
+        "luno", "luna", "loona", "lunar", "lunu", "can", "could", "would", "will", "you", "u", "me", "for", "go", "ahead",
+        "हे", "हाय", "लूनो", "लूना", "अरे", "ज़रा", "जरा", "प्लीज़", "zara", "arre", "are", "yaar", "bhai", "acha", "accha", "theek", "hai",
+    ]
+    static let questionStarts: Set<String> = ["what", "why", "how", "when", "where", "who", "which", "whose", "is", "are", "does", "do", "did",
+                                              "should", "kya", "kaise", "kyun", "kyu", "kab", "kahan", "kaun", "क्या", "कैसे", "क्यों"]
+
+    /// Lowercased words without punctuation (keeps Devanagari letters and marks).
+    static func words(_ text: String) -> [String] {
+        let lowered = text.lowercased()
+        var words: [String] = []
+        var current = ""
+        for scalar in lowered.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) || CharacterSet.nonBaseCharacters.contains(scalar) || scalar == "+" || scalar == "'" || scalar == "." {
+                current.unicodeScalars.append(scalar)
+            } else if !current.isEmpty {
+                words.append(current.trimmingCharacters(in: CharacterSet(charactersIn: ".'")))
+                current = ""
+            }
+        }
+        if !current.isEmpty { words.append(current.trimmingCharacters(in: CharacterSet(charactersIn: ".'"))) }
+        return words.filter { !$0.isEmpty }
+    }
+
+    /// Words with the openers ("hey Luno, can you…") removed from the front.
+    static func content(_ text: String) -> [String] {
+        var list = words(text)
+        while let first = list.first, fillers.contains(first) { list.removeFirst() }
+        return list
+    }
+
+    static let fileNouns: [(String, FileFormat)] = [
+        ("pdf", .pdf), ("pdfs", .pdf), ("docx", .docx), ("word document", .docx), ("word doc", .docx), ("doc file", .docx), ("document", .docx),
+        ("pptx", .pptx), ("ppt", .pptx), ("powerpoint", .pptx), ("presentation", .pptx), ("slides", .pptx), ("slide deck", .pptx), ("deck", .pptx),
+        ("xlsx", .xlsx), ("excel", .xlsx), ("spreadsheet", .xlsx), ("sheet", .xlsx), ("csv", .csv),
+        ("chart", .png), ("graph", .png), ("bar chart", .png), ("pie chart", .png), ("markdown", .markdown), ("notes file", .markdown), ("md file", .markdown),
+    ]
+    static let makeVerbs: Set<String> = ["make", "create", "generate", "build", "prepare", "produce", "export", "write", "draft", "save", "turn", "convert",
+                                         "banao", "bana", "banado", "banake", "बनाओ", "बना", "बनाना"]
+    static let researchWords: Set<String> = ["research", "compare", "comparison", "best", "latest", "top", "price", "prices", "review", "reviews",
+                                             "under", "cheapest", "news", "today's", "current", "find", "look", "summarise", "summarize"]
+    static let messageWords: Set<String> = ["whatsapp", "message", "msg", "text", "dm", "bhejo", "bhej", "भेजो", "भेज", "imessage", "telegram", "slack"]
+    static let pronouns: Set<String> = ["him", "her", "them", "usko", "use", "unko", "isko", "उसको", "उसे", "उन्हें"]
+    static let browserWords: Set<String> = ["google", "search", "browse", "website", "site", "web", "online", "internet", "youtube", "chrome",
+                                            "safari", "url", "link", "gmail", "dhundo", "dhoondo", "खोजो", "ढूंढो", "सर्च", "गूगल", "amazon", "flipkart", "wikipedia"]
+    static let jobWords: Set<String> = ["research", "compare", "analyse", "analyze", "investigate", "report", "every", "daily", "routine", "inbox", "unread"]
+    static let pointStarts: [String] = ["where is", "where's", "where do", "how do i", "how can i", "how to", "show me", "what is this", "what's this",
+                                        "explain this", "explain what", "what am i looking at", "walk me through", "teach me", "kahan hai", "ye kya hai", "yeh kya hai"]
+    static let appVerbs: Set<String> = [
+        "open", "close", "quit", "click", "press", "tap", "type", "scroll", "go", "navigate", "rename", "move", "delete", "select", "copy", "paste",
+        "fill", "switch", "minimize", "minimise", "maximize", "maximise", "bookmark", "empty", "archive", "mark", "sort", "zoom", "add", "start",
+        "launch", "play", "pause", "skip", "create", "make", "new", "send", "reply", "download", "upload", "set", "turn", "enable", "disable", "find",
+        "kholo", "khol", "chalao", "band", "likho", "खोलो", "चलाओ", "बंद", "लिखो",
+    ]
+    /// Things the user has, by app: create a folder in Finder, a note in Notes.
+    static let appObjects: Set<String> = ["folder", "file", "files", "note", "notes", "finder", "desktop", "downloads", "documents", "window", "tab", "app",
+                                          "spotify", "song", "music", "playlist", "reminder", "calendar", "event", "mail", "email", "photo", "photos",
+                                          "slack", "vs", "code", "terminal", "settings", "trash", "screenshot", "whatsapp"]
+
+    static func fileFormat(in text: String) -> FileFormat? {
+        let padded = " " + words(text).joined(separator: " ") + " "
+        return fileNouns.first { padded.contains(" \($0.0) ") }?.1
+    }
+
+    static func classify(_ transcript: String) -> Intent {
+        let list = content(transcript)
+        guard !list.isEmpty else { return .answer }
+        let all = Set(list)
+        let sentence = list.joined(separator: " ")
+        if SystemCommandParser.parse(transcript) != nil { return .systemSetting }
+
+        // A file to make: needs a file noun and a making verb anywhere.
+        if let format = fileFormat(in: sentence), !all.isDisjoint(with: makeVerbs) {
+            // "Research laptops and make a PDF" needs the web first: a job.
+            let needsResearch = !all.isDisjoint(with: ["research", "compare", "comparison", "latest", "news", "prices", "price", "reviews", "under", "cheapest", "best"])
+            return needsResearch ? .job : .makeFile(format)
+        }
+        // Messaging: an app or "message" word, or "send … to him/Rahul".
+        if !all.isDisjoint(with: messageWords) || (all.contains("send") && !all.isDisjoint(with: pronouns)) {
+            if all.contains("email") || all.contains("mail") { return .appTask }
+            return .message
+        }
+        if all.contains("send"), let toIndex = list.firstIndex(of: "to"), toIndex + 1 < list.count, !all.contains("email") { return .message }
+
+        if pointStarts.contains(where: { sentence.hasPrefix($0) }) { return .point }
+        let startsAsQuestion = list.first.map(questionStarts.contains) ?? false
+
+        // Research and recurring work: a background job.
+        if !startsAsQuestion, all.contains("research") || (all.contains("compare") && list.count > 3) || all.contains("every") && all.contains("morning") {
+            return .job
+        }
+        // The web: search words, a domain, or "on Chrome".
+        let hasDomain = list.contains { $0.contains(".") && $0.split(separator: ".").last.map { ["com", "in", "org", "net", "io", "dev", "app", "ai"].contains(String($0)) } == true }
+        if !startsAsQuestion, !all.isDisjoint(with: browserWords) || hasDomain {
+            // "search my files / downloads" is Finder.
+            if all.contains("files") || all.contains("downloads") || all.contains("finder") { return .appTask }
+            return .browserTask
+        }
+        if startsAsQuestion {
+            // "can you search…" was stripped already; "what's the weather" stays a question.
+            return .answer
+        }
+        if let first = list.first, appVerbs.contains(first) { return .appTask }
+        // Hindi puts the verb last: "WhatsApp kholo", "Finder mein folder banao".
+        if let last = list.last, ["kholo", "khol", "chalao", "banao", "bana", "karo", "kar", "खोलो", "चलाओ", "बनाओ", "करो"].contains(last),
+           !all.isDisjoint(with: appObjects) || list.count <= 3 {
+            return .appTask
+        }
+        if list.count <= 12, !all.isDisjoint(with: appVerbs.intersection(["open", "close", "rename", "move", "delete", "play", "pause", "create"])),
+           !all.isDisjoint(with: appObjects) {
+            return .appTask
+        }
+        return .answer
+    }
+}
+
+/// Spoken or typed refusals that shouldn't reach the user when Luno can do the thing.
+nonisolated enum RefusalGuard {
+    static let patterns = [
+        #"\bi\s*(can't|cannot|can not|cant)\b"#, #"\bi('m| am)\s+(unable|not able)\b"#, #"\bi\s+don't\s+have\s+(the\s+)?(ability|access|a way|tools)"#,
+        #"\bi\s+do\s+not\s+have\s+(the\s+)?(ability|access)"#, #"\bas an ai\b"#, #"\bisn't something i can\b"#, #"\bnot something i can\b"#,
+        #"\b(i|main)\s+(nahi|nahin)\s+kar\s+(sakta|sakti)\b"#, #"(मैं|मै)\s+.*नहीं\s+कर\s+(सकता|सकती)"#, #"\bi('m| am) (just )?a (voice|spoken|desktop) guide\b"#,
+        #"\bfrom this view\b"#, #"\bi have no way to\b"#, #"\byou('ll| will) (need|have) to (do|type|click|search) (it|that|this)? ?yourself\b"#,
+    ]
+
+    static func isRefusal(_ text: String) -> Bool {
+        let lowered = text.lowercased().replacingOccurrences(of: "’", with: "'")
+        return patterns.contains { lowered.range(of: $0, options: .regularExpression) != nil }
+    }
+}
+
+/// Who and what the conversation is about, so "send another to him" works.
+nonisolated struct ConversationReferents: Equatable, Sendable {
+    struct Contact: Equatable, Sendable {
+        var name: String
+        var handle: String?
+        /// "WhatsApp", "Messages"…
+        var app: String
+    }
+    var contact: Contact?
+    var lastFile: URL?
+    var lastURL: URL?
+    var lastMessage: String?
+
+    /// "send another to him saying ok" → "send Rahul on WhatsApp saying ok".
+    func resolve(_ transcript: String) -> String {
+        guard let contact else { return transcript }
+        var text = transcript
+        let pattern = #"(?i)\b(to\s+)?(him|her|them|usko|unko|uske|use)\b|(उसको|उसे|उन्हें)"#
+        guard text.range(of: pattern, options: .regularExpression) != nil else { return transcript }
+        text = text.replacingOccurrences(of: pattern, with: contact.name, options: .regularExpression)
+        // "send another to him" → "send Rahul another"; the app carries over.
+        if !text.lowercased().contains(contact.app.lowercased()) { text += " on \(contact.app)" }
+        return text
+    }
+
+    /// The message in a follow-up without one ("send another to him" → nil).
+    static func messageText(in transcript: String) -> String? {
+        WhatsAppRequest.parse(transcript.contains("whatsapp") || transcript.contains("WhatsApp") ? transcript : transcript + " on WhatsApp")?.message
+    }
+}

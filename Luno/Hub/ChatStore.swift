@@ -35,6 +35,8 @@ struct ChatMessage: Identifiable, Equatable {
         var report: String?
         /// Actions Luno took on the Mac, in order (thumbnails are `.step` attachments).
         var steps: [StepLog]?
+        /// A UI event ("Stopped…"), shown in the chat but never sent to the model.
+        var isStatus: Bool?
     }
 
     struct StepLog: Codable, Equatable {
@@ -219,7 +221,7 @@ final class ChatStore: ObservableObject {
     /// A task Luno did on the Mac: the request, what it said, and each action
     /// as a chip with small before/after screenshots (already shielded).
     func recordComputerTask(goal: String, source: ChatMessage.Source, answer: String, steps: [ComputerStepRecord],
-                            thumbnails: [Int: (before: Data?, after: Data?)], into requestedChatID: String? = nil) {
+                            thumbnails: [Int: (before: Data?, after: Data?)], into requestedChatID: String? = nil, isStatus: Bool = false) {
         let kind: ChatSummary.Kind = source == .typed ? .typed : .voice
         let chatID = requestedChatID ?? activeChatID(kind: kind, firstText: goal)
         let time = now()
@@ -231,7 +233,7 @@ final class ChatStore: ObservableObject {
         }
         let logs = steps.map { ChatMessage.StepLog(number: $0.number, summary: $0.summary, succeeded: $0.succeeded) }
         insertMessage(chatID: chatID, role: .assistant, source: source, text: answer,
-                      extras: .init(chips: ["did \(steps.count) step\(steps.count == 1 ? "" : "s")"], steps: logs),
+                      extras: .init(chips: ["did \(steps.count) step\(steps.count == 1 ? "" : "s")"], steps: logs, isStatus: isStatus ? true : nil),
                       attachments: attachments, at: time.addingTimeInterval(0.001))
         touch(chatID, at: time)
     }
@@ -283,6 +285,11 @@ final class ChatStore: ObservableObject {
             switch message.role {
             case .user: pendingQuestion = (message.text, message.createdAt)
             case .assistant:
+                // Stops and cancels are UI events: the model never reads them.
+                if message.extras.isStatus == true {
+                    pendingQuestion = nil
+                    continue
+                }
                 let answer = message.extras.card.map { message.text + "\n" + $0 } ?? message.text
                 result.append(Exchange(question: pendingQuestion?.0 ?? "", answer: answer, at: pendingQuestion?.1 ?? message.createdAt))
                 pendingQuestion = nil

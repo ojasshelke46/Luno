@@ -50,6 +50,11 @@ def laptops_script(thread):
         <tr><td>Alpha 14</td><td>₹74,990</td><td>Ryzen 7</td></tr><tr><td>Beta 15</td><td>₹78,500</td><td>Core i5</td></tr>
         <tr><td>Gamma Air</td><td>₹79,900</td><td>M-series</td></tr></table><p>Sources: fixture data.</p></body></html>""")
     note(thread, "item/started", turnId=threads[thread]["turn"], item={"type": "commandExecution", "id": "c1", "command": "ls tmp"})
+    # Inside the job folder and harmless: Luno answers at once, nobody is asked.
+    reply = yield ask(thread, "item/commandExecution/requestApproval",
+                      {"itemId": "c1b", "kind": "command", "startedAtMs": 0, "environmentId": None,
+                       "command": "python3 make_chart.py", "cwd": cwd, "reason": "Run a local script"})
+    assert reply["decision"] == "accept", reply
     reply = yield ask(thread, "item/commandExecution/requestApproval",
                       {"itemId": "c2", "kind": "command", "startedAtMs": 0, "environmentId": None,
                        "command": "curl -s https://example.com/prices.json", "reason": "Fetch a price list (needs network)"})
@@ -122,6 +127,13 @@ def gmail_script(thread):
     finish(thread, f"You have {len(emails)} unread emails: " + "; ".join(f"{mail['from']} about {mail['subject']}" for mail in emails) + ".")
     yield None
 
+def unattended_script(thread):
+    plan(thread, 0)
+    # Outside the safe folders and nobody answers: Luno must still reply (no) after its timeout.
+    reply = yield ask(thread, "item/fileChange/requestApproval", {"itemId": "f1", "reason": "Write to /etc/hosts", "grantRoot": "/etc"})
+    assert reply["decision"] == "decline", reply
+    finish(thread, "Nobody approved writing outside the safe folders, so I skipped it.")
+
 def slow_script(thread):
     plan(thread, 0)
     note(thread, "item/started", turnId=threads[thread]["turn"], item={"type": "reasoning", "id": "r1"})
@@ -161,10 +173,13 @@ for line in sys.stdin:
     elif method == "turn/start":
         thread = params["threadId"]
         policy = params["sandboxPolicy"]
-        assert policy["type"] == "workspaceWrite" and policy["writableRoots"] == [threads[thread]["cwd"]] and not policy["networkAccess"]
+        # Network on; the job folder plus the user's Desktop, Documents and Downloads.
+        roots = policy["writableRoots"]
+        assert policy["type"] == "workspaceWrite" and roots[0] == threads[thread]["cwd"] and policy["networkAccess"] is True, policy
+        assert {os.path.basename(root) for root in roots[1:]} == {"Desktop", "Documents", "Downloads"}, roots
         task = params["input"][0]["text"].lower()
         script = (gmail_script if "gmail" in task else browser_script if "browser" in task else laptops_script if "laptop" in task
-                  else delete_script if "delete" in task else slow_script)
+                  else delete_script if "delete" in task else unattended_script if "unattended" in task else slow_script)
         threads[thread]["script"] = script(thread)
         send({"id": message["id"], "result": {"turn": {"id": threads[thread]["turn"], "status": "inProgress", "items": []}}})
         note(thread, "turn/started", turn={"id": threads[thread]["turn"], "status": "inProgress", "items": []})
