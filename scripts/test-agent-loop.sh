@@ -12,5 +12,5 @@ for source in Luno/*.swift Luno/*/*.swift; do
     [[ "$source" == "Luno/LunoApp.swift" ]] || sources+=("$source")
 done
 swiftc -swift-version 6 -default-isolation MainActor -parse-as-library \
-    "${sources[@]}" scripts/computer-e2e/AgentLoopHarness.swift -o "$build_dir/agent-loop-harness"
+    "${sources[@]}" scripts/computer-e2e/LunoTestBench.swift scripts/computer-e2e/AgentLoopHarness.swift -o "$build_dir/agent-loop-harness"
 "$build_dir/agent-loop-harness"

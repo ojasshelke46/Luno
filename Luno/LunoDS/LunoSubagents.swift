@@ -194,7 +194,7 @@ struct SubagentMascotView: View {
 
     private var mascotState: MascotState {
         switch phase {
-        case .launching, .working: kind == .operator ? .drawing : .idle
+        case .launching, .working: kind == .operator ? .operating : .idle
         case .needsYou: .needsYou
         case .done: .stepDone
         case .failed: .error

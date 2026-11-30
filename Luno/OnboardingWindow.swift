@@ -139,6 +139,13 @@ struct OnboardingView: View {
                         permission("content", "eye", "Screen Content", "So I can read what's in a window to answer about it.",
                                    companionManager.hasScreenContentPermission) { companionManager.requestScreenContentPermission() }
                     }
+                    Text("Optional, for when you ask me to do things").lunoText(.caption).foregroundStyle(palette.secondaryText).padding(.top, LunoDS.Spacing.xxs)
+                    permission("input", "keyboard", "Input Monitoring",
+                               "So you can stop me any time: pressing Escape, typing or moving your mouse while I'm working stops me at once.",
+                               companionManager.hasInputMonitoringPermission) { ComputerPermissions.requestInputMonitoring() }
+                    permission("automation", "gearshape.2", "Automation",
+                               "So I can switch dark mode and control Music or Spotify when you ask. macOS asks once for each app.",
+                               companionManager.hasAutomationPermission) { ComputerPermissions.requestAutomation() }
                 }
                 .padding(.trailing, LunoDS.Shadow.small.width + 2)
                 .padding(.bottom, LunoDS.Shadow.small.height + 2)

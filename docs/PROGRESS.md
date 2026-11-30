@@ -445,6 +445,33 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
   - A new `notch-picker` snapshot. All unit suites (81 agent, 85 system, 72 safety), the action layer, voice, agents, system controls, design lint and the Xcode build pass. The build bundles all 9 recipes.
 - **Please check on your Mac with real WhatsApp:** "open WhatsApp and send <a friend> 'test from Luno'". The real app's labels may differ from the fake one; if the route hands over to the planner, tell me what it said.
 
+### Computer control, step 6: the Operator helper, LunoTestBench, the report
+
+- **Operator** (the 6th helper): red, with a cursor badge. While it works, the badge taps and its eyes jump to wherever it's clicking next. It no longer borrows the drawing pen, and it's in the gallery, the notch driving chip, the confirm and picker cards, and Settings.
+- **Onboarding** has two optional cards, explained plainly:
+  - Input Monitoring, so the kill switch hears your Escape, typing and mouse
+  - Automation, for dark mode, Music and Spotify; macOS asks once per app
+- **LunoTestBench** (debug only, never in the app) has:
+  - a button, fields and a 60-row list
+  - a fake chat with Send
+  - a fake WhatsApp with search, two Rahuls, Mom and ticks
+  - a fake NetBanking page in a real web view at netbanking.hdfcbank.com
+  - planted "AI instructions"
+  `scripts/test-agent-loop.sh` drives it, and `scripts/open-test-bench.sh` opens it with buttons for each fixture so you can try the real Luno against it.
+- **End-to-end tests on the bench:** all 21 checks pass, covering:
+  - the kill switch (mouse from another process: 26 ms; Escape: 6–11 ms)
+  - confirm cards: approved, declined, and raised by code when the brain said no risk
+  - the bank page refused
+  - injected text ignored
+  - the WhatsApp route, including the picker
+  - the step and time limits
+- **OJT numbers:** `scripts/ojt-report.sh` writes [ojt-report-data.md](ojt-report-data.md). On the bench all 13 tasks ended as expected, and the 5 meant to finish all did, in 3.0 steps and 0.6 s on average. The real app also records each task's outcome, steps and time (never the request) and shows them in Settings → Computer Control. Run the demo list, then the script, for your own Mac's success rate.
+- **Demo list:** [computer-control-demo.md](computer-control-demo.md) covers system controls, agent tasks, WhatsApp and safety.
+- **Tested:** 86 agent, 72 safety, 42 WhatsApp and 85 system unit checks. Also passing: the agent loop, action layer, system controls, voice, drawing, agents, notch, design (re-recorded for the new pose), motion CPU (4.89% against the 6% budget), design lint and the Xcode build.
+- **The computer-control prompt is complete (steps 1–6).** Still open:
+  - native computer-use tools for Claude and Gemini need the Worker to forward tool definitions, then a deploy
+  - real WhatsApp, an external monitor's DDC brightness and the Do Not Disturb helper need checking on your Mac
+
 ### Prompt 12B, step 2: the mascot
 
 - `LunoMascotView` is drawn in code (`Luno/LunoDS/LunoMascot.swift`): the ref-4 blob with its curling tail, a 3 pt outline, a hard shadow, pill eyes and no mouth. It goes from 16 pt (menu bar) to 160 pt (onboarding).

@@ -298,6 +298,12 @@ These rules apply to every change, by every agent, in every session.
     `words`), loaded by `AppRecipes`. They are copied flat into the bundle;
     source builds read the folder. Up to two go into each planner step: the
     site in front, then the app in front, then the app the goal names.
+  - **Operator** helper (red, cursor badge): `MascotState.operating`. The
+    badge taps 1.4 times a second and the eyes jump to the next click spot,
+    so it no longer uses the pen of `.drawing`. Onboarding offers Input
+    Monitoring and Automation as optional cards. `ComputerTaskStats` keeps
+    outcome, step count and time (never the request) in
+    `computer-tasks.json`, for the real app only.
   - **web pages**: `readScreen` sets `AXManualAccessibility` and re-reads a
     nearly empty tree once, so the page URL (`ScreenSummary.url`, from
     `AXWebArea`'s `AXURL`) is there on the first step.
@@ -469,8 +475,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/ComputerSafety.swift` | ~430 | Tiers, blocklist, messaging, terminal and Finder contexts, confirm cards, trusted contacts, injection guard. |
 | `Luno/ComputerControl/WhatsAppFlow.swift` | ~370 | WhatsApp requests, deep links, picker matching, chat and message-box finding, the fixed route with handover. |
 | `Luno/ComputerControl/AppRecipes.swift` + `Recipes/` | ~75 | Nine app recipes and how they're chosen for the planner. |
+| `Luno/ComputerControl/ComputerTaskStats.swift` | ~105 | Per-task outcome, steps and time (never the request) for Settings and the OJT report. |
+| `Luno/ComputerControl/ComputerPermissions.swift` | ~55 | Optional Input Monitoring and Automation (System Events) checks and requests for onboarding. |
 | `Luno/ComputerControl/KillSwitchMonitor.swift` | ~130 | Listen-only tap that tells the user's input from Luno's and stops a task. |
 | `Luno/ComputerControl/TakeOverOverlay.swift` | ~150 | Red border with hard shadow on every display and the Operator driving cursor. |
+| `scripts/computer-e2e/LunoTestBench.swift` | ~240 | Debug-only bench app (never shipped): buttons, fields, a 60-row list, fake chat and WhatsApp, fake NetBanking page, planted AI text. `scripts/open-test-bench.sh` opens it for manual demos. |
+| `scripts/ojt-report.sh` | | Runs the loop suite and writes `docs/ojt-report-data.md`, plus this Mac's aggregate task stats if any. |
 | `scripts/test-agent-loop.sh` + `scripts/computer-e2e/AgentLoopHarness.swift` | | The real loop against a bench app with a scripted planner: kill switch tripped by another process, code-enforced confirm card, injected instructions, a fake NetBanking page, a fake WhatsApp (name search, picker, Hindi, tick). |
 | `scripts/test-system-controls.sh` + `scripts/system-e2e/` | | Real volume, mute and brightness changes, all restored; Shortcuts signing; timeouts; Settings pane ids (`--all` flips dark mode). |
 | `scripts/test-computer.sh` + `scripts/computer-e2e/` | | Real actions and events against a separate test bench app (needs Accessibility for the terminal). |

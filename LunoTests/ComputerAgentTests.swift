@@ -160,4 +160,21 @@ struct ComputerAgentTests {
         #expect(ComputerTaskRunner.isYes("Yes send it") && ComputerTaskRunner.isYes("ok go ahead") && ComputerTaskRunner.isYes("haan"))
         #expect(!ComputerTaskRunner.isYes("no wait") && !ComputerTaskRunner.isYes("don't send it") && !ComputerTaskRunner.isYes("hmm"))
     }
+
+    @Test func taskStatsSummary() {
+        func record(_ outcome: String, _ steps: Int, _ seconds: Double) -> ComputerTaskRecord {
+            ComputerTaskRecord(date: Date(), outcome: outcome, steps: steps, failedSteps: 0, seconds: seconds, lane: "slow", route: "planner")
+        }
+        let summary = ComputerTaskSummary([record("done", 4, 10), record("done", 8, 20), record("failed", 12, 40),
+                                           record("stopped", 2, 3), record("declined", 3, 5), record("refused", 0, 1)])
+        #expect(summary.tasks == 6 && summary.finished == 2)
+        // Stopped, declined and refused were your call (or a rule), not a failure.
+        #expect(summary.successRate.map { abs($0 - 2.0 / 3.0) < 0.001 } == true)
+        #expect(summary.averageSteps == 6 && summary.averageSeconds == 15)
+        #expect(ComputerTaskSummary([]).successRate == nil)
+        // The Operator's working pose looks at a new spot on each tap.
+        let early = MascotPose.pose(for: .operating, time: 0.15, audioLevel: 0, direction: 0, reduceMotion: false).look
+        let later = MascotPose.pose(for: .operating, time: 0.85, audioLevel: 0, direction: 0, reduceMotion: false).look
+        #expect(early != later)
+    }
 }

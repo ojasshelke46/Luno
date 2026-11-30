@@ -162,7 +162,7 @@ struct HubSettingsView: View {
         case .dictation: DictationSettingsPage(manager: manager)
         case .shortcuts: ShortcutsSettingsPage()
         case .cursor: CursorSettingsPage(manager: manager)
-        case .computer: ComputerControlSettingsPage()
+        case .computer: ComputerControlSettingsPage(stats: manager.computerTaskStats)
         case .brain: BrainSettingsPage(manager: manager)
         case .memory:
             if let memories = manager.memoryStore { MemorySettingsView(memories: memories, chats: manager.chatStore) }
@@ -706,6 +706,7 @@ private struct CursorSettingsPage: View {
 // MARK: - Computer control
 
 private struct ComputerControlSettingsPage: View {
+    @ObservedObject var stats: ComputerTaskStats
     @ObservedObject private var settings = LunoSettings.shared
     @Environment(\.lunoPalette) private var palette
 
@@ -738,8 +739,31 @@ private struct ComputerControlSettingsPage: View {
                         .lunoText(.caption).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                 }
             }
+            let summary = stats.summary
+            if summary.tasks > 0 {
+                LunoCard {
+                    HStack(spacing: LunoDS.Spacing.lg) {
+                        StatTile(value: "\(summary.tasks)", label: "tasks on this Mac")
+                        StatTile(value: summary.successRate.map { "\(Int(($0 * 100).rounded()))%" } ?? "–", label: "finished")
+                        StatTile(value: summary.averageSteps.map { String(format: "%.1f", $0) } ?? "–", label: "steps on average")
+                        StatTile(value: summary.averageSeconds.map { "\(Int($0.rounded())) s" } ?? "–", label: "per task")
+                    }
+                }
+            }
             TrustedContactsCard()
             BlocklistCard()
+        }
+    }
+}
+
+private struct StatTile: View {
+    let value: String
+    let label: String
+    @Environment(\.lunoPalette) private var palette
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).lunoText(.title).foregroundStyle(palette.text)
+            Text(label).lunoText(.caption).foregroundStyle(palette.secondaryText)
         }
     }
 }

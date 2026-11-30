@@ -34,6 +34,9 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasMicrophonePermission = false
     @Published private(set) var hasScreenContentPermission = false
+    /// Optional, for doing things on the Mac: the kill switch and Apple Events.
+    @Published private(set) var hasInputMonitoringPermission = false
+    @Published private(set) var hasAutomationPermission = false
 
     /// Screen location (global AppKit coords) of a detected UI element the
     /// buddy should fly to and point at. Parsed from the brain's response;
@@ -271,6 +274,7 @@ final class CompanionManager: ObservableObject {
     /// Brightness, volume, dark mode and the other direct controls (no brain call).
     var systemControls: SystemControls { computerSession.systemControls }
     lazy var computerTasks: ComputerTaskRunner = makeComputerTaskRunner()
+    let computerTaskStats = ComputerTaskStats()
     private let takeOverOverlay = TakeOverOverlay()
     /// The request that started the running computer task, for the chat.
     private var computerTaskOrigin: (goal: String, source: ChatMessage.Source, chatID: String?, timer: LunoTurnTimer?)?
@@ -474,6 +478,12 @@ final class CompanionManager: ObservableObject {
 
         let micAuthStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         hasMicrophonePermission = micAuthStatus == .authorized
+        hasInputMonitoringPermission = ComputerPermissions.hasInputMonitoring
+        // Checking Apple Events without asking is cheap but blocks briefly; do it off the main thread.
+        Task.detached { [weak self] in
+            let granted = ComputerPermissions.automationStatus() == noErr
+            await MainActor.run { self?.hasAutomationPermission = granted }
+        }
 
         if previouslyHadAccessibility != hasAccessibilityPermission
             || previouslyHadScreenRecording != hasScreenRecordingPermission
@@ -1525,6 +1535,7 @@ extension CompanionManager {
     private func computerTaskFinished(_ report: ComputerTaskRunner.Report) {
         let origin = computerTaskOrigin
         computerTaskOrigin = nil
+        computerTaskStats.record(report, route: WhatsAppRequest.parse(report.goal) != nil ? "whatsapp" : "planner")
         speakWhenFree(report.spoken)
         chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
                                       steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID)

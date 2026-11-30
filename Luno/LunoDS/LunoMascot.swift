@@ -15,7 +15,7 @@ import SwiftUI
 
 /// What Luno is doing; each has its own motion.
 enum MascotState: String, CaseIterable, Identifiable, Sendable {
-    case idle, listening, thinking, speaking, flying, drawing, stepDone, needsYou, error, sleeping, shy
+    case idle, listening, thinking, speaking, flying, drawing, operating, stepDone, needsYou, error, sleeping, shy
     var id: String { rawValue }
 
     var title: String {
@@ -26,6 +26,7 @@ enum MascotState: String, CaseIterable, Identifiable, Sendable {
         case .speaking: "Speaking"
         case .flying: "Flying"
         case .drawing: "Drawing"
+        case .operating: "Operating"
         case .stepDone: "Step done"
         case .needsYou: "Needs you"
         case .error: "Offline"
@@ -105,6 +106,9 @@ struct MascotPose {
         return pose
     }
 
+    /// Where the Operator "clicks" in turn: its badge corner, then around the screen.
+    static let operatingSpots: [CGPoint] = [CGPoint(x: 0.8, y: 0.7), CGPoint(x: -0.6, y: 0.3), CGPoint(x: 0.5, y: -0.6), CGPoint(x: -0.3, y: -0.4)]
+
     /// The pose for `state` at `time` seconds into it.
     static func pose(for state: MascotState, time: Double, audioLevel: CGFloat, direction: CGFloat, reduceMotion: Bool) -> MascotPose {
         var pose = MascotPose()
@@ -157,6 +161,18 @@ struct MascotPose {
         case .drawing:
             pose.look = CGPoint(x: CGFloat(cos(time * 1.6)) * 0.8, y: CGFloat(sin(time * 2.1)) * 0.5)
             pose.rotation = 3 * sin(time * 1.6)
+            pose.eyeHeight = blinkOpenness(at: time)
+        case .operating:
+            // The Operator: on each tap of its cursor badge (1.4 a second) the
+            // eyes jump to the next spot it clicks, and the body leans that way.
+            let taps = time * 1.4
+            let spots = operatingSpots
+            let spot = spots[Int(taps) % spots.count]
+            let settle = CGFloat(min(1, taps.truncatingRemainder(dividingBy: 1) / 0.2))
+            let previous = spots[(Int(taps) + spots.count - 1) % spots.count]
+            pose.look = CGPoint(x: previous.x + (spot.x - previous.x) * settle, y: previous.y + (spot.y - previous.y) * settle)
+            pose.rotation = Double(pose.look.x) * 3
+            pose.scaleY = taps.truncatingRemainder(dividingBy: 1) < 0.15 ? 0.97 : 1
             pose.eyeHeight = blinkOpenness(at: time)
         case .stepDone:
             // A happy hop in the first 0.6 s, then a gentle bob.
