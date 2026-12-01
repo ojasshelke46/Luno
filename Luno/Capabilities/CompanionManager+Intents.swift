@@ -14,7 +14,7 @@ import Foundation
 extension CompanionManager {
     /// Live sources for the capability registry (called once at start).
     func configureCapabilities() {
-        capabilities.sources.browserName = { [weak self] in self?.browserBridge.connectedBrowser }
+        capabilities.sources.browserName = { [weak self] in self?.browserBridge.browserDisplayName }
         capabilities.sources.tabCount = { [weak self] in
             self?.refreshTabCountIfStale()
             return self?.cachedTabCount

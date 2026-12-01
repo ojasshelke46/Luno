@@ -1,0 +1,90 @@
+# The Roblox session (1 Dec 2026, 13:12–13:15 IST)
+
+A five-step voice session that went wrong at every step after the first and ended in a crash.
+
+**Sources:**
+- Xcode's launch record for that run (`Logs/Launch/Run-Luno-2026.12.01_13-06-07…xcresult`, console via `xcresulttool get log --type console`).
+- The unified log (`log show --predicate 'process == "Luno"'`).
+- The local *What Luno sent* records (`Application Support/Luno/Sent requests`).
+
+No `.ips` crash report exists: the app ran under Xcode's debugger, which catches the trap before macOS writes one.
+
+## What the user said, and what happened
+
+| # | Said (transcript) | Router / lane | What happened |
+|---|---|---|---|
+| 1 | "Hey Lumos, search about Roblox studio development updates on Chrome." | web search | Background tab, results summarised in a card ✓ |
+| 2 | "Can you search it on Google and tell me about its details with a proper diagram and graph?" | `plan action · browser task` → web search | Searched Google for the literal words "its details with a proper diagram and graph". Only the card changed. No diagram. |
+| 3 | "So it's on Chrome. I have opened my browser." then "Open a main tab on my current open browser about Roblox video data updates regarding new OU scripting language." | `browser task` → planner | `open_url www.youtube.com` **in a new background tab**, then clicked a video. It autoplayed with sound. |
+| 4 | "A computer accessing continue" (meant: use my current window) | planner, step 4 | Two failed clicks, then a question back. Luno felt sluggish throughout. |
+| 5 | "Close this video, happy." | `app task` → foreground controller on Chrome | Step 1 clicked the video's tab in Chrome's tab strip (Accessibility press), which **brought that tab to the front**. Step 2 pressed `cmd+w`, and **Luno crashed**. |
+
+## Root causes
+
+### Step 5: the crash
+
+```
+13:14:53.505  Luno[53941:17dc371] BUG IN CLIENT OF LIBDISPATCH: Assertion failed:
+              Block was expected to execute on queue [com.apple.main-thread]
+```
+
+**Timeline:**
+- Xcode's console and the unified log share events, which line them up. The same System Events check is stamped 52.191 in the log and 52.219 in the console, a 28 ms offset.
+- So the trap happened at ≈53.533 console time.
+- That is right after `task status → running(step: 2, activity: "Closing the video tab")` (53.527) and `thread/unsubscribe` (53.532), and nothing came after it.
+- Step 2 was `key cmd+w`, the first key action of the session. The earlier steps were `open_url` and clicks.
+
+**The line:** `KeyCombo.parse("cmd+w")` in `ComputerController.run` (`Luno/ComputerControl/ComputerController.swift`, `case .key`). Then `KeyCombo.currentLayoutMap()` calls `TISCopyCurrentKeyboardLayoutInputSource()`. `ComputerController` is an `actor`, so this ran on a cooperative-pool thread (`0x17dc371`). macOS's Text Input Sources asserts the main queue (`dispatch_assert_queue`), which trapped.
+
+**Why only sometimes:** the assertion fires when Text Input Sources has to rebuild its input-source state on that call. A command-line repro, and an `.app` repro, calling `parse("cmd+w")` from an actor did not trap. That's why the fix removes the background call entirely rather than relying on timing.
+
+**Not the cause:** the race the prompt suspected (tab close vs. debugger detach vs. TTS). The tab was never closed and speech wasn't running. Reviewed and ruled out:
+- the browser socket (frames go to main);
+- Codex stdout (goes to main);
+- the AVSpeechSynthesizer delegate (hops to main);
+- the TTS pong handler (built nonisolated);
+- the CGEvent taps (main run loop);
+- the voice gate (its own queue);
+- the media ducker (detached AppleScript).
+
+### Step 5, also: it switched tabs to close one
+
+- "Close this video" went to the generic foreground planner (`intent app task`). That planner can only see the front window and press keys.
+- To close a tab it must first make that tab current, so it activated the user's tab strip, then pressed `cmd+w`.
+- Luno had opened that tab itself in step 3 (agent tab `1384281319`), but no registry of Luno's tabs existed to resolve "this video" → that tab id → `chrome.tabs.remove`.
+
+### Step 2: no diagram, and "it" lost
+
+- `ResponsePlanner` saw "search … on Google" and routed the turn to tools (`action · browser task`). The diagram request was dropped: no generator existed for a topic with nothing on screen to draw on.
+- The search query was built from the literal words. "it" and "its details" didn't refer back to *Roblox Studio development*, the topic of step 1.
+
+### Step 3: a new tab instead of the user's
+
+- "My current open browser" / "main tab" had no meaning to the planner. Every browser task got a fresh background agent tab.
+- Agent tabs were not muted, and nothing stopped autoplay, so the YouTube video played aloud.
+
+### Step 4: the correction didn't stick, and Luno was sluggish
+
+- The correction was treated as an answer to the planner's question for that step only. The next steps (and the next task) went back to agent tabs.
+- **Sluggish:** while a task ran, `GhostCursors.tick()` refreshed each picture-in-picture preview every 1–1.5 s. Every refresh was a full window capture (1280 px), an Accessibility walk for secure fields (up to 6000 nodes) and a full privacy-shield pass with Vision OCR on the result. That's the capture → OCR pairs every ~2 s in the unified log from 13:14:45 on. The permission poll also asked System Events for Apple Events permission every 1.5 s (`procNotFound`, System Events not running).
+
+## Fixes
+
+- **FIX 5 (crash and resilience):** see *Fix 5* below.
+- FIX 2 (TabTargetPolicy and session rules), FIX 3 (TabRegistry and closing tabs), FIX 1 (DiagramMaker), FIX 4 (performance and scrolling) and FIX 6 (this session as a regression test) are recorded below as they land.
+
+### Fix 5: the crash
+
+- **Layout reads:** `KeyCombo.currentLayoutMap()` is now `@MainActor` with a `dispatchPrecondition(.onQueue(.main))`, so the compiler rejects a call from an actor. `KeyboardLayoutCache` holds the map behind a lock: it's filled at launch, refreshed on `kTISNotifySelectedKeyboardInputSourceChanged`, and readable from any thread. Before the first refresh, a background parse uses the US layout and never Text Input Sources.
+- **Force unwraps:** removed from the agent, browser, speech and overlay code. AX casts go through a type-id check, and URL and audio-format construction fall back safely.
+- **Codex:** the app-server helper is supervised. If it exits on its own it is restarted after 1, 2, 4, 8 and 16 s, and the supervisor gives up after 5 deaths in 5 minutes.
+- **Browser link:**
+  - The extension (1.2.0) reconnects with backoff as soon as the native port drops (0.5–15 s). The 30 s alarm stays as a backstop.
+  - It sends a heartbeat every 20 s.
+  - App-side commands wait up to 3 s for a reconnect instead of failing.
+  - `BrowserBridge.ping()` is a real 2 s round trip.
+  - An older extension that doesn't know a command now produces "Reload the Luno extension in chrome://extensions" instead of "Unknown command".
+- **App crashes:**
+  - A per-process marker and a small shell watchdog reopen Luno if it dies. The next launch says "Luno restarted after a problem" and reopens the latest chat.
+  - Runs under a debugger are excluded, and a second crash within a minute of a crash relaunch isn't relaunched again.
+- **Sanitizers:** the `Luno.xctestplan` test plan adds Thread Sanitizer and Address Sanitizer configurations, and `scripts/test-sanitizers.sh` runs this crash path under both.

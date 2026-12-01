@@ -76,6 +76,8 @@ final class CodexAppServer {
     /// Approvals, user-input questions and dynamic tool calls (agent lane).
     var onServerRequest: ((RequestID, String, Object) -> Void)?
     var onDisconnect: (() -> Void)?
+    /// The helper exited on its own (not through `close()`); the supervisor restarts it.
+    var onUnexpectedExit: (() -> Void)?
     let configuration: Configuration
     var directory: URL { configuration.directory }
 
@@ -146,7 +148,9 @@ final class CodexAppServer {
                 }
             }
             DispatchQueue.main.async { [weak self] in
-                if let self, child === process { close() }
+                guard let self, child === process else { return }
+                close()
+                onUnexpectedExit?()
             }
         }
     }
@@ -231,5 +235,20 @@ final class CodexAppServer {
         if let process, process.isRunning { process.terminate() }
         for id in Array(pending.keys) { resolve(id, .failure(BrainFailure("Codex disconnected"))) }
         onDisconnect?()
+    }
+}
+
+/// When to restart a helper process (Codex app-server) that died on its own:
+/// quickly at first, then backing off, and never more than five times in five
+/// minutes so a helper that can't start doesn't spin.
+nonisolated struct HelperRestartPolicy: Sendable {
+    var delays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16)]
+    var window: TimeInterval = 300
+
+    /// `deaths`: earlier unexpected exits, including the one just now.
+    func delay(afterDeaths deaths: [Date], now: Date) -> Duration? {
+        let recent = deaths.filter { now.timeIntervalSince($0) < window }
+        guard !recent.isEmpty, recent.count <= delays.count else { return nil }
+        return delays[recent.count - 1]
     }
 }

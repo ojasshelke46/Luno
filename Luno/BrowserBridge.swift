@@ -27,6 +27,30 @@ final class BrowserBridge: ObservableObject {
     @Published private(set) var extensionVersion: String?
 
     var isConnected: Bool { connectedBrowser != nil }
+    /// When the extension last answered a ping or sent its heartbeat.
+    @Published private(set) var lastHeard: Date?
+    @Published private(set) var lastPingMilliseconds: Int?
+
+    /// "Chrome 158" rather than the whole user-agent string.
+    var browserDisplayName: String? { connectedBrowser.map(Self.browserName(fromUserAgent:)) }
+
+    /// The extension files this build of Luno writes for "Load unpacked".
+    static let bundledExtensionVersion: String = {
+        guard let manifest = BrowserExtensionFiles.all.first(where: { $0.name == "manifest.json" }),
+              let data = manifest.contents.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "0" }
+        return object["version"] as? String ?? "0"
+    }()
+
+    /// Chrome still runs an older copy: unpacked extensions don't reload by themselves.
+    var isExtensionOutdated: Bool {
+        guard let extensionVersion else { return false }
+        return Self.isVersion(extensionVersion, olderThan: Self.bundledExtensionVersion)
+    }
+
+    var outdatedExtensionMessage: String {
+        "Chrome is running Luno extension \(extensionVersion ?? "?"), and this Luno needs \(Self.bundledExtensionVersion). Open chrome://extensions and click the reload arrow on Luno."
+    }
 
     private let server: BrowserSocketServer
     private var nextID = 0
@@ -54,8 +78,30 @@ final class BrowserBridge: ObservableObject {
         disconnected()
     }
 
+    /// How long a command waits for the extension to reconnect (its service
+    /// worker restarting, Luno relaunching) before it fails.
+    var reconnectGrace: Duration = .seconds(3)
+
+    /// A real round trip: the extension answers within 2 s or it's not there.
+    @discardableResult
+    func ping(timeout: Duration = .seconds(2)) async -> Bool {
+        let started = ContinuousClock.now
+        guard isConnected, (try? await send("ping", timeout: timeout, waitsForReconnect: false)) != nil else { return false }
+        let elapsed = ContinuousClock.now - started
+        lastPingMilliseconds = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
+        lastHeard = Date()
+        return true
+    }
+
     /// Sends one command to the extension and waits for its result.
-    func send(_ command: String, _ params: [String: Any] = [:], timeout: Duration = .seconds(30)) async throws -> [String: Any] {
+    func send(_ command: String, _ params: [String: Any] = [:], timeout: Duration = .seconds(30), waitsForReconnect: Bool = true) async throws -> [String: Any] {
+        if !isConnected && waitsForReconnect {
+            // Queue behind a reconnect instead of failing on a momentary drop.
+            let deadline = ContinuousClock.now + reconnectGrace
+            while !isConnected, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
         guard isConnected else {
             throw BrowserError(code: "not_connected", message: "Chrome isn't connected to Luno. Set up the Luno extension in Luno's Settings.")
         }
@@ -74,14 +120,42 @@ final class BrowserBridge: ObservableObject {
         return reply.object
     }
 
+    /// An unknown command from an older extension becomes "reload the extension".
+    func explain(_ error: Error) -> Error {
+        guard let browserError = error as? BrowserError, browserError.code == "unknown_command", isExtensionOutdated else { return error }
+        return BrowserError(code: "outdated_extension", message: outdatedExtensionMessage)
+    }
+
+    nonisolated static func isVersion(_ version: String, olderThan other: String) -> Bool {
+        let left = version.split(separator: ".").map { Int($0) ?? 0 }, right = other.split(separator: ".").map { Int($0) ?? 0 }
+        for index in 0..<max(left.count, right.count) {
+            let a = index < left.count ? left[index] : 0, b = index < right.count ? right[index] : 0
+            if a != b { return a < b }
+        }
+        return false
+    }
+
+    nonisolated static func browserName(fromUserAgent agent: String) -> String {
+        for (token, name) in [("Edg/", "Edge"), ("Brave/", "Brave"), ("OPR/", "Opera"), ("Vivaldi/", "Vivaldi"), ("Arc/", "Arc"), ("Chrome/", "Chrome")] {
+            if let range = agent.range(of: token) {
+                let major = agent[range.upperBound...].prefix { $0.isNumber }
+                return major.isEmpty ? name : "\(name) \(major)"
+            }
+        }
+        return agent.contains("Mozilla/") ? "Chrome" : agent
+    }
+
     private func receive(_ data: Data) {
         guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         switch message["type"] as? String {
         case "hello":
             connectedBrowser = message["browser"] as? String ?? "Chrome"
             extensionVersion = message["version"] as? String
+            lastHeard = Date()
             Self.logger.info("🌐 browser connected · extension \(self.extensionVersion ?? "?", privacy: .public)")
             LunoLog.note(LunoLog.browser, "browser", "extension connected · \(connectedBrowser ?? "?") \(extensionVersion ?? "?")")
+        case "heartbeat":
+            lastHeard = Date()
         case "response":
             guard let id = message["id"] as? Int else { return }
             if message["ok"] as? Bool == true {

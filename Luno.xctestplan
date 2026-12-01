@@ -1,0 +1,36 @@
+{
+  "configurations": [
+    {
+      "id": "029978BE-38F5-4876-B4E9-3E3A3AE98AF8",
+      "name": "Default",
+      "options": {}
+    },
+    {
+      "id": "0F7FFFB1-5072-414C-BBB5-01274E3D5048",
+      "name": "Thread Sanitizer",
+      "options": {
+        "threadSanitizerEnabled": true
+      }
+    },
+    {
+      "id": "943DF513-48E8-46B7-81D6-D5A336E6E3E0",
+      "name": "Address Sanitizer",
+      "options": {
+        "addressSanitizer": {
+          "enabled": true
+        }
+      }
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:Luno.xcodeproj",
+        "identifier": "28F22CCB2F56440300A0FC59",
+        "name": "LunoTests"
+      }
+    }
+  ],
+  "version": 1
+}

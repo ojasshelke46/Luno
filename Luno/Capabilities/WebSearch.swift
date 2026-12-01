@@ -38,9 +38,9 @@ nonisolated enum WebSearchRequest {
     nonisolated(unsafe) static var searchBase = "https://www.google.com/search"
 
     static func url(for query: String) -> String {
-        var components = URLComponents(string: searchBase)!
+        var components = URLComponents(string: searchBase) ?? URLComponents(string: "https://www.google.com/search") ?? URLComponents()
         components.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "hl", value: "en")]
-        return components.url!.absoluteString
+        return components.url?.absoluteString ?? searchBase
     }
 
     static let summaryInstructions = """

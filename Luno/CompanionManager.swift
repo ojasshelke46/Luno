@@ -446,6 +446,8 @@ final class CompanionManager: ObservableObject {
     }
 
     func start() {
+        // The computer controller presses keys off the main thread; the layout must be read on it.
+        KeyboardLayoutCache.startObserving()
         configureCapabilities()
         appResolver.start()
         ContactDirectory.shared.extraNames = { [weak self] in

@@ -163,7 +163,7 @@ extension ComputerController {
         if let windowID {
             event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(windowID))
             event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(windowID))
-            event.setIntegerValueField(windowNumberField, value: Int64(windowID))
+            if let windowNumberField { event.setIntegerValueField(windowNumberField, value: Int64(windowID)) }
             if let setWindowLocation, let bounds = BackgroundWindows.bounds(of: windowID, pid: pid) {
                 setWindowLocation(event, CGPoint(x: event.location.x - bounds.minX, y: event.location.y - bounds.minY))
             }
@@ -172,7 +172,7 @@ extension ComputerController {
     }
 
     /// The event record's window number (not in CGEventField's public cases).
-    private static let windowNumberField = CGEventField(rawValue: 51)!
+    private static let windowNumberField = CGEventField(rawValue: 51)
     private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
     private static let setWindowLocation: SetWindowLocation? = {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation") else { return nil }

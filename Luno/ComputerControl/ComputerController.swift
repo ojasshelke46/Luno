@@ -207,7 +207,7 @@ actor ComputerController {
         }
         attributes.enabled = (values[8] as? Bool) ?? true
         if let children = values[9] as? [AnyObject] {
-            attributes.children = children.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+            attributes.children = children.compactMap(axElement)
         }
         var actionNames: CFArray?
         if AXUIElementCopyActionNames(element, &actionNames) == .success, let names = actionNames as? [String] {
@@ -395,14 +395,20 @@ actor ComputerController {
     static func element(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let value,
-              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+              let element = axElement(value) else { return nil }
+        return element
     }
 
     static func elements(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success, let array = value as? [AnyObject] else { return [] }
-        return array.compactMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
+        return array.compactMap(axElement)
+    }
+
+    /// A CF object that is an AXUIElement, checked by type id instead of a forced cast.
+    static func axElement(_ object: AnyObject) -> AXUIElement? {
+        guard CFGetTypeID(object) == AXUIElementGetTypeID() else { return nil }
+        return unsafeDowncast(object, to: AXUIElement.self)
     }
 
     static func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -422,7 +428,8 @@ actor ComputerController {
 
     static func axValue<Value>(_ object: AnyObject, _: Value.Type, _ type: AXValueType) -> Value? {
         guard CFGetTypeID(object) == AXValueGetTypeID() else { return nil }
-        let value = object as! AXValue
+        // The type id was checked, so this can't fail (and never traps).
+        let value = unsafeDowncast(object, to: AXValue.self)
         guard AXValueGetType(value) == type else { return nil }
         return withUnsafeTemporaryAllocation(of: Value.self, capacity: 1) { buffer in
             guard let base = buffer.baseAddress, AXValueGetValue(value, type, base) else { return nil }

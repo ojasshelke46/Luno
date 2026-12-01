@@ -50,8 +50,9 @@ nonisolated enum BrowserNativeHost {
         frame.append(payload)
         return frame.withUnsafeBytes { buffer -> Bool in
             var offset = 0
+            guard let base = buffer.baseAddress else { return buffer.isEmpty }
             while offset < buffer.count {
-                let written = write(descriptor, buffer.baseAddress! + offset, buffer.count - offset)
+                let written = write(descriptor, base + offset, buffer.count - offset)
                 if written < 0 && errno == EINTR { continue }
                 guard written > 0 else { return false }
                 offset += written
@@ -64,7 +65,10 @@ nonisolated enum BrowserNativeHost {
         var data = Data(count: count)
         var offset = 0
         while offset < count {
-            let received = data.withUnsafeMutableBytes { read(descriptor, $0.baseAddress! + offset, count - offset) }
+            let received = data.withUnsafeMutableBytes { bytes -> Int in
+                guard let base = bytes.baseAddress else { return -1 }
+                return read(descriptor, base + offset, count - offset)
+            }
             if received < 0 && errno == EINTR { continue }
             guard received > 0 else { return nil }
             offset += received

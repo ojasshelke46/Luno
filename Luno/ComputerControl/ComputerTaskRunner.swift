@@ -457,7 +457,7 @@ final class ComputerTaskRunner: ObservableObject {
         switch items.count {
         case 0: ""
         case 1: items[0]
-        default: items.dropLast().joined(separator: ", ") + " and " + items.last!
+        default: items.dropLast().joined(separator: ", ") + " and " + (items.last ?? "")
         }
     }
 

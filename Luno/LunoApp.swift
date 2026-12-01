@@ -42,6 +42,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     private var notchHub: NotchHubController?
     private var onboarding: OnboardingWindowController?
     private let companionManager = CompanionManager()
+    private let crashRecovery = CrashRecoveryController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         print("🌙 Luno: Starting...")
@@ -50,6 +51,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
         LunoDS.FontFace.registerBundledFonts()
         quitOlderRunningCopies()
+        let launch = crashRecovery.launch()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         companionManager.start()
@@ -64,6 +66,15 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
             menuBarPanelManager?.showPanelOnLaunch()
         }
         registerAsLoginItemIfNeeded()
+        if launch.previousRunCrashed { reopenAfterCrash() }
+    }
+
+    /// The previous run died: say so once and put the user back in their latest chat.
+    private func reopenAfterCrash() {
+        companionManager.toasts.show(.info, "Luno restarted after a problem", detail: "Your chats are safe. The last one is open.")
+        if let chatID = companionManager.chatStore?.chats.first?.id {
+            NotificationCenter.default.post(name: .lunoOpenChat, object: chatID)
+        }
     }
 
     /// Two Lunos fight over the hotkey, the microphone and the browser socket,
@@ -83,6 +94,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        crashRecovery.terminate()
         notchHub?.stop()
         companionManager.stop()
     }

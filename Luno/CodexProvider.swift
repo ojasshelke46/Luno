@@ -34,6 +34,30 @@ final class CodexProvider: ObservableObject, LLMProvider {
             accountStatus = "Connect ChatGPT"
             for thread in Array(streams.keys) { finish(thread, error: BrainFailure("Codex disconnected")) }
         }
+        server.onUnexpectedExit = { [weak self] in self?.superviseRestart() }
+    }
+
+    /// Unexpected Codex exits, for the restart policy and the debug panel.
+    private(set) var helperDeaths: [Date] = []
+    private var restartTask: Task<Void, Never>?
+    let restartPolicy = HelperRestartPolicy()
+
+    /// The helper died by itself: bring it back in the background so the next
+    /// question doesn't pay for the cold start, without touching the app.
+    private func superviseRestart() {
+        let now = Date()
+        helperDeaths = helperDeaths.filter { now.timeIntervalSince($0) < restartPolicy.window } + [now]
+        guard let delay = restartPolicy.delay(afterDeaths: helperDeaths, now: now) else {
+            LunoLog.note(LunoLog.codex, "codex-rpc", "Codex keeps exiting; not restarting it until the next question")
+            return
+        }
+        LunoLog.note(LunoLog.codex, "codex-rpc", "Codex exited unexpectedly; restarting in \(delay)")
+        restartTask?.cancel()
+        restartTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled else { return }
+            try? await server.connect()
+        }
     }
 
     func connectChatGPT() async {
@@ -110,7 +134,8 @@ final class CodexProvider: ObservableObject, LLMProvider {
             } while cursor != nil
             threadConfig = ["mcp_servers": servers, "project_doc_max_bytes": 0]
         }
-        let result = try await server.request("thread/start", ["model": voiceModel!, "modelProvider": "openai",
+        guard let voiceModel else { throw BrainFailure("Codex has no voice model yet") }
+        let result = try await server.request("thread/start", ["model": voiceModel, "modelProvider": "openai",
             "baseInstructions": instructions, "cwd": server.directory.path,
             "ephemeral": true, "sandbox": "read-only", "approvalPolicy": "never", "environments": [],
             "selectedCapabilityRoots": [], "config": threadConfig ?? [:]])

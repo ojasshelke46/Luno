@@ -797,6 +797,13 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - A card dropped with its title off every display slides back so it can be grabbed again.
 - **Tests:** `CardPlacementTests` 14/14. A live harness drags a real card with synthetic mouse events: it follows the pointer exactly (−300, +120), the next answer opens at the dropped spot, and the close button still works. The Xcode build succeeds.
 
+### Prompt 12H FIX 5: the crash and crash resilience (2026-12-02)
+
+- **Diagnosis:** [docs/bugs/session-roblox.md](bugs/session-roblox.md), reconstructed from Xcode's launch record, the unified log and the Sent requests. The agent pressed `cmd+w` on the ComputerController actor; `KeyCombo.parse` read the keyboard layout through Text Input Sources off the main thread and macOS trapped.
+- **Fix:** `KeyboardLayoutCache` (main actor reads, any-thread cache, refreshed on input-source switches); force unwraps removed from agent, browser, speech and overlay code; Codex helper supervisor (`HelperRestartPolicy`); extension 1.2.0 fast reconnect + heartbeat + `ping`; `BrowserBridge` waits for reconnects, real 2 s ping, outdated-extension message, "Chrome 158" instead of the user agent; `Luno/CrashRecovery.swift` relaunches after a crash and reopens the last chat.
+- **Tests:** `CrashResilienceTests` 32/32; `scripts/test-sanitizers.sh` passes under Thread and Address Sanitizer; `Luno.xctestplan` adds both sanitizer configurations to the scheme's tests; `scripts/test-browser.sh` passes (stale file-list expectation in `RoutineAndBrowserTests` fixed). The Xcode build succeeds.
+- **Not reproduced deterministically:** the Text Input Sources assertion depends on the Mac's input-source state; the evidence is the log alignment, and the fix removes the off-main call entirely.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

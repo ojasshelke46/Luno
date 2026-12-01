@@ -85,7 +85,7 @@ nonisolated struct KeyCombo: Equatable, Sendable, CustomStringConvertible {
         if let named = namedKeys[keyPart] {
             keyCode = named
         } else if keyPart.count == 1, let character = keyPart.first,
-                  let code = (layout ?? currentLayoutMap())[character] ?? usLayout[character] {
+                  let code = (layout ?? KeyboardLayoutCache.current)[character] ?? usLayout[character] {
             keyCode = code
         } else {
             throw ParseError.unknownKey(keyPart)
@@ -95,8 +95,16 @@ nonisolated struct KeyCombo: Equatable, Sendable, CustomStringConvertible {
         return KeyCombo(keyCode: keyCode, flags: flags, text: normalized)
     }
 
+    /// The US layout, for callers that need a fallback.
+    static var fallbackLayout: [Character: CGKeyCode] { usLayout }
+
     /// Characters → key codes for the active keyboard layout (unshifted).
-    static func currentLayoutMap() -> [Character: CGKeyCode] {
+    /// Main actor only: Text Input Sources asserts the main queue, and reading
+    /// it from the computer controller's actor crashed Luno on 1 Dec
+    /// (docs/bugs/session-roblox.md). Other threads use `KeyboardLayoutCache`.
+    @MainActor static func currentLayoutMap() -> [Character: CGKeyCode] {
+        // Fails every time in a debug build, not only when macOS happens to check.
+        dispatchPrecondition(condition: .onQueue(.main))
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let rawData = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return usLayout }
         let data = Unmanaged<CFData>.fromOpaque(rawData).takeUnretainedValue() as Data
@@ -117,4 +125,43 @@ nonisolated struct KeyCombo: Equatable, Sendable, CustomStringConvertible {
         }
         return map.isEmpty ? usLayout : map
     }
+}
+
+/// The active layout's map, read on the main actor and readable from any
+/// thread. Refreshed at launch and whenever the user switches input source.
+nonisolated enum KeyboardLayoutCache {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var cached: [Character: CGKeyCode]?
+    nonisolated(unsafe) private static var observer: NSObjectProtocol?
+
+    /// The cached map; on the main thread a missing cache is filled first.
+    /// Off the main thread, before the first refresh, the US layout.
+    static var current: [Character: CGKeyCode] {
+        if let map = lock.withLock({ cached }) { return map }
+        if Thread.isMainThread {
+            return MainActor.assumeIsolated { refresh() }
+        }
+        return KeyCombo.fallbackLayout
+    }
+
+    @discardableResult @MainActor
+    static func refresh() -> [Character: CGKeyCode] {
+        let map = KeyCombo.currentLayoutMap()
+        lock.withLock { cached = map }
+        return map
+    }
+
+    /// Fills the cache now and again on every input-source switch.
+    @MainActor static func startObserving() {
+        refresh()
+        guard observer == nil else { return }
+        observer = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { _ = refresh() }
+        }
+    }
+
+    /// Tests: forget the cache.
+    static func reset() { lock.withLock { cached = nil } }
 }

@@ -57,7 +57,8 @@ final class BrowserTabSurface: ComputerSurface {
         var params = params
         params["taskId"] = taskID
         if let tabID, params["tabId"] == nil { params["tabId"] = tabID }
-        let reply = try await bridge.send(name, params, timeout: timeout)
+        let reply: [String: Any]
+        do { reply = try await bridge.send(name, params, timeout: timeout) } catch { throw bridge.explain(error) }
         if let title = reply["title"] as? String { pageTitle = title }
         if let url = reply["url"] as? String { pageURL = url }
         return reply

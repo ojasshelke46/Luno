@@ -49,7 +49,7 @@ nonisolated struct SettingsPane: Equatable, Sendable {
     /// The pane's extension bundle id, optionally with an `?anchor`.
     let identifier: String
 
-    var url: URL { URL(string: "x-apple.systempreferences:\(identifier)")! }
+    var url: URL { URL(string: "x-apple.systempreferences:\(identifier)") ?? URL(fileURLWithPath: "/System/Applications/System Settings.app") }
     /// The extension's bundle id without the anchor.
     var extensionIdentifier: String { String(identifier.split(separator: "?").first ?? "") }
 }

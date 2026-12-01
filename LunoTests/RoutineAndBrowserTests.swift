@@ -90,7 +90,7 @@ struct RoutineAndBrowserTests {
         #expect(!BrowserNativeHost.isHostLaunch(["/Applications/Luno.app/Contents/MacOS/Luno"]))
         let manifest = BrowserExtensionSetup.hostManifest(executablePath: "/Applications/Luno.app/Contents/MacOS/Luno")
         #expect(manifest["name"] as? String == "in.luno.browser" && (manifest["allowed_origins"] as? [String]) == ["chrome-extension://kmnjblgfmdnmgpephacmkaiefcidkimk/"])
-        #expect(BrowserExtensionFiles.all.map(\.name) == ["manifest.json", "background.js", "page-actions.js"])
+        #expect(BrowserExtensionFiles.all.map(\.name) == ["manifest.json", "background.js", "page-actions.js", "agent-engine.js"])
         let rules = AgentInstructions.capabilities(connectedApps: ["Gmail"], browserConnected: true)
         #expect(rules.contains("Gmail") && rules.contains("Ask with ask_user before sending email") && rules.contains("Never type passwords"))
     }

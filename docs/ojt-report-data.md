@@ -176,3 +176,22 @@ What this shows:
 | "what is WhatsApp", "check my email" | could ask "Who should I message?" | answered normally |
 | Why Luno chose something | not visible | "Plan: …" line per turn in the debug panel |
 
+
+## Prompt 12H: the Roblox session (1 Dec 2026)
+
+Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [docs/bugs/session-roblox.md](bugs/session-roblox.md).
+
+### FIX 5: the crash
+
+| Check | Before | After |
+|---|---|---|
+| "Close the video tab" (agent presses `cmd+w`) | crash: `BUG IN CLIENT OF LIBDISPATCH … main-thread` (Text Input Sources read on the controller actor) | layout read on the main actor and cached; an off-main read is a compile error |
+| 200 letter-key presses from background executors while the layout refreshes, Thread Sanitizer | — | 200/200, no reports |
+| Same, Address Sanitizer | — | 200/200, no reports |
+| Force unwraps / `try!` / `as!` in agent, browser, speech and overlay code | 14 | 0 |
+| Codex helper exits on its own | restarted only on the next question (cold start then) | restarted after 1 s, backing off to 16 s; gives up after 5 in 5 min |
+| Chrome extension drops the native port | reconnect within 30 s (alarm) | 0.5 s first retry; 20 s heartbeat; commands wait up to 3 s instead of failing |
+| 15 commands sent across 3 drops (sanitizer harness) | would fail "not connected" | 15/15 answered after the reconnect |
+| Old extension gets a new command | "Unknown command agent.open" | "Reload the Luno extension in chrome://extensions…" |
+| Luno itself dies (outside Xcode) | stays gone | reopens, says "Luno restarted after a problem" and opens the last chat; no relaunch loop |
+| `CrashResilienceTests` | — | 32/32 |

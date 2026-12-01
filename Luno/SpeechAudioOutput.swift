@@ -35,7 +35,7 @@ final class AVAudioEngineSpeechAudioOutput: SpeechAudioOutput {
         sampleRate: Double(SarvamTTSWireFormat.sampleRate),
         channels: 1,
         interleaved: false
-    )!
+    ) ?? AVAudioFormat()
     private lazy var gotItSoundBuffer: AVAudioPCMBuffer? = GotItSound.makeBuffer(format: playbackFormat)
     /// Bumped by stopImmediately so completions of dropped buffers are ignored
     /// (AVAudioPlayerNode also calls completions when it is stopped).

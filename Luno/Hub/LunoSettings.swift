@@ -53,7 +53,7 @@ nonisolated struct ShortcutBinding: Codable, Equatable, Hashable, Sendable {
     static func keyName(_ code: UInt16) -> String {
         let names: [UInt16: String] = [49: "Space", 36: "↩", 53: "Esc", 48: "⇥", 51: "⌫", 123: "←", 124: "→", 125: "↓", 126: "↑"]
         if let name = names[code] { return name }
-        if let character = KeyCombo.currentLayoutMap().first(where: { $0.value == CGKeyCode(code) })?.key {
+        if let character = KeyboardLayoutCache.current.first(where: { $0.value == CGKeyCode(code) })?.key {
             return String(character).uppercased()
         }
         return "Key \(code)"

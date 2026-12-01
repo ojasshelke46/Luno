@@ -6,7 +6,7 @@ enum BrowserExtensionFiles {
   "manifest_version": 3,
   "name": "Luno",
   "description": "Lets Luno's agents work in background tabs: open pages, read, click and type without touching your tab. Passwords are always left to you.",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8CNj9XZUHRSrbmDOABXuCg1hkPwPzBlrTlkMRDW96C1CTr8wSDj4tldKC5i217BZcjYCNIcmrIG7V2e6U+u+llIgk7fmQeBwU4cZkMyVLXkCMMbmwYKqGNe7/MBpqzfYB3LLTJuWVqXlB3EuUCAxXiaed5HyHTg6wa3KR7OKg8IkOo5vrRaM6Z+hHo5ADO2uWms/+RjtwnA8Suoq5QZtbnnZDlq+IUqBbUxAkg5WlUlHQ3OrHcmHjbB4SUu1TRe1mgIFAG0hUo7Lzb+pIkEzaNLKJp2o6qeAt9TNRpI38hjjzkAeWEXd3bJF0yC/vWIEigtGjFE5d9Pa4ealvtS0sQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -37,22 +37,49 @@ import { agentCommands } from "./agent-engine.js";
 const HOST = "in.luno.browser";
 const VERSION = chrome.runtime.getManifest().version;
 let port = null;
+let reconnectAttempts = 0;
+let reconnectTimer = null;
+let heartbeatTimer = null;
+// Backoff after the native port drops (Luno quit, crashed or restarted). The
+// 30 s alarm below is the backstop when this service worker was asleep.
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000, 15000];
 
 function connect() {
   if (port) return;
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   try {
     port = chrome.runtime.connectNative(HOST);
   } catch (error) {
     port = null;
+    scheduleReconnect();
     return;
   }
-  port.onMessage.addListener((message) => handle(message));
+  port.onMessage.addListener((message) => {
+    reconnectAttempts = 0;
+    handle(message);
+  });
   port.onDisconnect.addListener(() => {
-    // Luno quit or isn't installed yet; the alarm below reconnects.
     port = null;
     void chrome.runtime.lastError;
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+    scheduleReconnect();
   });
   port.postMessage({ type: "hello", version: VERSION, browser: navigator.userAgent });
+  // A message every 20 s keeps this service worker awake while Luno is
+  // connected and finds a dead port before a command does.
+  clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(() => {
+    try { port?.postMessage({ type: "heartbeat", version: VERSION }); } catch { port = null; scheduleReconnect(); }
+  }, 20000);
+}
+
+function scheduleReconnect() {
+  if (reconnectTimer || port) return;
+  const delay = RECONNECT_DELAYS_MS[Math.min(reconnectAttempts, RECONNECT_DELAYS_MS.length - 1)];
+  reconnectAttempts += 1;
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
 }
 
 function reply(id, result) {
@@ -101,6 +128,10 @@ async function runInPage(tab, action, args) {
 }
 
 const commands = {
+  // The app's real liveness check (2 s timeout on its side).
+  async "ping"() {
+    return { pong: true, version: VERSION };
+  },
   async "tabs.list"() {
     const tabs = await chrome.tabs.query({});
     return { tabs: tabs.map(summarize) };

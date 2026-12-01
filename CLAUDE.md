@@ -450,6 +450,9 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Drawing/DrawingAnchors.swift` | ~165 | Marks follow their window; scroll or content change fades them and offers "Redraw?". |
 | `Luno/Drawing/TeachingMode.swift` | ~110 | Drawing requests, teaching voice commands and the last explanation's record. |
 | `Luno/Drawing/CompanionManager+Teaching.swift` | ~130 | "Next", "again", "slower", "clear", "explain this part" and redraw. |
+| `Luno/CrashRecovery.swift` | ~130 | Per-run marker, shell watchdog that reopens Luno after a crash (never under a debugger, no loops), "restarted after a problem" + last chat. |
+| `LunoTests/CrashResilienceTests.swift` | ~170 | Off-main key parsing, crash markers and watchdog, Codex restart policy, browser reconnect/ping/outdated extension. |
+| `scripts/test-sanitizers.sh` + `scripts/sanitizer-e2e/` | | The crash path under Thread and Address Sanitizer. `Luno.xctestplan` runs the unit tests in Default, Thread Sanitizer and Address Sanitizer configurations. |
 | `Luno/ResponseCards.swift` | ~445 | Markdown and pipe-table viewers, cursor-side panels, per-display pin stacks, and drag-to-move with a remembered spot (`CardPanelDragger`, `CardPlacement`). |
 | `LunoTests/CardPlacementTests.swift` | ~90 | Drag maths, keeping a dropped card grabbable, reopening at the user's spot. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
@@ -678,6 +681,8 @@ open Luno.xcodeproj
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with
   `git config core.hooksPath .githooks`). Setup and keys: `docs/backend-setup.md`.
+- Sanitizers: `scripts/test-sanitizers.sh`; in Xcode, ⌘U runs the `Luno` test plan (Default, Thread Sanitizer, Address Sanitizer).
+- **Keyboard layout:** only `KeyboardLayoutCache` reads Text Input Sources, on the main actor. Never call TIS from an actor or background queue (it crashed Luno on 1 Dec).
 - Latency logs: Xcode console, or Console.app filtered to subsystem `in.luno.app`.
 
 ## Code style & conventions

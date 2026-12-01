@@ -99,7 +99,7 @@ nonisolated struct WhatsAppRequest: Equatable, Sendable {
     /// The deep link that opens the chat with the text filled in.
     func deepLink(web: Bool) -> URL? {
         guard case .phone(let digits) = recipient else { return nil }
-        var components = URLComponents(string: web ? "https://web.whatsapp.com/send" : "whatsapp://send")!
+        guard var components = URLComponents(string: web ? "https://web.whatsapp.com/send" : "whatsapp://send") else { return nil }
         components.queryItems = [URLQueryItem(name: "phone", value: digits), URLQueryItem(name: "text", value: message)]
         return components.url
     }
@@ -262,7 +262,9 @@ extension ComputerTaskRunner {
                 return (.handOver("I couldn't find the chat search. " + handOver), steps)
             }
             if Self.needsLogin(screen) { return (.finished(.failed, "Please log in to WhatsApp Web first, then ask me again."), steps) }
-            let search = WhatsAppScreen.searchField(in: screen.elements)!
+            guard let search = WhatsAppScreen.searchField(in: screen.elements) else {
+                return (.handOver("I couldn't find the chat search. " + handOver), steps)
+            }
             await act(.click(.element(search.id)), "searching chats", on: screen)
             await act(.key("cmd+a"), "searching chats")
             await act(.typeText(name, into: nil), "searching for \(name)")
