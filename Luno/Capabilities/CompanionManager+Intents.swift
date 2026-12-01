@@ -9,11 +9,17 @@
 //
 
 import AppKit
+import Combine
 import Foundation
 
 extension CompanionManager {
     /// Live sources for the capability registry (called once at start).
     func configureCapabilities() {
+        // Luno's tabs survive app restarts in the extension: learn them on every connect.
+        browserBridge.$connectedBrowser.removeDuplicates().sink { [weak self] browser in
+            guard browser != nil else { return }
+            Task { await self?.tabRegistry.refresh() }
+        }.store(in: &settingsCancellables)
         capabilities.sources.browserName = { [weak self] in self?.browserBridge.browserDisplayName }
         capabilities.sources.tabCount = { [weak self] in
             self?.refreshTabCountIfStale()
@@ -146,6 +152,7 @@ extension CompanionManager {
             NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
         }
         let id = plan.map { computerTasks.start(goal: goal, plan: $0, job: job) } ?? computerTasks.start(goal: goal)
+        if let id, computerTasks.tasks.first(where: { $0.id == id })?.plan.engine == .browser { browserTasksStarted += 1 }
         guard let id else {
             // No engine fits (Chrome isn't connected for a web task): a background agent does it.
             agents.start(task: goal)

@@ -275,6 +275,10 @@ final class CompanionManager: ObservableObject {
     /// Composio apps for agents, Chrome control and scheduled routines.
     private(set) var connections: AppConnections!
     let browserBridge = BrowserBridge()
+    /// The tabs Luno opened, for "close the video tab you opened".
+    lazy var tabRegistry = TabRegistryController(bridge: browserBridge)
+    /// Browser tasks started since launch: "close the video" may mean one of their tabs.
+    var browserTasksStarted = 0
     let browserSetup = BrowserExtensionSetup()
     private(set) var routines: RoutineStore!
     private var routineScheduler: RoutineScheduler?
@@ -786,7 +790,7 @@ final class CompanionManager: ObservableObject {
                                             source: .typed, speaks: speak, chatID: chatID)
     }
 
-    private var settingsCancellables: Set<AnyCancellable> = []
+    var settingsCancellables: Set<AnyCancellable> = []
 
     /// Applies settings that live outside the views.
     private func observeSettings() {

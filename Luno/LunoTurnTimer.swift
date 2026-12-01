@@ -25,6 +25,8 @@ final class LunoTurnTimer {
         case responsePlanned = "response_planned"
         /// The user's own Chrome tab was read through the extension.
         case browserTabRead = "browser_tab_read"
+        /// Luno's own tabs closed in the background.
+        case browserTabsClosed = "browser_tabs_closed"
         case privacyShieldComplete = "privacy_shield_complete"
         case screenWithheld = "screen_withheld"
         case dictationPasted = "dictation_pasted"

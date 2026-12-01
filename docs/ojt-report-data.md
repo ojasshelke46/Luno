@@ -210,3 +210,15 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | "Play the video" | — | plays (`video: playing`) |
 | "Summarise this page" with Preview in front | — | stays a screen question (not Chrome) |
 | Engine harness's own "user's tab stayed active" checks | compared −1 with −1 (wrong key) | compare real tab ids |
+
+### FIX 3: Luno's tabs and closing them
+
+`scripts/test-browser-engine.sh` 29/29 (6 new). `TabRegistryTests` 23/23.
+
+| Check | Before | After |
+|---|---|---|
+| "Close the video tab you opened" | foreground planner clicked the tab strip (switched tabs), pressed cmd+w, crashed | resolved to the playing agent tab, closed in the background; tab count 4 → 3, active tab unchanged; "Closed it." |
+| Closing the user's own tab through Luno's close command | — | refused by the extension |
+| "Close all your tabs" | — | closed Luno's 2, only the user's tab left |
+| Several possible tabs | — | picker: "Which tab should I close?" |
+| Debugger after the tab closed | — | detached first; commands to the closed tab fail cleanly |

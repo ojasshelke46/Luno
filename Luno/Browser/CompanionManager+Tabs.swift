@@ -26,6 +26,11 @@ extension CompanionManager {
     @discardableResult
     func routeTabRequest(_ transcript: String, source: ChatMessage.Source, chatID: String?,
                          screens: Task<[CompanionScreenCapture], Error>? = nil) -> Bool {
+        if let reference = TabCloseCommand.parse(transcript), browserBridge.isConnected,
+           Self.closeMeansLunosTabs(transcript, reference: reference, knownTabs: tabRegistry.cachedTabs.count, tasksStarted: browserTasksStarted) {
+            closeLunoTabs(reference, request: transcript, source: source, chatID: chatID)
+            return true
+        }
         let change = TabTargetPolicy.ruleChange(in: transcript)
         if !change.isEmpty {
             applyRuleChange(change, transcript: transcript, source: source, chatID: chatID, screens: screens)
@@ -53,6 +58,47 @@ extension CompanionManager {
             return false
         }
         return true
+    }
+
+    /// "Close the video" is about Luno's tabs when it says so, or when Luno has tabs open.
+    nonisolated static func closeMeansLunosTabs(_ transcript: String, reference: TabReference, knownTabs: Int, tasksStarted: Int) -> Bool {
+        if reference == .allOfLunos { return true }
+        let words = TabTargetPolicy.normalized(transcript)
+        if [" you ", " your ", " opened ", " luno ", " tumne "].contains(where: words.contains) { return true }
+        return knownTabs > 0 || tasksStarted > 0
+    }
+
+    /// Resolves and closes Luno's tabs in the background: no switching, the task in it stops first.
+    func closeLunoTabs(_ reference: TabReference, request: String, source: ChatMessage.Source, chatID: String?) {
+        let timer = currentTurnTimer
+        Task { [weak self] in
+            guard let self else { return }
+            let started = ContinuousClock.now
+            let tabs = await tabRegistry.refresh()
+            var targets = TabCloseCommand.resolve(reference, in: tabs)
+            if targets.isEmpty {
+                speakWhenFree(tabs.isEmpty ? "I don't have any tabs open." : "I couldn't tell which of my tabs you mean.")
+                return
+            }
+            if targets.count > 1, reference != .allOfLunos {
+                // Ambiguous: a small picker (voice or click).
+                guard let index = await computerTasks.pickOutsideTask("Which tab should I close?", options: targets.map(\.pickerLabel)),
+                      targets.indices.contains(index) else { return }
+                targets = [targets[index]]
+            }
+            for target in targets {
+                if let task = computerTasks.tasks.first(where: { $0.id == target.taskID }) { computerTasks.stop(task.id) }
+            }
+            do {
+                let closed = try await tabRegistry.close(targets)
+                timer?.mark(.browserTabsClosed, detail: "\(closed) tab(s) · \(Int((ContinuousClock.now - started).components.attoseconds / 1_000_000_000_000_000 + (ContinuousClock.now - started).components.seconds * 1000)) ms")
+                let line = closed == 0 ? "That tab was already closed." : closed == 1 ? "Closed it." : "Closed \(closed) tabs."
+                speakWhenFree(line)
+                chatStore?.recordTurn(question: request, source: source, answer: line, card: nil, chips: [], screenshots: [], into: chatID)
+            } catch {
+                speakWhenFree("I couldn't close it: \(browserBridge.explain(error).localizedDescription)")
+            }
+        }
     }
 
     /// Stops browser tasks working in Luno's own tabs (never one in the user's tab).

@@ -11,7 +11,8 @@
     "scripting",
     "alarms",
     "debugger",
-    "tabGroups"
+    "tabGroups",
+    "storage"
   ],
   "host_permissions": [
     "<all_urls>"

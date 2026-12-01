@@ -85,7 +85,7 @@ function waitForLoad(tabId, timeoutMs = 20000) {
 }
 
 function summarize(tab) {
-  return { tabId: tab.id, windowId: tab.windowId, url: tab.url ?? "", title: tab.title ?? "", active: tab.active };
+  return { tabId: tab.id, windowId: tab.windowId, url: tab.url ?? "", title: tab.title ?? "", active: tab.active, audible: Boolean(tab.audible) };
 }
 
 async function runInPage(tab, action, args) {

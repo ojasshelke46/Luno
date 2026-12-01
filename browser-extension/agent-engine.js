@@ -11,6 +11,16 @@ const GROUP_COLORS = { operator: "red", browser: "purple", research: "green", wr
 const attached = new Set();
 const owners = new Map();      // tabId → taskId (one task per tab)
 const quiet = new Map();       // tabId → media allowed? Agent tabs start muted with autoplay blocked.
+// Every tab Luno opened (not the user's), kept in session storage so a
+// service worker that slept still knows which tabs are Luno's to close.
+const lunoTabs = new Map();    // tabId → { taskId, purpose, openedAt }
+const sessionStore = globalThis.chrome?.storage?.session;
+const restoredTabs = sessionStore ? sessionStore.get("lunoTabs").then((saved) => {
+  for (const [id, info] of Object.entries(saved?.lunoTabs ?? {})) lunoTabs.set(Number(id), info);
+}).catch(() => {}) : Promise.resolve();
+function saveLunoTabs() {
+  if (sessionStore) sessionStore.set({ lunoTabs: Object.fromEntries(lunoTabs) }).catch(() => {});
+}
 let workspaceWindowId = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,8 +48,11 @@ async function attach(tabId) {
   await cdp(tabId, "Page.setWebLifecycleState", { state: "active" }).catch(() => {});
 }
 
-chrome.debugger?.onDetach?.addListener((source) => { attached.delete(source.tabId); });
-chrome.tabs?.onRemoved?.addListener((tabId) => { attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId); });
+chrome.debugger?.onDetach?.addListener((source) => { attached.delete(source?.tabId); });
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId);
+  if (lunoTabs.delete(tabId)) saveLunoTabs();
+});
 // Runs in every document of an agent tab before the page's own scripts: media
 // stays paused unless Luno allowed it (the user asked to play something).
 const QUIET_MEDIA_SOURCE = `(() => {
@@ -208,6 +221,9 @@ export const agentCommands = {
       // Blank first: muted, autoplay blocked before the page's first script, then the page.
       tab = await chrome.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
       claim(tab.id, taskId);
+      await restoredTabs;
+      lunoTabs.set(tab.id, { taskId, purpose: String(title), openedAt: Date.now() });
+      saveLunoTabs();
       quiet.set(tab.id, Boolean(allowMedia));
       if (!allowMedia) await chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
       if (chrome.tabGroups) {
@@ -221,6 +237,37 @@ export const agentCommands = {
     await loaded(tab.id);
     const current = await chrome.tabs.get(tab.id);
     return { tabId: current.id, url: current.url, title: current.title, active: current.active, muted: Boolean(current.mutedInfo?.muted) };
+  },
+
+  /** The tabs Luno opened that are still open, with what they show and whether they're playing. */
+  async "agent.listTabs"() {
+    await restoredTabs;
+    const tabs = [];
+    for (const [tabId, info] of lunoTabs) {
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (!tab) { lunoTabs.delete(tabId); continue; }
+      tabs.push({ tabId, title: tab.title ?? "", url: tab.url ?? "", audible: Boolean(tab.audible), muted: Boolean(tab.mutedInfo?.muted),
+                  active: Boolean(tab.active), taskId: info.taskId, purpose: info.purpose, openedAt: info.openedAt });
+    }
+    saveLunoTabs();
+    return { tabs };
+  },
+
+  /** Closes Luno's own tabs in the background: debugger detached first, never activated. Other tabs are refused. */
+  async "agent.closeTabs"({ tabIds = [] }) {
+    await restoredTabs;
+    const closed = [], refused = [];
+    for (const tabId of tabIds) {
+      if (!lunoTabs.has(tabId)) { refused.push(tabId); continue; }
+      if (attached.has(tabId)) await chrome.debugger.detach({ tabId }).catch(() => {});
+      attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId);
+      // Already gone counts as closed.
+      await chrome.tabs.remove(tabId).catch(() => {});
+      lunoTabs.delete(tabId);
+      closed.push(tabId);
+    }
+    saveLunoTabs();
+    return { closed, refused };
   },
 
   /** Lets an agent tab play (the user asked to play something), or quiets it again. */

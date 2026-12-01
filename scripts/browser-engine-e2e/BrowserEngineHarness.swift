@@ -186,7 +186,34 @@ struct BrowserEngineHarness {
         check(ruled.result.succeeded && inUsersTab.tabID == userTab?.id && afterRule?.url.hasSuffix("/search.html") == true && countAfterRule == before,
               "under \"use my tab\", the search loaded in the user's tab (\(ruled.result.summary))")
         await inUsersTab.finish()
+
+        // Prompt 12H FIX 3: Luno's tabs are known, closed by description, in the background.
+        let registry = TabRegistryController(bridge: bridge)
+        let known = await registry.refresh()
+        check(known.contains { $0.tabID == video.tabID } && !known.contains { $0.tabID == userTab?.id },
+              "the registry lists Luno's tabs (\(known.count)) and not the user's")
+        _ = try? await bridge.send("agent.allowMedia", ["taskId": "task-video", "tabId": video.tabID ?? -1, "allow": true])
+        try? await Task.sleep(for: .milliseconds(1200))
+        let playing = await registry.refresh()
+        let videoRequest = TabCloseCommand.parse("Close the video tab you opened") ?? .allOfLunos
+        let targets = TabCloseCommand.resolve(videoRequest, in: playing)
+        check(targets.map(\.tabID) == [video.tabID ?? -1], "\"the video tab you opened\" is the playing one (\(targets.map(\.pickerLabel)))")
+        let beforeClose = await tabCount(), activeBeforeClose = await activeTab()
+        let closedVideo = (try? await registry.close(targets)) ?? 0
+        let activeAfterClose = await activeTab(), countAfterClose = await tabCount()
+        check(closedVideo == 1 && countAfterClose == beforeClose - 1 && activeAfterClose?.id == activeBeforeClose?.id,
+              "closed it in the background without switching tabs (\(beforeClose) → \(countAfterClose))")
+        let refusedUsers = try? await bridge.send("agent.closeTabs", ["tabIds": [userTab?.id ?? -1]])
+        let countAfterRefusal = await tabCount()
+        check((refusedUsers?["refused"] as? [Any])?.count == 1 && countAfterRefusal == countAfterClose, "the user's tab is never closed by Luno")
+        let closeVideoAgain = try? await bridge.send("agent.click", ["taskId": "task-video", "tabId": video.tabID ?? -1, "x": 5, "y": 5])
+        check(closeVideoAgain == nil, "the closed tab's debugger session is gone cleanly")
         await video.finish()
+        let everything = TabCloseCommand.resolve(TabCloseCommand.parse("close all your tabs") ?? .described([]), in: await registry.refresh())
+        let closedAll = (try? await registry.close(everything)) ?? 0
+        let remaining = (try? await bridge.send("tabs.list", [:]))?["tabs"] as? [[String: Any]] ?? []
+        check(closedAll == everything.count && remaining.count == 1 && remaining.first?["tabId"] as? Int == userTab?.id,
+              "\"close all your tabs\" closed Luno's \(closedAll) and left only the user's")
 
         // 5. Release: the ghost and the debugger go, the tab stays for the user.
         await search.finish()

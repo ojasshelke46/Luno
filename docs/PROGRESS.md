@@ -820,6 +820,13 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - intent, planner and messaging suites unchanged (70/70, 38/38, 64/64; planner held-out 20/20).
   - The Xcode build succeeds.
 
+### Prompt 12H FIX 3: TabRegistry and closing tabs (2026-12-02)
+
+- `Luno/Browser/TabRegistry.swift`: `LunoTab`, `TabCloseCommand` (parse and resolve), `TabRegistryController` (list and close through the extension; cache refreshed on connect).
+- **Extension 1.2.0:** `storage` permission, `agent.listTabs`, `agent.closeTabs` (detach, then remove, never activate, Luno's tabs only). `tabs.list` reports `audible`.
+- **Routing:** close commands go first (with corrections). A task in the tab stops first, and a picker appears when ambiguous. New latency stage `browser_tabs_closed`.
+- **Tests:** `TabRegistryTests` 23/23; `scripts/test-browser-engine.sh` 29/29; `scripts/test-browser.sh` passes. The Xcode build succeeds.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

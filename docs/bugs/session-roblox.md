@@ -101,3 +101,13 @@ No `.ips` crash report exists: the app ran under Xcode's debugger, which catches
   - Every later browser task gets the rules in its planner context. The scheduler turns agent-tab plans into "your tab" plans while the rule holds.
   - Corrections and tab references are checked **before** a waiting task can take them as an answer. In step 3, "open a main tab on my current open browser" was swallowed as an answer.
 - **Media:** an agent tab opens blank and muted, gets a script that stops every `play()` before the page's own scripts run, and only then loads the page. `agent.allowMedia` lets it play when the request asks to ("play the video"). A "no videos" rule also pauses audible tabs at once.
+
+### Fix 3: Luno's tabs, and closing them (`Luno/Browser/TabRegistry.swift`)
+
+- **Registry:** the extension keeps every tab Luno opened in `chrome.storage.session` (so the list survives the service worker sleeping): its task, purpose and when it opened. `agent.listTabs` returns them with title, URL and whether they're playing.
+- **References:** `TabCloseCommand` parses "close the video tab you opened", "that YouTube tab", "close this video" and "close all your tabs". Resolution prefers the tab that's playing, then matches site, title and purpose words. Several matches get a small picker ("Which tab should I close?").
+  - "Close my tab" and "this tab" are the user's own, and Luno doesn't resolve them.
+  - "Close all your tabs" means only Luno's.
+- **Closing:** `agent.closeTabs` detaches the debugger first, then calls `chrome.tabs.remove`, and never activates a tab. It refuses any tab Luno didn't open. A task working in the tab is stopped first, then Luno says "Closed it."
+- **Clean-up:** `onRemoved` and `onDetach` clean up without errors, and a tab that's already gone counts as closed.
+- **Routing:** close commands are checked first (with corrections), so step 5 never reaches the foreground planner that clicked through the user's tab strip.
