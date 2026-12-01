@@ -790,6 +790,13 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - The draw-anywhere anchor fixture now orders itself to the front. On this macOS, `activate(ignoringOtherApps:)` left it behind System Settings.
 - **Not tested here:** live model answers with the new policy. The eval checks the planner's choice, not what the model then draws.
 
+### Answer cards you can move (2026-12-01, user request)
+
+- Drag the open answer card, or the pinned stack, by its title row or edges to anywhere on any display. The body text stays selectable for copying.
+- Later answers open where the user last dropped one, for the rest of the app session. Double-click the title to bring answers back beside the cursor.
+- A card dropped with its title off every display slides back so it can be grabbed again.
+- **Tests:** `CardPlacementTests` 14/14. A live harness drags a real card with synthetic mouse events: it follows the pointer exactly (−300, +120), the next answer opens at the dropped spot, and the close button still works. The Xcode build succeeds.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

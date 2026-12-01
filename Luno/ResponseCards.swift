@@ -162,6 +162,9 @@ private struct CardContent: View {
     let togglePin: () -> Void
     let dismiss: () -> Void
     let runAsAgent: (() -> Void)?
+    let dragger: CardPanelDragger
+    /// Double-clicking the open card's title forgets any spot the user chose and puts answers back beside the cursor.
+    var followCursorAgain: (() -> Void)?
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
@@ -169,6 +172,12 @@ private struct CardContent: View {
             VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
                 HStack(alignment: .top, spacing: LunoDS.Spacing.xs) {
                     Text(verbatim: card.question).lunoText(.headline).foregroundStyle(palette.text).lineLimit(2)
+                        // The title is the visible grip; the whole card drags.
+                        .onContinuousHover { phase in
+                            if case .active = phase { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
+                        }
+                        .onTapGesture(count: 2) { followCursorAgain?() }
+                        .help(followCursorAgain == nil ? "Drag to move" : "Drag to move. Double-click to bring answers back beside the cursor")
                     Spacer(minLength: LunoDS.Spacing.xxs)
                     if let runAsAgent {
                         LunoIconButton(systemImage: "sparkles", help: "Hand this to a helper", size: .small, action: runAsAgent)
@@ -182,6 +191,10 @@ private struct CardContent: View {
                 CardBlocksView(blocks: card.blocks)
             }
         }
+        // A few points of slack so a click on a button is never read as a drag.
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { value in dragger.changed(translationSoFar: value.translation) }
+            .onEnded { _ in dragger.ended() })
         .padding(.trailing, LunoDS.Shadow.small.width + 2)
         .padding(.bottom, LunoDS.Shadow.small.height + 2)
         .lunoThemed()
@@ -199,6 +212,11 @@ final class ResponseCardController {
     private var currentPanel: NSPanel?
     private var pinned: [Item] = []
     private var stacks: [NSScreen: NSPanel] = [:]
+    /// Where the user last dropped an answer card (top-left, global AppKit
+    /// coordinates). Later answers open there instead of next to the cursor,
+    /// for this app session.
+    private(set) var userPlacedCardTopLeft: CGPoint?
+    private var userPlacedStackTopLeft: [NSScreen: CGPoint] = [:]
     var currentCard: ResponseCard? { current?.card }
     /// Set by the manager: the card's sparkles button starts a background job.
     var onRunAsAgent: ((ResponseCard) -> Void)?
@@ -247,11 +265,19 @@ final class ResponseCardController {
         pinned.removeAll()
     }
 
-    private func content(for item: Item, pinned: Bool) -> some View {
+    private func content(for item: Item, pinned: Bool, dragger: CardPanelDragger) -> some View {
         CardContent(card: item.card, pinned: pinned,
                     togglePin: { [weak self] in self?.togglePin(item.card.id) },
                     dismiss: { [weak self] in self?.dismiss(item.card.id) },
-                    runAsAgent: onRunAsAgent.map { handler in { handler(item.card) } })
+                    runAsAgent: onRunAsAgent.map { handler in { handler(item.card) } },
+                    dragger: dragger,
+                    followCursorAgain: pinned ? nil : { [weak self] in self?.followCursorAgain() })
+    }
+
+    /// Forget the user's spot and put the open card back beside the pointer.
+    func followCursorAgain() {
+        userPlacedCardTopLeft = nil
+        if let current { show(current, near: NSEvent.mouseLocation) }
     }
 
     private func show(_ item: Item, near mouse: CGPoint) {
@@ -259,18 +285,28 @@ final class ResponseCardController {
         current = item
         let area = item.screen.visibleFrame.insetBy(dx: 8, dy: 8)
         let width = min(392, area.width)
-        let content = content(for: item, pinned: false)
+        let dragger = CardPanelDragger()
+        let content = content(for: item, pinned: false, dragger: dragger)
         let height = min(area.height, 350, NSHostingView(rootView: content.frame(width: width)).fittingSize.height.rounded(.up))
-        var horizontal = mouse.x + 18
-        if horizontal + width > area.maxX { horizontal = mouse.x - width - 18 }
-        var rect = CGRect(x: max(area.minX, min(horizontal, area.maxX - width)),
+        var rect: CGRect
+        if let topLeft = userPlacedCardTopLeft {
+            // The user chose a spot: keep using it, wherever the cursor is.
+            rect = CardPlacement.frame(topLeft: topLeft, size: CGSize(width: width, height: height),
+                                       screens: NSScreen.screens.map(\.visibleFrame))
+        } else {
+            var horizontal = mouse.x + 18
+            if horizontal + width > area.maxX { horizontal = mouse.x - width - 18 }
+            rect = CGRect(x: max(area.minX, min(horizontal, area.maxX - width)),
                           y: max(area.minY, min(mouse.y - height - 12, area.maxY - height)),
                           width: width, height: height)
-        if let stack = stacks[item.screen], stack.frame.intersects(rect) {
-            rect.origin.x = max(area.minX, stack.frame.minX - width - 8)
+            if let stack = stacks[item.screen], stack.frame.intersects(rect) {
+                rect.origin.x = max(area.minX, stack.frame.minX - width - 8)
+            }
         }
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoResponseCard")
+        dragger.panel = panel
+        dragger.onDrop = { [weak self] frame in self?.userPlacedCardTopLeft = CGPoint(x: frame.minX, y: frame.maxY) }
         present(ScrollView { content.lunoPopInOnAppear(anchor: .topLeading) }.scrollIndicators(.never), in: panel, frame: rect)
         currentPanel = panel
     }
@@ -280,10 +316,11 @@ final class ResponseCardController {
         guard !items.isEmpty else { stacks.removeValue(forKey: screen)?.close(); return }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 8)
         let width = min(360, area.width)
+        let dragger = CardPanelDragger()
         // A pile of stickers: each card a little offset and tilted.
         let stack = VStack(spacing: LunoDS.Spacing.sm) {
             ForEach(Array(items.enumerated()), id: \.element.card.id) { index, item in
-                self.content(for: item, pinned: true)
+                self.content(for: item, pinned: true, dragger: dragger)
                     .rotationEffect(.degrees(index.isMultiple(of: 2) ? -0.8 : 0.9))
                     .offset(x: index.isMultiple(of: 2) ? 0 : -6)
             }
@@ -294,8 +331,12 @@ final class ResponseCardController {
         let panel = stacks[screen] ?? makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoPinnedCards")
         stacks[screen] = panel
-        present(ScrollView { stack }, in: panel,
-                frame: CGRect(x: area.maxX - width, y: area.maxY - height, width: width, height: height))
+        dragger.panel = panel
+        dragger.onDrop = { [weak self] frame in self?.userPlacedStackTopLeft[screen] = CGPoint(x: frame.minX, y: frame.maxY) }
+        let frame = userPlacedStackTopLeft[screen].map {
+            CardPlacement.frame(topLeft: $0, size: CGSize(width: width, height: height), screens: NSScreen.screens.map(\.visibleFrame))
+        } ?? CGRect(x: area.maxX - width, y: area.maxY - height, width: width, height: height)
+        present(ScrollView { stack }, in: panel, frame: frame)
     }
 
     private func makePanel() -> NSPanel {
@@ -319,4 +360,85 @@ final class ResponseCardController {
 
 private final class CardHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Moves a borderless card panel with the mouse. SwiftUI's DragGesture reports
+/// positions relative to the window, and the window itself is what moves, so
+/// those values would chase their own tail; the drag reads the global mouse
+/// position instead.
+final class CardPanelDragger {
+    weak var panel: NSWindow?
+    var onDrop: ((CGRect) -> Void)?
+    var mouseLocation: () -> CGPoint = { NSEvent.mouseLocation }
+    var visibleScreenFrames: () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
+    private var start: (mouse: CGPoint, origin: CGPoint)?
+
+    /// `translationSoFar` is only read on the first change: the gesture reports
+    /// once the mouse has already moved a few points, and the window has not moved
+    /// yet, so subtracting it recovers where the press began and the card stays
+    /// exactly under the pointer. SwiftUI's y axis points down; AppKit's points up.
+    func changed(translationSoFar: CGSize = .zero) {
+        guard let panel else { return }
+        let mouse = mouseLocation()
+        if start == nil {
+            start = (CGPoint(x: mouse.x - translationSoFar.width, y: mouse.y + translationSoFar.height), panel.frame.origin)
+        }
+        guard let start else { return }
+        NSCursor.closedHand.set()
+        panel.setFrameOrigin(CardPlacement.dragged(origin: start.origin, from: start.mouse, to: mouse))
+    }
+
+    func ended() {
+        start = nil
+        guard let panel else { return }
+        let settled = CardPlacement.keepReachable(panel.frame, screens: visibleScreenFrames())
+        if settled != panel.frame { panel.setFrame(settled, display: true) }
+        NSCursor.openHand.set()
+        onDrop?(settled)
+    }
+}
+
+/// Pure placement rules for cards the user moves by hand.
+enum CardPlacement {
+    /// The grip strip at the top of a card that must stay on some display, so a
+    /// card dropped half off-screen can still be grabbed again.
+    static let gripHeight: CGFloat = 36
+    static let minimumVisibleWidth: CGFloat = 80
+
+    static func dragged(origin: CGPoint, from startMouse: CGPoint, to mouse: CGPoint) -> CGPoint {
+        CGPoint(x: origin.x + mouse.x - startMouse.x, y: origin.y + mouse.y - startMouse.y)
+    }
+
+    /// The card as dropped when its grip is still on a display; otherwise moved
+    /// the shortest way back onto the display it overlaps most (or the first).
+    static func keepReachable(_ frame: CGRect, screens: [CGRect]) -> CGRect {
+        guard !screens.isEmpty else { return frame }
+        let grip = CGRect(x: frame.minX, y: frame.maxY - gripHeight, width: frame.width, height: gripHeight)
+        let gripReachable = screens.contains { screen in
+            let overlap = screen.intersection(grip)
+            return !overlap.isNull && overlap.width >= min(minimumVisibleWidth, frame.width) && overlap.height >= gripHeight - 1
+        }
+        if gripReachable { return frame }
+        let target = screens.max { area(frame.intersection($0)) < area(frame.intersection($1)) } ?? screens[0]
+        return clamp(frame, into: target)
+    }
+
+    /// A card of the given size whose top-left corner is at the remembered spot,
+    /// kept inside the display that spot is on.
+    static func frame(topLeft: CGPoint, size: CGSize, screens: [CGRect]) -> CGRect {
+        let frame = CGRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+        guard let screen = screens.first(where: { $0.insetBy(dx: -1, dy: -1).contains(topLeft) })
+                ?? screens.max(by: { area(frame.intersection($0)) < area(frame.intersection($1)) }) else { return frame }
+        return clamp(frame, into: screen)
+    }
+
+    private static func clamp(_ frame: CGRect, into screen: CGRect) -> CGRect {
+        let width = min(frame.width, screen.width)
+        let height = min(frame.height, screen.height)
+        return CGRect(x: min(max(frame.minX, screen.minX), screen.maxX - width),
+                      y: min(max(frame.minY, screen.minY), screen.maxY - height),
+                      width: width, height: height)
+    }
+
+    private static func area(_ rect: CGRect) -> CGFloat { rect.isNull ? 0 : rect.width * rect.height }
 }

@@ -450,7 +450,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Drawing/DrawingAnchors.swift` | ~165 | Marks follow their window; scroll or content change fades them and offers "Redraw?". |
 | `Luno/Drawing/TeachingMode.swift` | ~110 | Drawing requests, teaching voice commands and the last explanation's record. |
 | `Luno/Drawing/CompanionManager+Teaching.swift` | ~130 | "Next", "again", "slower", "clear", "explain this part" and redraw. |
-| `Luno/ResponseCards.swift` | ~285 | Markdown and pipe-table viewers, cursor-side panels and per-display pin stacks. |
+| `Luno/ResponseCards.swift` | ~445 | Markdown and pipe-table viewers, cursor-side panels, per-display pin stacks, and drag-to-move with a remembered spot (`CardPanelDragger`, `CardPlacement`). |
+| `LunoTests/CardPlacementTests.swift` | ~90 | Drag maths, keeping a dropped card grabbable, reopening at the user's spot. |
 | `LunoTests/VisualReplyTests.swift` | ~100 | Fragmented records, malformed tags, display scaling, Markdown tables and PDF export. |
 | `Luno/WalkthroughSession.swift` | ~470 | Step loop, completion checks, rephrasing, commands, prompts, plan parsing, change detection, input monitor. |
 | `Luno/WalkthroughRecord.swift` | ~65 | Per-step screenshot, pointer, drawings and guidance: the engine ↔ export contract. |
