@@ -187,6 +187,22 @@ struct BrowserEngineHarness {
               "under \"use my tab\", the search loaded in the user's tab (\(ruled.result.summary))")
         await inUsersTab.finish()
 
+        // Prompt 12H FIX 4: scrolling in a background tab is checked, with a fallback.
+        let reader = BrowserTabSurface(bridge: bridge, taskID: "task-scroll", kind: .research, title: "Article")
+        _ = await reader.perform(.openURL("\(base)/article.html"), screenshot: false)
+        let scrolled = try? await bridge.send("agent.scroll", ["taskId": "task-scroll", "tabId": reader.tabID ?? -1, "dy": 600])
+        let scrollAfter = scrolled?["after"] as? [Double], scrollBefore = scrolled?["before"] as? [Double]
+        let fromY: Double = scrollBefore?.last ?? -1, toY: Double = scrollAfter?.last ?? -1
+        let method: String = scrolled?["method"] as? String ?? "failed"
+        check(toY > fromY, "scrolling a background tab moves the page (\(method): \(Int(fromY)) → \(Int(toY)))")
+        let atEnd = try? await bridge.send("agent.scroll", ["taskId": "task-scroll", "tabId": reader.tabID ?? -1, "dy": -100000])
+        _ = atEnd
+        let pastTop = try? await bridge.send("agent.scroll", ["taskId": "task-scroll", "tabId": reader.tabID ?? -1, "dy": -600])
+        check(pastTop == nil, "scrolling past the top says it didn't move instead of claiming success")
+        let userAfterScroll = await activeTab()
+        check(userAfterScroll?.id == userTab?.id, "the user's tab stayed active while Luno scrolled its own")
+        await reader.finish()
+
         // Prompt 12H FIX 3: Luno's tabs are known, closed by description, in the background.
         let registry = TabRegistryController(bridge: bridge)
         let known = await registry.refresh()

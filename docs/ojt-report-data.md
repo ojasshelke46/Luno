@@ -236,3 +236,19 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | Render time (offline Mermaid, 9 boxes) | — | 0.3–0.6 s |
 | Exports | — | PNG (90 colours in the sample) and vector PDF (~15 KB) |
 | Unusable spec from the brain | — | falls back to a spoken answer with a card |
+
+### FIX 4: sluggishness, scrolling and the performance budget
+
+`scripts/test-performance.sh` (a browser task with its preview showing on a text-heavy page, 20 s working and 10 s idle) 6/6. Engine harness 32/32. `PerformanceBudgetTests` 6/6. Instruments Time Profiler on the same run, before and after:
+
+| Measure | Budget | Before | After |
+|---|---|---|---|
+| Luno CPU while a browser task runs | < 10% | 13.3% | 0.8% |
+| Luno CPU idle | < 2% | 0.2% | 0.1% |
+| Memory (footprint) | < 400 MB | 173 MB | 16 MB |
+| Slowest browser action (page read) | < 800 ms | 21 ms | 19 ms |
+| Worst main-thread stall | — | 292 ms (11 over 100 ms in 20 s) | 4 ms (none over 100 ms) |
+| Main-thread busy time in the profile | — | 1,334 ms | 219 ms |
+| Text recognition for previews | — | every 1–1.5 s per preview, 493 ms of CPU | none (previews skip it) |
+| Preview pictures in 20 s | — | ~15, full size | 4, small |
+| Scrolling a background tab | — | not checked; could report success without moving | 0 → 600 px, checked; past the top reports "didn't scroll" |

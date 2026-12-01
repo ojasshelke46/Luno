@@ -62,7 +62,8 @@ final class MenuBarPanelManager: NSObject {
 
     init(companionManager: CompanionManager) {
         self.companionManager = companionManager
-        self.latencyDebugPanelController = LatencyDebugPanelController(listeningStatus: companionManager.listeningStatus)
+        self.latencyDebugPanelController = LatencyDebugPanelController(listeningStatus: companionManager.listeningStatus,
+                                                                       performance: companionManager.performance)
         super.init()
         createStatusItem()
 

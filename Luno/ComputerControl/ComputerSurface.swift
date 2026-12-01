@@ -195,9 +195,11 @@ final class BackgroundAppSurface: ComputerSurface {
         ComputerTaskRunner.point(of: action, on: screen)
     }
 
+    /// The preview's picture: a small capture of the window. It stays on the user's
+    /// screen (never sent to a model), so it skips the privacy shield's text recognition.
     func thumbnail() async -> NSImage? {
-        guard let capture = try? await captureScreens().first else { return nil }
-        return NSImage(data: capture.imageData)
+        guard let app, let windowID else { return nil }
+        return try? await BackgroundWindows.thumbnail(windowID: windowID, pid: app.processIdentifier)
     }
 
     func previewFraction(ghost: CGPoint?) -> CGPoint? {

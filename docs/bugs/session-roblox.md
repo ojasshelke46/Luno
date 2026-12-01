@@ -122,3 +122,23 @@ No `.ips` crash report exists: the app ran under Xcode's debugger, which catches
 - **Teaching:** boxes appear step by step in sync with each spoken sentence. The current step pulses and earlier ones dim. "Next", "again" and "slower" work.
 - **The card:** it can be pinned, opened large in its own window, exported as PNG or PDF, saved into the chat and dragged.
 - **Follow-ups:** the request carries the conversation's topic and last turns. `ConversationReferents.lastTopic` is set from real questions and searches. "Search it on Google" becomes a search for the topic, not for "it".
+
+### Fix 4: sluggishness and scrolling
+
+**Measured:** `scripts/test-performance.sh` runs a browser task in a background tab of a throwaway Chrome for Testing, with its preview showing, on a text-heavy article page. It runs 20 s of planner-like page reads, then 10 s idle. Instruments' Time Profiler (`xctrace record --template 'Time Profiler'`) recorded the same run before and after.
+
+**Found:**
+- **Previews:** every 1–1.5 s, each preview took a full `agent.snapshot`: page text, all elements, and a screenshot. It then ran the privacy shield's Vision text recognition on it.
+  - For browser tabs this ran *synchronously on the main thread* (`BrowserTabSurface` is main-actor), blocking it while Vision worked. Vision used 493 ms of CPU on worker threads in the 20 s run.
+  - Snapshot parsing (the label and line redaction) and JPEG decoding were on the main thread too, at 127 ms.
+  - Main-thread busy time was 1,334 ms. Stalls reached 292 ms, 11 of them over 100 ms. CPU was 13.3%, over the 10% budget.
+- **The preview placeholder:** its animated dots in that floating card can cost a full core. This surfaced when a first picture was slow.
+- **Scrolling:** a synthetic wheel event in a background tab wasn't checked. If the page ignored it, the step reported success anyway.
+
+**Changed:**
+- **Previews:** a new `agent.thumbnail` takes one small screenshot (40% scale, JPEG quality 50). It does no page read and no text recognition: a preview is shown only on the user's screen and never sent to a model. Previews refresh every 5 s and only while visible, decode off the main thread, and show a static placeholder.
+- **Planner screenshots:** these still get the full privacy shield, but off the main thread. Snapshot parsing and redaction also run off main.
+- **Extension frames:** JSON is decoded on the socket's reader thread.
+- **The debugger:** it detaches from tabs no task has used for 90 s and re-attaches on the next command.
+- **`agent.scroll`:** it compares the scroll position before and after. It falls back from the wheel to scrolling the scrollable element under the point (and the reverse), and reports `not_scrolled` instead of a false success.
+- **Debug panel:** it shows CPU, memory, the slowest recent browser action and the worst main-thread stall against the budget, sampled only while the panel is open.

@@ -306,6 +306,20 @@ enum BackgroundWindows {
         return 0
     }
 
+    /// A small picture of one window for Luno's preview (never sent anywhere).
+    static func thumbnail(windowID: CGWindowID, pid: pid_t, maxWidth: CGFloat = 520) async throws -> NSImage? {
+        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
+        guard let window = content.windows.first(where: { $0.windowID == windowID }) else { return nil }
+        let filter = SCContentFilter(desktopIndependentWindow: window)
+        let configuration = SCStreamConfiguration()
+        let shrink = min(1, maxWidth / max(window.frame.width, 1))
+        configuration.width = max(1, Int(window.frame.width * shrink))
+        configuration.height = max(1, Int(window.frame.height * shrink))
+        configuration.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+        return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+    }
+
     /// One window, even behind others, as a shielded capture the planner can use.
     static func capture(windowID: CGWindowID, pid: pid_t, label: String) async throws -> CompanionScreenCapture {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)

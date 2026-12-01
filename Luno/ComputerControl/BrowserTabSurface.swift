@@ -195,35 +195,61 @@ final class BrowserTabSurface: ComputerSurface {
             return ScreenSummary(appName: "Chrome", bundleID: "com.google.Chrome", windowTitle: "No tab yet", windowFrame: nil, elements: [])
         }
         let snapshot = try await command("agent.snapshot", ["screenshot": false])
-        return summary(from: snapshot, includeText: includeText)
+        return await parsedOffMain(snapshot)
     }
 
-    func summary(from snapshot: [String: Any], includeText: Bool) -> ScreenSummary {
-        if let size = snapshot["viewport"] as? [Double], size.count >= 2 { viewport = CGSize(width: size[0], height: size[1]) }
-        let raw = snapshot["elements"] as? [[String: Any]] ?? []
+    /// A snapshot from the extension; JSON objects aren't Sendable, but this one is only read.
+    nonisolated struct Snapshot: @unchecked Sendable { let object: [String: Any] }
+
+    /// What a snapshot says, worked out off the main thread (redaction runs a few
+    /// regexes over every label and line, which stalled the UI on long pages).
+    nonisolated struct ParsedSnapshot: Sendable {
+        var viewport: CGSize?
+        var summary: ScreenSummary
+    }
+
+    nonisolated static func parse(_ snapshot: Snapshot) -> ParsedSnapshot {
+        let object = snapshot.object
+        var viewport: CGSize?
+        if let size = object["viewport"] as? [Double], size.count >= 2 { viewport = CGSize(width: size[0], height: size[1]) }
+        let raw = object["elements"] as? [[String: Any]] ?? []
         let elements: [ScreenElement] = raw.compactMap { item in
             guard let ref = item["ref"] as? String else { return nil }
             let rect = (item["rect"] as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil } ?? .zero
             let secret = item["secret"] as? Bool == true
-            return ScreenElement(id: ref, role: Self.axRole(item["role"] as? String ?? "", type: item["type"] as? String),
+            return ScreenElement(id: ref, role: axRole(item["role"] as? String ?? "", type: item["type"] as? String),
                                  label: SensitiveText.redacted(item["label"] as? String ?? ""),
                                  value: secret ? nil : (item["value"] as? String).map(SensitiveText.redacted),
                                  frame: rect, isEnabled: item["disabled"] as? Bool != true, isFocused: item["focused"] as? Bool == true,
                                  isSecure: secret, actions: [])
         }
-        lastElements = elements
-        var summary = ScreenSummary(appName: "Chrome", bundleID: "com.google.Chrome", windowTitle: snapshot["title"] as? String,
-                                    windowFrame: CGRect(origin: .zero, size: viewport), elements: elements)
-        summary.url = snapshot["url"] as? String
+        var summary = ScreenSummary(appName: "Chrome", bundleID: "com.google.Chrome", windowTitle: object["title"] as? String,
+                                    windowFrame: CGRect(origin: .zero, size: viewport ?? CGSize(width: 1280, height: 800)), elements: elements)
+        summary.url = object["url"] as? String
         if let focused = elements.first(where: \.isFocused), !focused.isSecure { summary.focusedText = focused.value }
         // Page text is cheap here and is how messages and ticks show up.
-        if let text = snapshot["text"] as? String {
+        if let text = object["text"] as? String {
             summary.recognizedText = text.split(separator: "\n").prefix(120).map { SensitiveText.redacted(String($0)) }
         }
-        return summary
+        return ParsedSnapshot(viewport: viewport, summary: summary)
     }
 
-    static func axRole(_ aria: String, type: String?) -> String {
+    func summary(from snapshot: [String: Any], includeText: Bool) -> ScreenSummary {
+        apply(Self.parse(Snapshot(object: snapshot)))
+    }
+
+    private func apply(_ parsed: ParsedSnapshot) -> ScreenSummary {
+        if let size = parsed.viewport { viewport = size }
+        lastElements = parsed.summary.elements
+        return parsed.summary
+    }
+
+    private func parsedOffMain(_ snapshot: [String: Any]) async -> ScreenSummary {
+        let box = Snapshot(object: snapshot)
+        return apply(await Task.detached(priority: .userInitiated) { Self.parse(box) }.value)
+    }
+
+    nonisolated static func axRole(_ aria: String, type: String?) -> String {
         switch aria {
         case "textbox": type == "search" ? "AXSearchField" : "AXTextArea"
         case "searchbox": "AXSearchField"
@@ -240,13 +266,19 @@ final class BrowserTabSurface: ComputerSurface {
     func captureScreens() async throws -> [CompanionScreenCapture] {
         guard tabID != nil else { return [] }
         let snapshot = try await command("agent.snapshot", ["screenshot": true])
-        let summary = summary(from: snapshot, includeText: false)
-        guard let base64 = snapshot["screenshot"] as? String, let data = Data(base64Encoded: base64),
-              let source = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
-        lastScreenshot = data
-        // Password boxes are blurred like on screen captures.
+        let summary = await parsedOffMain(snapshot)
+        guard let base64 = snapshot["screenshot"] as? String else { return [] }
+        // Decoding and the privacy shield (Vision text recognition) run off the main thread.
         let secure = summary.elements.filter(\.isSecure).map { $0.frame }
-        let protected = try PrivacyShield.protect(source, display: CGRect(origin: .zero, size: viewport), secureFields: secure)
+        let page = viewport
+        let shielded = try await Task.detached(priority: .userInitiated) { () throws -> (Data, ShieldedJPEG)? in
+            guard let data = Data(base64Encoded: base64),
+                  let source = NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            // Password boxes are blurred like on screen captures.
+            return (data, try PrivacyShield.protect(source, display: CGRect(origin: .zero, size: page), secureFields: secure))
+        }.value
+        guard let (data, protected) = shielded else { return [] }
+        lastScreenshot = data
         let primaryHeight = NSScreen.screens.first?.frame.height ?? viewport.height
         return [CompanionScreenCapture(protectedImage: protected, label: "screen1 · Chrome tab \(pageTitle) · \(protected.width)×\(protected.height) pixels",
                                        isCursorScreen: false, displayWidthInPoints: Int(viewport.width), displayHeightInPoints: Int(viewport.height),
@@ -258,9 +290,13 @@ final class BrowserTabSurface: ComputerSurface {
     /// Not on the user's screen: the ghost lives inside the page and in the preview.
     func ghostPoint(for action: ComputerAction, on screen: ScreenSummary?) -> CGPoint? { nil }
 
+    /// The preview's picture: one small screenshot, decoded off the main thread. It
+    /// stays on the user's screen (never sent to a model), so no text recognition.
     func thumbnail() async -> NSImage? {
-        if tabID != nil, let fresh = try? await captureScreens().first { return NSImage(data: fresh.imageData) }
-        return lastScreenshot.flatMap(NSImage.init(data:))
+        guard tabID != nil, let reply = try? await command("agent.thumbnail", ["scale": 0.4], timeout: .seconds(4)),
+              let base64 = reply["image"] as? String else { return lastScreenshot.flatMap(NSImage.init(data:)) }
+        let data = await Task.detached(priority: .utility) { Data(base64Encoded: base64) }.value
+        return data.flatMap(NSImage.init(data:))
     }
 
     func previewFraction(ghost: CGPoint?) -> CGPoint? {

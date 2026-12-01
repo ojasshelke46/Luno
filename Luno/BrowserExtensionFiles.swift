@@ -481,7 +481,19 @@ async function cdp(tabId, method, params = {}) {
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
 
+const lastUsed = new Map();    // tabId → when a command last used its debugger session
+// Debugger sessions on tabs no task has touched for 90 s are detached; the next command re-attaches.
+const IDLE_DETACH_MS = 90000;
+setInterval(() => {
+  const now = Date.now();
+  for (const tabId of [...attached]) {
+    if (now - (lastUsed.get(tabId) ?? 0) < IDLE_DETACH_MS) continue;
+    chrome.debugger.detach({ tabId }).catch(() => {});
+    attached.delete(tabId);
+  }
+}, 30000);
 async function attach(tabId) {
+  lastUsed.set(tabId, Date.now());
   if (attached.has(tabId)) return;
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
@@ -501,7 +513,7 @@ async function attach(tabId) {
 
 chrome.debugger?.onDetach?.addListener((source) => { attached.delete(source?.tabId); });
 chrome.tabs?.onRemoved?.addListener((tabId) => {
-  attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId);
+  attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId); lastUsed.delete(tabId);
   if (lunoTabs.delete(tabId)) saveLunoTabs();
 });
 // Runs in every document of an agent tab before the page's own scripts: media
@@ -614,6 +626,31 @@ function selectAllInPage(ref) {
   return false;
 }
 
+/** Where the page (or the scrollable box under a point) is scrolled to. */
+function scrollPositionAt(x, y) {
+  let element = document.elementFromPoint(x, y);
+  while (element && element !== document.body && element !== document.documentElement) {
+    const style = getComputedStyle(element);
+    if (/(auto|scroll)/.test(style.overflowY + style.overflowX) && (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth)) {
+      return [element.scrollLeft, element.scrollTop];
+    }
+    element = element.parentElement;
+  }
+  return [window.scrollX, window.scrollY];
+}
+function scrollElementAt(x, y, dx, dy) {
+  let element = document.elementFromPoint(x, y);
+  while (element && element !== document.body && element !== document.documentElement) {
+    const style = getComputedStyle(element);
+    if (/(auto|scroll)/.test(style.overflowY + style.overflowX) && (element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth)) {
+      element.scrollBy({ left: dx, top: dy, behavior: "instant" });
+      return true;
+    }
+    element = element.parentElement;
+  }
+  window.scrollBy({ left: dx, top: dy, behavior: "instant" });
+  return true;
+}
 const KEYS = {
   enter: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" }, return: { key: "Enter", code: "Enter", keyCode: 13, text: "\r" },
   tab: { key: "Tab", code: "Tab", keyCode: 9 }, escape: { key: "Escape", code: "Escape", keyCode: 27 }, esc: { key: "Escape", code: "Escape", keyCode: 27 },
@@ -838,18 +875,45 @@ export const agentCommands = {
     return { tabId, pressed: key };
   },
 
+  /** Scrolls and checks it worked: a wheel event at the point, else the scrollable element there scrolled directly (or the other way round). */
   async "agent.scroll"({ taskId, tabId, dx = 0, dy = 0, x, y, ref }) {
     await ownedTab(tabId, taskId);
     await attach(tabId);
     if (ref) {
       const point = await inPage(tabId, revealInPage, [ref, false]);
       if (!point) throw failure("not_found", `No element ${ref} on this page.`);
-      return { tabId, revealed: ref };
+      return { tabId, revealed: ref, method: "scrollIntoView" };
     }
     const viewport = (await inPage(tabId, rectsInPage, [[]]))?.viewport ?? [1280, 800];
-    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x: x ?? viewport[0] / 2, y: y ?? viewport[1] / 2, deltaX: dx, deltaY: dy });
-    await sleep(200);
-    return { tabId, scrolled: dy };
+    const at = { x: x ?? viewport[0] / 2, y: y ?? viewport[1] / 2 };
+    const before = await inPage(tabId, scrollPositionAt, [at.x, at.y]);
+    await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x: at.x, y: at.y, deltaX: dx, deltaY: dy });
+    await sleep(250);
+    let after = await inPage(tabId, scrollPositionAt, [at.x, at.y]);
+    let method = "wheel";
+    if (JSON.stringify(after) === JSON.stringify(before)) {
+      // Background tabs and some pages ignore synthetic wheels: scroll the element under the point.
+      await inPage(tabId, scrollElementAt, [at.x, at.y, dx, dy]);
+      await sleep(150);
+      after = await inPage(tabId, scrollPositionAt, [at.x, at.y]);
+      method = "element";
+    }
+    const moved = JSON.stringify(after) !== JSON.stringify(before);
+    if (!moved) throw failure("not_scrolled", "The page didn't scroll there (it may be at the end already).");
+    return { tabId, scrolled: dy, method, before, after };
+  },
+
+  /** A small picture of the tab for Luno's preview: no page read, no text recognition. */
+  async "agent.thumbnail"({ taskId, tabId, scale = 0.4 }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    const viewport = (await inPage(tabId, rectsInPage, [[]]).catch(() => null))?.viewport ?? [1280, 800];
+    const shot = await Promise.race([
+      cdp(tabId, "Page.captureScreenshot", { format: "jpeg", quality: 50, optimizeForSpeed: true,
+                                             clip: { x: 0, y: 0, width: viewport[0], height: viewport[1], scale } }).catch(() => null),
+      sleep(1500).then(() => null),
+    ]);
+    return { tabId, image: shot?.data ?? null };
   },
 
   /** Ends the task's hold on the tab: the ghost goes, the debugger detaches; the tab stays for the user. */

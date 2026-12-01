@@ -838,6 +838,19 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `DiagramTests` 33/33; `scripts/test-diagrams.sh` 14/14; planner, router and intent suites unchanged. The Xcode build succeeds, and `mermaid.min.js` ships in the bundle.
 - **Not tested here:** a live ChatGPT diagram (the stub brain proves the pipeline), and real Sarvam timing of the reveals.
 
+### Prompt 12H FIX 4: sluggishness, scrolling, performance budget (2026-12-02)
+
+- **Cause** (Time Profiler): previews ran a full snapshot plus Vision text recognition every 1–1.5 s, on the main thread for browser tabs.
+- **Fix:**
+  - `agent.thumbnail` (small and no text recognition), every 5 s and only while visible;
+  - parsing, decoding and shielding off the main thread;
+  - extension frames decoded off main;
+  - idle debugger detach after 90 s;
+  - checked scrolling with a fallback;
+  - `Luno/PerformanceMonitor.swift` in the debug panel (CPU, memory, slowest browser action, main-thread stalls, against the budget).
+- **Tests:** `scripts/test-performance.sh` 6/6 (CPU 13.3% → 0.8%, stalls 292 → 4 ms); `scripts/test-browser-engine.sh` 32/32; `PerformanceBudgetTests` 6/6. The Xcode build succeeds.
+- **Not covered:** the element-scroll fallback only runs when a wheel is ignored, and the test page doesn't ignore it.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

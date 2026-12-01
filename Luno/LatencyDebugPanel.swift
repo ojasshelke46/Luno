@@ -15,16 +15,20 @@ import SwiftUI
 final class LatencyDebugPanelController {
     private var panel: NSPanel?
     private let listeningStatus: ListeningStatus
+    private let performance: PerformanceMonitor
 
-    init(listeningStatus: ListeningStatus) {
+    init(listeningStatus: ListeningStatus, performance: PerformanceMonitor = PerformanceMonitor()) {
         self.listeningStatus = listeningStatus
+        self.performance = performance
     }
 
     func toggle() {
         if let panel, panel.isVisible {
             panel.orderOut(nil)
+            performance.stop()
             return
         }
+        performance.start()
         if panel == nil {
             createPanel()
         }
@@ -46,7 +50,7 @@ final class LatencyDebugPanelController {
         debugPanel.isReleasedWhenClosed = false
         debugPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         debugPanel.contentView = NSHostingView(
-            rootView: LatencyDebugView(latencyLog: LatencyLog.shared, listeningStatus: listeningStatus)
+            rootView: LatencyDebugView(latencyLog: LatencyLog.shared, listeningStatus: listeningStatus, performance: performance)
         )
         if let screenFrame = NSScreen.main?.visibleFrame {
             debugPanel.setFrameOrigin(NSPoint(x: screenFrame.maxX - 480, y: screenFrame.maxY - 440))
@@ -58,10 +62,12 @@ final class LatencyDebugPanelController {
 private struct LatencyDebugView: View {
     @ObservedObject var latencyLog: LatencyLog
     @ObservedObject var listeningStatus: ListeningStatus
+    @ObservedObject var performance: PerformanceMonitor
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+            performanceRow
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Latency").lunoText(.title).foregroundStyle(palette.text)
@@ -94,6 +100,29 @@ private struct LatencyDebugView: View {
         .frame(minWidth: 400, minHeight: 280)
         .background(palette.background)
         .lunoThemed()
+    }
+}
+
+extension LatencyDebugView {
+    /// CPU, memory, the slowest recent browser action and main-thread stalls, against the budget.
+    @ViewBuilder var performanceRow: some View {
+        if let reading = performance.reading {
+            let budget = performance.budget
+            let problems = performance.overruns
+            VStack(alignment: .leading, spacing: 2) {
+                Text(String(format: "CPU %.1f%% of %.0f%% (%@) · memory %.0f of %.0f MB", reading.cpuPercent,
+                            reading.isWorking ? budget.workingCPU : budget.idleCPU, reading.isWorking ? "task running" : "idle",
+                            reading.memoryMB, budget.memoryMB))
+                    .lunoText(.callout).foregroundStyle(problems.isEmpty ? palette.text : LunoDS.Colors.errorRed)
+                Text("Browser actions: slowest \(reading.slowestBrowserAction.map { "\($0) ms" } ?? "—") of \(budget.browserActionMilliseconds) · main thread worst stall \(reading.mainThreadWorstStallMilliseconds) ms")
+                    .lunoText(.caption).foregroundStyle(palette.secondaryText)
+                if !problems.isEmpty {
+                    Text("Over budget: " + problems.joined(separator: "; ")).lunoText(.caption).foregroundStyle(LunoDS.Colors.errorRed)
+                }
+            }
+        } else {
+            Text("Measuring CPU and memory…").lunoText(.caption).foregroundStyle(palette.secondaryText)
+        }
     }
 }
 

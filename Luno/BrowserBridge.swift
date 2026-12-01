@@ -14,6 +14,11 @@ import Combine
 import Foundation
 import os
 
+/// A decoded frame from the extension, handed from the socket's reader thread to the main actor.
+nonisolated struct BrowserFrame: @unchecked Sendable {
+    let object: [String: Any]
+}
+
 struct BrowserError: LocalizedError, Equatable {
     let code: String
     let message: String
@@ -30,6 +35,14 @@ final class BrowserBridge: ObservableObject {
     /// When the extension last answered a ping or sent its heartbeat.
     @Published private(set) var lastHeard: Date?
     @Published private(set) var lastPingMilliseconds: Int?
+    /// The last 60 commands and how long each took (ms), for the performance budget (< 800 ms each).
+    private(set) var recentCommandTimes: [(command: String, milliseconds: Int)] = []
+
+    private func recordTiming(_ command: String, since started: ContinuousClock.Instant) {
+        let elapsed = ContinuousClock.now - started
+        recentCommandTimes.append((command, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)))
+        if recentCommandTimes.count > 60 { recentCommandTimes.removeFirst(recentCommandTimes.count - 60) }
+    }
 
     /// "Chrome 158" rather than the whole user-agent string.
     var browserDisplayName: String? { connectedBrowser.map(Self.browserName(fromUserAgent:)) }
@@ -68,7 +81,12 @@ final class BrowserBridge: ObservableObject {
 
     func start() {
         server.start(
-            onFrame: { [weak self] data in MainActor.assumeIsolated { self?.receive(data) } },
+            // Decoded on the socket's reader thread: page text and screenshots never stall the UI.
+            onFrame: { [weak self] data in
+                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+                let frame = BrowserFrame(object: object)
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(frame.object) } }
+            },
             onDisconnect: { [weak self] in MainActor.assumeIsolated { self?.disconnected() } }
         )
     }
@@ -107,6 +125,8 @@ final class BrowserBridge: ObservableObject {
         }
         nextID += 1
         let id = nextID
+        let started = ContinuousClock.now
+        defer { if command != "ping" { recordTiming(command, since: started) } }
         let message: [String: Any] = ["type": "command", "id": id, "command": command, "params": params]
         let frame = try JSONSerialization.data(withJSONObject: message)
         let reply: Reply = try await withCheckedThrowingContinuation { continuation in
@@ -145,8 +165,7 @@ final class BrowserBridge: ObservableObject {
         return agent.contains("Mozilla/") ? "Chrome" : agent
     }
 
-    private func receive(_ data: Data) {
-        guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+    private func receive(_ message: [String: Any]) {
         switch message["type"] as? String {
         case "hello":
             connectedBrowser = message["browser"] as? String ?? "Chrome"
@@ -187,7 +206,7 @@ final class BrowserBridge: ObservableObject {
 }
 
 /// POSIX Unix-socket server. Accepting and reading happen on background
-/// threads; frames and disconnects are delivered on the main queue.
+/// threads; frames are delivered on the reader thread, disconnects on the main queue.
 nonisolated final class BrowserSocketServer: @unchecked Sendable {
     private let path: String
     private let lock = NSLock()
@@ -231,7 +250,7 @@ nonisolated final class BrowserSocketServer: @unchecked Sendable {
                 if previous >= 0 { shutdown(previous, SHUT_RDWR) }
                 Thread {
                     while let frame = BrowserNativeHost.readFrame(accepted) {
-                        DispatchQueue.main.async { onFrame(frame) }
+                        onFrame(frame)  // on this reader thread; the bridge hops to main after decoding
                     }
                     self.lock.lock()
                     let wasCurrent = self.client == accepted

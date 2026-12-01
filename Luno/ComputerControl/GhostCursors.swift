@@ -136,16 +136,23 @@ final class GhostCursorController {
         thumbnailTasks.removeAll()
     }
 
-    /// Once a second: which windows are out of sight, and fresh pictures for their previews.
+    /// How often a visible preview gets a new picture. Every 1.5 s, each with a full
+    /// page read and Vision text recognition, made Luno sluggish (12H FIX 4).
+    static let previewRefresh: Duration = .seconds(5)
+    /// Pictures taken, for the performance harness and the debug panel.
+    private(set) var thumbnailsTaken = 0
+
+    /// Once a second: which windows are out of sight, and (every 5 s) fresh pictures for the previews on screen.
     private func tick() {
         scheduler.refreshVisibility()
         for preview in model.previews where thumbnailTasks[preview.id] == nil {
-            guard let surface = scheduler.surface(for: preview.id) else { continue }
+            guard let surface = scheduler.surface(for: preview.id), previewPanels[preview.id]?.isVisible ?? true else { continue }
+            thumbnailsTaken += 1
             thumbnailTasks[preview.id] = Task { [weak self] in
                 let image = await surface.thumbnail()
                 guard let self else { return }
                 if let index = self.model.previews.firstIndex(where: { $0.id == preview.id }), let image { self.model.previews[index].image = image }
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: Self.previewRefresh)
                 self.thumbnailTasks[preview.id] = nil
             }
         }
@@ -348,7 +355,9 @@ private struct GhostPreviewCard: View {
                             if let image = preview.image {
                                 Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                             } else {
-                                palette.surface.overlay(LunoWorkingDots().foregroundStyle(palette.secondaryText))
+                                // Static on purpose: animated dots in this floating card cost a full core
+                                // whenever the first picture was slow (12H FIX 4).
+                                palette.surface.overlay(Text("Loading preview…").lunoText(.caption).foregroundStyle(palette.secondaryText))
                             }
                         }
                         .frame(width: GhostCursorController.previewSize.width - 20, height: 120)

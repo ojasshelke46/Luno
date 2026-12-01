@@ -275,6 +275,13 @@ final class CompanionManager: ObservableObject {
     /// Composio apps for agents, Chrome control and scheduled routines.
     private(set) var connections: AppConnections!
     let browserBridge = BrowserBridge()
+    /// CPU, memory and browser action times against the budget (the debug panel).
+    lazy var performance: PerformanceMonitor = {
+        let monitor = PerformanceMonitor()
+        monitor.isWorking = { [weak self] in self?.computerTasks.isActive ?? false }
+        monitor.browserActionTimes = { [weak self] in self?.browserBridge.recentCommandTimes.suffix(20).map(\.milliseconds) ?? [] }
+        return monitor
+    }()
     /// The tabs Luno opened, for "close the video tab you opened".
     lazy var tabRegistry = TabRegistryController(bridge: browserBridge)
     /// Browser tasks started since launch: "close the video" may mean one of their tabs.
