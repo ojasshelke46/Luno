@@ -63,3 +63,34 @@ on VoxCeleb. Licensed under Creative Commons Attribution 4.0 International
 (16-bit weights), with the network written out from the published ResNet34
 architecture; the outputs match the original to a cosine similarity of 0.9999.
 Luno runs it only on the user's Mac; no audio or voiceprint leaves it.
+
+## Mermaid
+
+Luno's generated diagrams are drawn offline by Mermaid 12.4.1
+(https://github.com/mermaid-js/mermaid), bundled unchanged as
+`Luno/Diagrams/mermaid.min.js` (SHA-256 9b5293fd4b93ee841010d1089147c585d2a29a7f9605070d2a0d8d3c32f90820).
+
+The MIT License (MIT)
+
+Copyright (c) 2014 - 2022 Knut Sveidqvist
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The bundled build also carries the notices of its own dependencies in its
+header comments (all MIT or similarly permissive).

@@ -222,3 +222,17 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | "Close all your tabs" | — | closed Luno's 2, only the user's tab left |
 | Several possible tabs | — | picker: "Which tab should I close?" |
 | Debugger after the tab closed | — | detached first; commands to the closed tab fail cleanly |
+
+### FIX 1: generated diagrams
+
+`scripts/test-diagrams.sh` (real manager, scripted brain, no audio) 14/14. `DiagramTests` 33/33. Planner held-out eval still 20/20.
+
+| Check | Before | After |
+|---|---|---|
+| "Give me details and explain me through a diagram" after a Roblox answer | the text card updated; no diagram | a Roblox Studio flowchart (9 boxes, 5 steps), on topic |
+| "Can you search it on Google … with a proper diagram and graph?" (the real 1 Dec wording) | Google search for "its details with a proper diagram and graph" | a diagram (planner `voice+diagram`) |
+| "search it on Google" after a topic | searched the word "it" | searches the topic |
+| Boxes vs. speech | — | revealed with each sentence: steps [0,1,2,3,4] |
+| Render time (offline Mermaid, 9 boxes) | — | 0.3–0.6 s |
+| Exports | — | PNG (90 colours in the sample) and vector PDF (~15 KB) |
+| Unusable spec from the brain | — | falls back to a spoken answer with a card |

@@ -92,7 +92,8 @@ extension CompanionManager {
             }
         }
         let referents = referents(for: chatID)
-        let resolved = referents.resolve(transcript)
+        // "Search it on Google" after a Roblox answer searches Roblox, not the word "it".
+        let resolved = referents.resolveTopic(referents.resolve(transcript))
         // An installed app by name, or a message with its pieces: before anything else may search the web for it.
         if forcedIntent == nil, pendingMessageRecipient == nil, routeAppOrMessage(resolved, source: source, chatID: chatID) {
             LunoLog.note(LunoLog.router, "router", "intent app or message", detail: resolved)
@@ -217,6 +218,7 @@ extension CompanionManager {
     func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?, announces: Bool = true,
                         onSummary: ((String) -> Void)? = nil) -> Bool {
         if announces { speakWhenFree("Searching for \(query).") }
+        updateReferents(for: chatID) { $0.lastTopic = query }
         let plan = EnginePlan(engine: .browser, appName: "Google", kind: .research)
         let job: TaskScheduler.Job = { [weak self] surface, item in
             guard let self else { return WebSearchRequest.failedReport(item.goal, "Luno closed.") }

@@ -111,3 +111,14 @@ No `.ips` crash report exists: the app ran under Xcode's debugger, which catches
 - **Closing:** `agent.closeTabs` detaches the debugger first, then calls `chrome.tabs.remove`, and never activates a tab. It refuses any tab Luno didn't open. A task working in the tab is stopped first, then Luno says "Closed it."
 - **Clean-up:** `onRemoved` and `onDetach` clean up without errors, and a tab that's already gone counts as closed.
 - **Routing:** close commands are checked first (with corrections), so step 5 never reaches the foreground planner that clicked through the user's tab strip.
+
+### Fix 1: generated diagrams (`Luno/Diagrams/`)
+
+- **Planner:** a request for a diagram ("diagram", "flowchart", "draw it out", "show me visually", "mind map") is decided before the "doing" branch.
+  - When the words point at the screen ("this", "here"), Luno draws on it (12F).
+  - Otherwise the new `.diagram` modality generates one. A diagram request is never answered with text only.
+- **Spec:** the brain returns a `DiagramSpec`: boxes, arrows, labels, a colour group per box, and steps that each pair one spoken sentence with the boxes it reveals. Sequence and timeline diagrams may come as raw Mermaid. Luno repairs the spec (safe ids, unknown arrows dropped, every box in some step) and writes Mermaid itself. If the spec is unusable, Luno falls back to a spoken answer with a card.
+- **Rendering:** the bundled Mermaid 12.4.1 (MIT, offline) runs in a `WKWebView` themed to LunoDS: cream, 3 px ink outlines, hard ink shadows and the six helper colours.
+- **Teaching:** boxes appear step by step in sync with each spoken sentence. The current step pulses and earlier ones dim. "Next", "again" and "slower" work.
+- **The card:** it can be pinned, opened large in its own window, exported as PNG or PDF, saved into the chat and dragged.
+- **Follow-ups:** the request carries the conversation's topic and last turns. `ConversationReferents.lastTopic` is set from real questions and searches. "Search it on Google" becomes a search for the topic, not for "it".

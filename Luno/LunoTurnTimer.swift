@@ -27,6 +27,10 @@ final class LunoTurnTimer {
         case browserTabRead = "browser_tab_read"
         /// Luno's own tabs closed in the background.
         case browserTabsClosed = "browser_tabs_closed"
+        /// The brain returned a diagram spec (or failed to).
+        case diagramPlanned = "diagram_planned"
+        /// The diagram card finished drawing.
+        case diagramRendered = "diagram_rendered"
         case privacyShieldComplete = "privacy_shield_complete"
         case screenWithheld = "screen_withheld"
         case dictationPasted = "dictation_pasted"

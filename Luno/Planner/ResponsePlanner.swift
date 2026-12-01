@@ -23,7 +23,9 @@ import Foundation
 
 nonisolated enum ResponseModality: String, CaseIterable, Codable, Sendable, Comparable {
     case voice, draw, point, walkthrough, card, action, agent
-    static func < (first: Self, second: Self) -> Bool { allCases.firstIndex(of: first)! < allCases.firstIndex(of: second)! }
+    /// A generated diagram about a topic (nothing on screen to draw on).
+    case diagram
+    static func < (first: Self, second: Self) -> Bool { (allCases.firstIndex(of: first) ?? 0) < (allCases.firstIndex(of: second) ?? 0) }
 }
 
 /// What kind of thing is on screen, from the app in front and its window title.
@@ -83,7 +85,7 @@ nonisolated struct ResponsePlan: Equatable, Sendable {
 
     /// One line for the brain, with the turn's plan.
     var promptLine: String? {
-        guard !routesToTools, !modalities.contains(.walkthrough) else { return nil }
+        guard !routesToTools, !modalities.contains(.walkthrough), !modalities.contains(.diagram) else { return nil }
         var parts: [String] = []
         if modalities.contains(.draw) { parts.append("teach it with drawings, step by step (each step's [DRAW] records just before its sentence)") }
         if modalities.contains(.point) { parts.append("point at it with the [POINT] header and say one short line") }
@@ -109,6 +111,12 @@ enum ResponsePlanner {
     static let structured = ["compare", "comparison", "difference between", "differences between", "pros and cons", "list the", "list all", "list of", "make a list",
                              " vs ", " versus ", "top 10", "top ten", "table of", "in a table", "step by step guide", "timeline of", "summary of", "summarise this",
                              "summarize this", "all the", "every "]
+    /// "Explain it through a diagram", "make a flowchart", "show me visually".
+    static let diagramPhrases = ["diagram", "flowchart", "flow chart", "draw it out", "draw this out", "show me visually", "explain visually",
+                                 "visually explain", "visualise", "visualize", "mind map", "mindmap", "concept map", "chart it out",
+                                 "graph of how", "diagram bana", "chitra", "आरेख"]
+    /// Words that point at something on screen (stronger than "it", which in a follow-up means the topic).
+    static let screenPointers: Set<String> = ["this", "these", "here", "ye", "yeh", "isko", "iska", "यह", "ये", "इसे", "इसका"]
     static let agentWords = ["research", "write a", "write an", "draft a", "draft an", "make a report", "write me", "every morning", "every day", "every evening",
                              "every week", "remind me every"]
 
@@ -142,6 +150,16 @@ enum ResponsePlanner {
         if contains(raw, noDrawing) { override = .noDrawing }
         if contains(raw, justTell) { override = .justTell }
         if contains(raw, drawIt) { override = .drawIt }
+
+        // A diagram, asked for: drawn on a visual on screen when the words point at it,
+        // otherwise generated. Never text only. Before "doing", so "search it… with a diagram" is a diagram.
+        if contains(raw, diagramPhrases) && override != .justTell && override != .noDrawing {
+            let pointsAtScreen = circled || !words.isDisjoint(with: screenPointers) || contains(raw, ["on screen", "on my screen", "on the screen"])
+            if pointsAtScreen {
+                return ResponsePlan(modalities: [.voice, .draw], reason: "a diagram on the visual on screen (\(screen.rawValue))", override: override, screen: screen)
+            }
+            return ResponsePlan(modalities: [.voice, .diagram], reason: "asked for a diagram of a topic: Luno makes one", override: override, screen: screen)
+        }
 
         // "How do I …" asks for guidance, never for Luno to do it or make a file.
         let asksHow = sentence.hasPrefix(" how do i ") || sentence.hasPrefix(" how can i ") || sentence.hasPrefix(" how to ") || sentence.hasPrefix(" how do you ")

@@ -235,6 +235,40 @@ nonisolated struct ConversationReferents: Equatable, Sendable {
     var lastFile: URL?
     var lastURL: URL?
     var lastMessage: String?
+    /// What the conversation is about ("Roblox Studio development updates"): follow-ups like
+    /// "search it" or "explain it through a diagram" stay on it.
+    var lastTopic: String?
+
+    /// The topic a question sets: "Give me details about Roblox Studio development" → "Roblox Studio development".
+    /// nil for follow-ups that lean on an earlier topic ("explain it", "next").
+    static func topic(from question: String) -> String? {
+        var text = question.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "?.!")))
+        let leads = ["hey luno, ", "hey luno ", "hey lumos, ", "hey lumos ", "can you ", "please ", "give me details about ", "give me details on ", "tell me about ",
+                     "what is ", "what are ", "what's ", "explain ", "search about ", "search for ", "search ", "details about ", "how does ", "how do ", "who is "]
+        // Strip leading phrases repeatedly ("Hey Luno, search about …").
+        while let lead = leads.first(where: { text.lowercased().hasPrefix($0) }) { text = String(text.dropFirst(lead.count)) }
+        for tail in [" on chrome", " on google", " in chrome", " on the web", " online"] where text.lowercased().hasSuffix(tail) {
+            text = String(text.dropLast(tail.count))
+        }
+        let words = text.split(separator: " ")
+        let lead = words.first.map { $0.lowercased() } ?? ""
+        guard words.count >= 2, !["it", "its", "this", "that", "these", "those", "next", "again"].contains(lead) else { return nil }
+        return String(text.prefix(80))
+    }
+
+    /// "Search it on Google" / "its details" → the topic instead of the pronoun, for searches only.
+    func resolveTopic(_ transcript: String) -> String {
+        guard let lastTopic, !lastTopic.isEmpty else { return transcript }
+        let lowered = transcript.lowercased()
+        guard ["search", "google", "look up", "find", "details", "dhundo"].contains(where: lowered.contains) else { return transcript }
+        let pattern = #"(?i)\b(its|it|this topic|that topic|about it|about this|iske|uske)\b"#
+        guard transcript.range(of: pattern, options: .regularExpression) != nil else { return transcript }
+        var resolved = transcript
+        resolved = resolved.replacingOccurrences(of: #"(?i)\babout (it|this)\b"#, with: "about \(lastTopic)", options: .regularExpression)
+        resolved = resolved.replacingOccurrences(of: #"(?i)\bits\b"#, with: "\(lastTopic)'s", options: .regularExpression)
+        resolved = resolved.replacingOccurrences(of: #"(?i)\b(it|this topic|that topic|iske|uske)\b"#, with: lastTopic, options: .regularExpression)
+        return resolved
+    }
 
     /// "send another to him saying ok" → "send Rahul on WhatsApp saying ok".
     func resolve(_ transcript: String) -> String {

@@ -21,6 +21,12 @@ extension CompanionManager {
             screenDrawings.clear()
             return true
         }
+        // A generated diagram is the explanation in progress: its own steps.
+        if routeDiagramCommand(command) {
+            captureTask = nil
+            voiceState = .idle
+            return true
+        }
         guard let session = teachingSession, session.isRecent else { return false }
         LunoLog.note(LunoLog.router, "router", "teaching command \(command)", detail: transcript)
         captureTask = nil

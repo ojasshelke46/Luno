@@ -455,6 +455,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `LunoTests/TabTargetPolicyTests.swift` | ~100 | Phrases, Chrome-in-front guard, rules, plans under rules, the tab prompt. |
 | `Luno/Browser/TabRegistry.swift` | ~140 | Luno's tabs (from the extension), "the video tab"/"close all your tabs" resolution, background closing. |
 | `LunoTests/TabRegistryTests.swift` | ~75 | Close-command parsing, resolution, when "close the video" is Luno's. |
+| `Luno/Diagrams/DiagramSpec.swift` | ~190 | The brain's diagram JSON, repair, Mermaid source, instructions. |
+| `Luno/Diagrams/DiagramRenderer.swift` | ~230 | Offline Mermaid (`mermaid.min.js`, bundled) in a WKWebView: LunoDS theme, step reveal, PNG/PDF. |
+| `Luno/Diagrams/DiagramCard.swift` | ~230 | The DiagramCard: pin, expand, export, save to chat, drag. |
+| `Luno/Diagrams/CompanionManager+Diagrams.swift` | ~150 | Generate a diagram for the topic and teach it in sync with speech. |
+| `LunoTests/DiagramTests.swift` and `scripts/test-diagrams.sh` | | Spec repair, Mermaid, planner rule, topic follow-ups; the whole flow with a scripted brain. |
 | `Luno/CrashRecovery.swift` | ~130 | Per-run marker, shell watchdog that reopens Luno after a crash (never under a debugger, no loops), "restarted after a problem" + last chat. |
 | `LunoTests/CrashResilienceTests.swift` | ~170 | Off-main key parsing, crash markers and watchdog, Codex restart policy, browser reconnect/ping/outdated extension. |
 | `scripts/test-sanitizers.sh` + `scripts/sanitizer-e2e/` | | The crash path under Thread and Address Sanitizer. `Luno.xctestplan` runs the unit tests in Default, Thread Sanitizer and Address Sanitizer configurations. |

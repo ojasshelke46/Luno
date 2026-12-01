@@ -247,7 +247,7 @@ final class CompanionManager: ObservableObject {
     var speechOutputDisplayName: String { speechOutput.displayName }
 
     /// Conversation history so the brain remembers prior exchanges within a session.
-    private var conversationHistory: [(userTranscript: String, assistantResponse: String)] = []
+    var conversationHistory: [(userTranscript: String, assistantResponse: String)] = []
 
     /// The currently running AI response task, if any. Cancelled when the user
     /// speaks again so a new response can begin immediately.
@@ -348,6 +348,16 @@ final class CompanionManager: ObservableObject {
     @Published var voiceprint: Voiceprint? = Voiceprint.load()
     /// The last explanation drawn on screen ("again", "slower", "next", "explain this part").
     var teachingSession: TeachingSession?
+    /// The diagram card and the explanation it belongs to ("next", "again", "slower").
+    lazy var diagramCards: DiagramCardController = {
+        let cards = DiagramCardController()
+        cards.onSaveToChat = { [weak self] spec, picture in
+            self?.chatStore?.recordTurn(question: "Diagram: \(spec.title)", source: .voice, answer: spec.spokenText, card: spec.details, chips: ["Diagram"],
+                                        screenshots: picture.map { [$0] } ?? [])
+        }
+        return cards
+    }()
+    var diagramSession: DiagramSession?
     /// Places drawings on what they name: OCR boxes, then a zoomed precision pass.
     lazy var drawingGrounder = DrawingGrounder { [weak self] request in
         guard let self else { throw CancellationError() }
@@ -773,6 +783,11 @@ final class CompanionManager: ObservableObject {
         guard !question.isEmpty else { return }
         let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "typed → \(decision)", detail: question) }
         if attachment == .none, routeTabRequest(question, source: .typed, chatID: chatID) { route("tab policy"); return }
+        if attachment == .none, ResponsePlanner.plan(question, screen: ScreenKind.current(), available: capabilities.availableIDs).modalities.contains(.diagram) {
+            route("diagram maker")
+            makeDiagram(for: question, source: .typed, chatID: chatID)
+            return
+        }
         if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
         if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { route("system command"); return }
         if attachment == .none, routeIntent(question, source: .typed, chatID: chatID) { route("tool lane"); return }
@@ -943,6 +958,8 @@ final class CompanionManager: ObservableObject {
                             self.screenDrawings.beginQuestion()
                             // Circled while asking: the question is about the circle.
                             if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }
+                            // A diagram about a topic: made and taught, never text only.
+                            if plan.modalities.contains(.diagram) { route("diagram maker"); self.makeDiagram(for: finalTranscript, source: .voice, chatID: nil); return }
                             if self.routeMemoryCommand(finalTranscript) { route("memory command"); return }
                             if self.routeSystemCommand(finalTranscript, source: .voice) { route("system command"); return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { route("agent job (slow lane, tools)"); return }
@@ -1295,6 +1312,10 @@ final class CompanionManager: ObservableObject {
                     userTranscript: transcript,
                     assistantResponse: cardMarkdown.map { spokenText + "\n" + $0 } ?? spokenText
                 )) }
+                // A real question (not "next" or "explain this") becomes the topic follow-ups refer to.
+                if recordsHistory, let topic = ConversationReferents.topic(from: transcript) {
+                    updateReferents(for: chatID) { $0.lastTopic = topic }
+                }
 
                 if recordsHistory {
                     var chips: [String] = []

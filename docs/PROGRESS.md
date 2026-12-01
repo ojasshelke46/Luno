@@ -827,6 +827,17 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Routing:** close commands go first (with corrections). A task in the tab stops first, and a picker appears when ambiguous. New latency stage `browser_tabs_closed`.
 - **Tests:** `TabRegistryTests` 23/23; `scripts/test-browser-engine.sh` 29/29; `scripts/test-browser.sh` passes. The Xcode build succeeds.
 
+### Prompt 12H FIX 1: DiagramMaker (2026-12-02)
+
+- `Luno/Diagrams/`:
+  - `DiagramSpec` (the JSON from the brain, repair, Mermaid);
+  - `DiagramRenderer` (bundled offline Mermaid in a WKWebView, LunoDS theme, step reveal, PNG/PDF);
+  - `DiagramCard` (pin, expand, export, save to chat, drag);
+  - `CompanionManager+Diagrams` (generate, teach in sync with speech, next/again/slower).
+- The planner's `.diagram` modality: a diagram request is never answered with text only. Follow-ups carry the topic (`lastTopic`, recent turns). New latency stages `diagram_planned` and `diagram_rendered`. Mermaid is credited in `THIRD_PARTY_NOTICES.md`.
+- **Tests:** `DiagramTests` 33/33; `scripts/test-diagrams.sh` 14/14; planner, router and intent suites unchanged. The Xcode build succeeds, and `mermaid.min.js` ships in the bundle.
+- **Not tested here:** a live ChatGPT diagram (the stub brain proves the pipeline), and real Sarvam timing of the reveals.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
