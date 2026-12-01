@@ -114,14 +114,17 @@ enum CircleImages {
         return SensitiveText.redacted(lines.joined(separator: "\n"))
     }
 
-    static func prompt(question: String?, text: String) -> String {
+    /// `plan`: the ResponsePlanner's choice for a spoken or typed question; nil for a bare circle.
+    static func prompt(question: String?, text: String, plan: ResponsePlan? = nil) -> String {
         let asked = question.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        // Explaining a circled diagram teaches with drawings on screen1 (the crop maps back onto the screen).
+        let howToAnswer = plan?.promptLine.map { $0 + " Draw on screen1, the circled area." } ?? "Keep the spoken part to one or two sentences; put details in the card."
         return """
         The user circled part of their screen. screen1 is the circled area (cropped); screen2 is the whole screen, small, for context. Answer about what's inside the circle.
         Text Luno read inside the circle (on-device OCR, may be imperfect):
         \(text.isEmpty ? "(no text)" : String(text.prefix(2000)))
         The user asks: \(asked ?? "Identify and explain what I circled.")
-        Keep the spoken part to one or two sentences; put details in the card.
+        \(howToAnswer)
         """
     }
 }

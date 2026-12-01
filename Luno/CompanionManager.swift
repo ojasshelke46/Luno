@@ -917,6 +917,10 @@ final class CompanionManager: ObservableObject {
                                 return
                             }
                             let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "voice → \(decision)", detail: finalTranscript) }
+                            // How to answer, before anything is routed (shown in the debug panel).
+                            let plan = ResponsePlanner.plan(finalTranscript, screen: ScreenKind.current(), available: capabilities.availableIDs)
+                            self.currentTurnTimer?.mark(.responsePlanned, detail: plan.summary)
+                            LunoLog.note(LunoLog.router, "router", "plan \(plan.summary)", detail: finalTranscript)
                             // "Again", "slower", "next", "clear", "explain this part" after a drawn explanation.
                             if self.pendingCircle == nil, self.routeTeachingCommand(finalTranscript, screens: screens) { route("teaching command"); return }
                             self.screenDrawings.beginQuestion()
@@ -925,10 +929,10 @@ final class CompanionManager: ObservableObject {
                             if self.routeMemoryCommand(finalTranscript) { route("memory command"); return }
                             if self.routeSystemCommand(finalTranscript, source: .voice) { route("system command"); return }
                             if self.routeAgentTranscript(finalTranscript, screens: screens) { route("agent job (slow lane, tools)"); return }
-                            if self.routeWalkthroughTranscript(finalTranscript, screens: screens) { route("walkthrough"); return }
+                            if self.routeWalkthroughTranscript(finalTranscript, screens: screens, startsWalkthrough: plan.modalities.contains(.walkthrough)) { route("walkthrough"); return }
                             if self.routeIntent(finalTranscript, source: .voice, screens: screens) { route("tool lane"); return }
                             route("brain, voice lane (no tools)")
-                            self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens)
+                            self.sendTranscriptToBrainWithScreenshot(transcript: finalTranscript, screens: screens, plan: plan)
                         } else if let destination {
                             queueDictation(finalTranscript, destination: destination, clean: shouldClean, timer: turnTimer)
                         } else {
@@ -1047,6 +1051,7 @@ final class CompanionManager: ObservableObject {
         chatID: String? = nil,
         showsCards: Bool = true,
         keepsDrawings: Bool = false,
+        plan incomingPlan: ResponsePlan? = nil,
         onComplete: ((VoiceTurnOutcome?) -> Void)? = nil
     ) {
         usageCounter.countQuestion()
@@ -1088,7 +1093,13 @@ final class CompanionManager: ObservableObject {
         // The voice lane said "I can't" (tools retry) or "nothing to draw on" (drawing retry).
         enum HeldRefusal { case tools, drawing }
         var heldRefusal: HeldRefusal?
-        let wantsDrawing = brainPrompt == nil && DrawingRequest.wantsDrawing(transcript)
+        // The ResponsePlanner's choice for this turn (computed here for typed and harness turns).
+        let plan = incomingPlan ?? (brainPrompt == nil ? ResponsePlanner.plan(transcript, screen: ScreenKind.current(), available: capabilities.availableIDs) : nil)
+        if incomingPlan == nil, let plan { turnTimer.mark(.responsePlanned, detail: plan.summary) }
+        let wantsDrawing = plan?.modalities.contains(.draw) ?? false
+        // "No drawing" / "just tell me": drawings are dropped even if the model sends some.
+        let allowsDrawing = plan.map { $0.override != .noDrawing && $0.override != .justTell } ?? true
+        let showsCards = showsCards && plan?.override != .justTell
         var turnCaptures: [CompanionScreenCapture] = []
         currentResponseTask = Task {
             voiceState = .processing
@@ -1104,7 +1115,7 @@ final class CompanionManager: ObservableObject {
                 // summary); long-term: recalled facts about the user.
                 let memoryContext = recordsHistory ? memoryService?.context(for: transcript, chatID: chatID) : nil
                 var brainRequest = LunoBrainRequest(
-                    userTranscript: brainPrompt ?? (wantsDrawing ? transcript + DrawingRequest.nudge : transcript),
+                    userTranscript: brainPrompt ?? (plan?.promptLine.map { transcript + "\n\n(" + $0 + ")" } ?? transcript),
                     screenCaptures: screenCaptures,
                     conversationHistory: memoryContext.map { $0.history.isEmpty && chatStore == nil ? conversationHistory : $0.history } ?? conversationHistory,
                     replyLanguageCode: lastSpokenLanguageCode
@@ -1135,7 +1146,7 @@ final class CompanionManager: ObservableObject {
                         guard final || opening.count >= 25 || heldOpening.count >= 2 else { return }
                         checkedOpening = true
                         // Drawing works on any pixel, so "there are no controls to mark" is never true.
-                        if drawings.isEmpty, RefusalGuard.isDrawingRefusal(opening) || (wantsDrawing && RefusalGuard.isRefusal(opening)) {
+                        if drawings.isEmpty, allowsDrawing, RefusalGuard.isDrawingRefusal(opening) || (wantsDrawing && RefusalGuard.isRefusal(opening)) {
                             heldRefusal = .drawing
                             withUnsafeCurrentTask { $0?.cancel() }
                             return
@@ -1147,7 +1158,7 @@ final class CompanionManager: ObservableObject {
                         }
                         sentences = heldOpening
                         heldOpening = []
-                    } else if guardsRefusals, drawings.isEmpty, sentences.contains(where: RefusalGuard.isDrawingRefusal) {
+                    } else if guardsRefusals, allowsDrawing, drawings.isEmpty, sentences.contains(where: RefusalGuard.isDrawingRefusal) {
                         // Later in the reply ("…so there aren't any controls for me to mark"): stop and draw instead.
                         heldRefusal = .drawing
                         withUnsafeCurrentTask { $0?.cancel() }
@@ -1185,6 +1196,7 @@ final class CompanionManager: ObservableObject {
                         snapDetectedElement(rawLocation: rawLocation, label: point.label, capture: capture, turnTimer: turnTimer)
                     },
                     onDrawing: { incoming in
+                        guard allowsDrawing else { return }
                         var instruction = incoming
                         instruction.step = producedSentences
                         drawings.append(instruction)
@@ -1484,7 +1496,7 @@ extension CompanionManager: WalkthroughHost {
 
     /// Commands, in-lesson questions and "walk me through …" requests.
     /// Returns true when the transcript was handled here.
-    func routeWalkthroughTranscript(_ transcript: String, screens: Task<[CompanionScreenCapture], Error>) -> Bool {
+    func routeWalkthroughTranscript(_ transcript: String, screens: Task<[CompanionScreenCapture], Error>, startsWalkthrough: Bool? = nil) -> Bool {
         if walkthroughSession.isActive || walkthroughSession.lastRecord != nil, let command = WalkthroughCommand.parse(transcript),
            walkthroughSession.isActive || command == .saveGuide {
             captureTask = nil
@@ -1496,7 +1508,8 @@ extension CompanionManager: WalkthroughHost {
             sendTranscriptToBrainWithScreenshot(transcript: transcript, screens: screens, brainPrompt: prompt)
             return true
         }
-        guard WalkthroughRequest.isWalkthroughRequest(transcript) else { return false }
+        // The planner decides ("explain this diagram step by step" is teaching, not a walkthrough).
+        guard startsWalkthrough ?? WalkthroughRequest.isWalkthroughRequest(transcript) else { return false }
         captureTask = nil
         voiceState = .idle
         lessonLibrary.reload()

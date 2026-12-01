@@ -160,3 +160,19 @@ What this shows:
 | Two people called Rahul | — | "Which Rahul?" picker, answered by voice |
 | "open WhatsApp", "WhatsApp kholo", a search for "WhatsApp" | could become a web search | opens the installed app |
 | Missing contact or text | the task guessed | one short question ("What should I say to Rahul Sharma?") |
+
+### Part 4: Luno chooses how to answer
+
+`scripts/test-planner.sh` runs `tests/planner_eval.json`: 40 requests written before the planner and 20 held out, each with the screen type and the expected modalities. A case counts only when the whole set is exact. `--baseline` replays what the code chose before. `LunoTests/ResponsePlannerTests.swift` has 38/38 checks.
+
+| Check | Before | After |
+|---|---|---|
+| 40 eval requests | 28/40 (70%) | 40/40 (first run 39/40) |
+| 20 held-out requests | 9/20 (45%) | 20/20 (first run 18/20, 90%, then two rules fixed) |
+| All 60 | 37/60 (62%) | 60/60 |
+| Circled chemistry diagram + "explain me this concept" (real, 1 Dec) | card only; user had to say "using drawing tool" | teaches with drawings on the circled area |
+| "No drawing" / "just tell me" | the model could still draw | drawings dropped for that turn |
+| "explain this error message" | routed to messaging | explained on screen |
+| "what is WhatsApp", "check my email" | could ask "Who should I message?" | answered normally |
+| Why Luno chose something | not visible | "Plan: …" line per turn in the debug panel |
+

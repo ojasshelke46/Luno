@@ -119,6 +119,10 @@ private struct LatencyTurnRow: View {
                 metric("key↑→audio", turn.keyUpToFirstAudioMilliseconds, target: 1000)
             }
             .padding(.vertical, LunoDS.Spacing.xs)
+            // Why Luno answered the way it did (ResponsePlanner).
+            if let plan = turn.stageDetails[.responsePlanned] {
+                Text("Plan: \(plan)").lunoText(.caption).foregroundStyle(palette.text).fixedSize(horizontal: false, vertical: true)
+            }
             Text(stageTimeline)
                 .font(LunoDS.codeFont(size: 10))
                 .foregroundStyle(palette.secondaryText)

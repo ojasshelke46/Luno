@@ -56,6 +56,16 @@ struct MessagingTests {
         #expect(MessageSlots.parse("send good morning on WhatsApp")?.missing == ["contact"])
         #expect(MessageSlots.parse("open WhatsApp") == nil)
         #expect(MessageSlots.parse("what's the weather") == nil)
+        // Naming an app without asking to send isn't a message (found while building the planner).
+        for question in ["what is WhatsApp", "check my email", "explain this WhatsApp screenshot", "how do I send a message on Telegram",
+                         "read my last WhatsApp message", "draw an arrow to the Slack icon", "summarise this email", "is Telegram better than WhatsApp"] {
+            #expect(MessageSlots.parse(question) == nil, "\(question)")
+        }
+        // …and no app named still is one.
+        let noApp = MessageSlots.parse("send a message to Rahul saying hi", knownNames: ["Rahul Sharma"])
+        #expect(noApp?.contact == "Rahul" && noApp?.text == "hi")
+        #expect(MessageSlots.parse("tell Rahul on WhatsApp that I'm late")?.text == "I'm late")
+        #expect(MessageSlots.parse("Rahul ko WhatsApp pe good night bolo")?.service == .whatsapp)
         #expect(MessageSlots.parse("WhatsApp Rahul good morning")?.goal == "send Rahul \"good morning\" on WhatsApp")
     }
 

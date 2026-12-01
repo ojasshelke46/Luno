@@ -95,9 +95,14 @@ extension CompanionManager {
             .dropFirst()
             .sink { [weak model] text in if !text.isEmpty { model?.answer = text } }
         let shown = question.flatMap { $0.isEmpty ? nil : $0 } ?? "What is this? (circled)"
+        // A question about the circle goes through the ResponsePlanner like any other turn:
+        // "explain this" over a circled diagram teaches with drawings. A bare circle stays a quick card.
+        let asked = question.flatMap { $0.isEmpty ? nil : $0 }
+        let plan = asked.map { ResponsePlanner.plan($0, screen: ScreenKind.current(), available: capabilities.availableIDs, aboutTheScreen: true) }
+        if let plan { currentTurnTimer?.mark(.responsePlanned, detail: plan.summary) }
         sendTranscriptToBrainWithScreenshot(transcript: shown, screens: Task { session.captures },
-                                            brainPrompt: CircleImages.prompt(question: question, text: session.text),
-                                            showsCards: false) { [weak self] outcome in
+                                            brainPrompt: CircleImages.prompt(question: question, text: session.text, plan: plan),
+                                            showsCards: false, plan: plan) { [weak self] outcome in
             guard let self else { return }
             self.circleAnswerCancellable = nil
             model.isWorking = false

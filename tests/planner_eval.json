@@ -1,0 +1,467 @@
+{
+  "about": "Prompt 12G part 4: 40 requests with the screen type and the modalities the ResponsePlanner should pick. Written before the planner. A case passes when the planned set equals the expected set exactly. Run with scripts/test-planner.sh. First runs: cases 39/40, then 40/40 after one rule fix. held_out: 20 more, written after that fix; first run 18/20 (a how-do-I question sent to a job, and 'error message' read as sending a message). Both rules were then fixed, so held_out is no longer unseen: treat 18/20 (90%) as the honest unseen score.",
+  "modalities": {
+    "voice": "speak the answer",
+    "draw": "teaching mode: speak and draw step by step",
+    "point": "fly the cursor to it, one short line",
+    "walkthrough": "a step-by-step guided walkthrough",
+    "card": "a short spoken summary plus a response card",
+    "action": "do it: system control, computer control or a message",
+    "agent": "a background agent job: research, writing, files, routines"
+  },
+  "cases": [
+    {
+      "utterance": "what's the capital of Japan",
+      "screen": "appUI",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "explain this diagram",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "what's happening here",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "explain this code",
+      "screen": "code",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "can you explain this graph to me",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "what does this equation mean",
+      "screen": "document",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "samjhao ye structure kya hai",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "where is the export button",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "how do I find the dark mode setting",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "where's the save button",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "how do I set up two factor authentication in GitHub",
+      "screen": "appUI",
+      "expected": [
+        "walkthrough"
+      ]
+    },
+    {
+      "utterance": "walk me through creating a pivot table",
+      "screen": "appUI",
+      "expected": [
+        "walkthrough"
+      ]
+    },
+    {
+      "utterance": "teach me how to make a new branch in VS Code",
+      "screen": "code",
+      "expected": [
+        "walkthrough"
+      ]
+    },
+    {
+      "utterance": "compare iPhone 16 and Pixel 9",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "list the planets in order",
+      "screen": "empty",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "give me the pros and cons of electric cars",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "what's the difference between TCP and UDP",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "send Rahul good morning on WhatsApp",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "open Spotify",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "turn the brightness down",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "create a folder called OJT on the desktop",
+      "screen": "empty",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "research the best laptops under 80k",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    },
+    {
+      "utterance": "write a cover letter for an internship and save it as a PDF",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    },
+    {
+      "utterance": "make a PowerPoint on climate change",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    },
+    {
+      "utterance": "summarise my unread emails every morning",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    },
+    {
+      "utterance": "what time is it in London",
+      "screen": "appUI",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "how tall is Mount Everest",
+      "screen": "empty",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "explain this but no drawing",
+      "screen": "image",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "just tell me what this is",
+      "screen": "image",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "draw it",
+      "screen": "document",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "what is this",
+      "screen": "video",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "explain this paragraph",
+      "screen": "document",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "what is this button for",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "explain this chart and compare it with last year's numbers",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw",
+        "card"
+      ]
+    },
+    {
+      "utterance": "show me where the N plus is",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "translate this into Hindi",
+      "screen": "document",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "what's the weather in Pune today",
+      "screen": "appUI",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "play the next song",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "why is the sky blue",
+      "screen": "empty",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "what's wrong with this function",
+      "screen": "code",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    }
+  ],
+  "held_out": [
+    {
+      "utterance": "what does this molecule look like in 3D",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "help me understand this graph",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "where can I find the share option",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "how do I export this sheet as CSV in Numbers",
+      "screen": "appUI",
+      "expected": [
+        "walkthrough"
+      ]
+    },
+    {
+      "utterance": "who wrote Pride and Prejudice",
+      "screen": "appUI",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "list five healthy breakfast ideas",
+      "screen": "empty",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "mute the volume",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "message Neha on WhatsApp that I'm running late",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "draft an email to my professor asking for an extension",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    },
+    {
+      "utterance": "explain this error message",
+      "screen": "code",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "what is this function doing",
+      "screen": "code",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "which button sends the file",
+      "screen": "appUI",
+      "expected": [
+        "voice",
+        "point"
+      ]
+    },
+    {
+      "utterance": "teach me how to use pivot tables",
+      "screen": "appUI",
+      "expected": [
+        "walkthrough"
+      ]
+    },
+    {
+      "utterance": "Python vs JavaScript for beginners",
+      "screen": "empty",
+      "expected": [
+        "voice",
+        "card"
+      ]
+    },
+    {
+      "utterance": "how many days until Diwali",
+      "screen": "empty",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "explain this slide without drawing anything",
+      "screen": "document",
+      "expected": [
+        "voice"
+      ]
+    },
+    {
+      "utterance": "isko samjhao",
+      "screen": "image",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "close Spotify",
+      "screen": "appUI",
+      "expected": [
+        "action"
+      ]
+    },
+    {
+      "utterance": "what is this scene about",
+      "screen": "video",
+      "expected": [
+        "voice",
+        "draw"
+      ]
+    },
+    {
+      "utterance": "research the latest phones under 30000 and make a PDF",
+      "screen": "appUI",
+      "expected": [
+        "agent"
+      ]
+    }
+  ]
+}

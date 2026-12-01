@@ -142,8 +142,15 @@ nonisolated enum IntentRouter {
             let needsResearch = !all.isDisjoint(with: ["research", "compare", "comparison", "latest", "news", "prices", "price", "reviews", "under", "cheapest", "best"])
             return needsResearch ? .job : .makeFile(format)
         }
-        // Messaging: an app or "message" word, or "send … to him/Rahul".
-        if !all.isDisjoint(with: messageWords) || (all.contains("send") && !all.isDisjoint(with: pronouns)) {
+        // Messaging: an app or "message" word used as a verb, or "send … to him/Rahul".
+        // ("explain this error message" and "read the last message" aren't sending anything.)
+        let messageAsNoun = ["message", "msg", "text"].contains { word in
+            guard let index = list.firstIndex(of: word) else { return false }
+            let before = index > 0 ? list[index - 1] : ""
+            return all.isDisjoint(with: ["whatsapp", "imessage", "telegram", "slack", "send", "bhejo", "bhej", "भेजो"]) && index > 0
+                && !["to", "ko", "a", "pe", "par"].contains(before) && list.first != word
+        }
+        if (!all.isDisjoint(with: messageWords) && !messageAsNoun) || (all.contains("send") && !all.isDisjoint(with: pronouns)) {
             if all.contains("email") || all.contains("mail") { return .appTask }
             return .message
         }

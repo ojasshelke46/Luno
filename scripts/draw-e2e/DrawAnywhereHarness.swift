@@ -434,7 +434,13 @@ struct DrawAnywhereHarness {
             process.standardOutput = pipe
             try? process.run()
             defer { process.terminate() }
-            _ = await waitFor(8) { DrawingAnchors.window(at: CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY))?.title == "Luno anchor fixture" }
+            // Titles are empty without Screen Recording, so match the window to the fixture's process.
+            let fixtureOnTop = await waitFor(8) {
+                guard let top = DrawingAnchors.window(at: CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)) else { return false }
+                let list = (CGWindowListCopyWindowInfo([.optionIncludingWindow], top.id) as? [[String: Any]]) ?? []
+                return (list.first?[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == process.processIdentifier
+            }
+            check(fixtureOnTop, "anchor: the fixture window is the top window under the test point")
             try? await Task.sleep(for: .milliseconds(600))
             let capture = capture(desktop, on: screen)
             let local = CGPoint(x: frame.midX - screen.frame.minX, y: screen.frame.maxY - frame.midY)

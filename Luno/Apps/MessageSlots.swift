@@ -72,6 +72,10 @@ nonisolated struct MessageSlots: Equatable, Sendable {
                                      "bol do", "bolo", "bata do", "batao", "likh do", "likho", "kar do", "karo", "भेज दो", "भेजो", "बोलो", "बता दो", "बताओ", "करो"]
     static let markers = [" saying ", " that says ", " which says ", " telling them ", " telling ", " to say ", " that ", " ki ", " कि ", ": ", ", ", " - ", " — "]
 
+    /// Openings that ask about, read or show something rather than send it.
+    static let notSendingLeads: Set<String> = ["what", "what's", "whats", "how", "why", "where", "when", "which", "who", "whose", "is", "are", "does", "do", "did",
+                                               "explain", "read", "check", "show", "draw", "summarise", "summarize", "find", "search", "open", "close", "describe", "translate", "kaise", "कैसे"]
+
     /// nil when the sentence isn't a message request at all.
     static func parse(_ transcript: String, knownNames: [String] = []) -> MessageSlots? {
         var sentence = " " + transcript.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".!?")) + " "
@@ -89,8 +93,21 @@ nonisolated struct MessageSlots: Equatable, Sendable {
         }
         let lowered = sentence.lowercased()
         let words = IntentRouter.words(sentence)
-        let asksToMessage = slots.service != nil || words.contains(where: { ["message", "msg", "text", "ping", "dm", "bhejo", "bhej", "भेजो"].contains($0) })
-            || (words.first.map { ["tell", "send"].contains($0) } ?? false && lowered.contains(" ko "))
+        // A message word must be asking to send: first ("message Rahul…"), or with "ko"/"bhejo" ("Rahul ko message karo").
+        let content = IntentRouter.content(sentence)
+        let verbFirst = content.first.map { ["message", "msg", "text", "ping", "dm"].contains($0) } ?? false
+        let hindiSend = words.contains(where: { ["bhejo", "bhej", "भेजो", "karo", "करो"].contains($0) }) && (words.contains("ko") || words.contains("को"))
+        // Naming an app isn't enough ("what is WhatsApp", "check my email", "explain this Telegram
+        // screenshot"): the sentence must also ask to send something.
+        let sendWords: Set<String> = verbs.union(["bhejo", "bhej", "bhejna", "भेजो", "भेज", "karo", "करो", "bolo", "बोलो", "batao", "बताओ", "likho", "reply"])
+        let asksSomethingElse = content.first.map(Self.notSendingLeads.contains) ?? false
+        let firstIsSendOrTell = content.first.map { ["tell", "send"].contains($0) } ?? false
+        let asksToMessage = !asksSomethingElse && (
+            (slots.service != nil && words.contains(where: sendWords.contains))
+            || verbFirst || hindiSend
+            || (firstIsSendOrTell && lowered.contains(" ko "))
+            // "send a message to Rahul saying hi", "send Rahul a text": no app named.
+            || (firstIsSendOrTell && words.contains(where: { ["message", "msg", "text", "dm"].contains($0) })))
         guard asksToMessage else { return nil }
         // "Open WhatsApp" is opening an app, not a message.
         if slots.service != nil, words.count <= 3, words.contains(where: AppResolver.openVerbs.contains) { return nil }

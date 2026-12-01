@@ -20,7 +20,10 @@ label.font = .boldSystemFont(ofSize: 30)
 label.frame = CGRect(x: 40, y: frame.height / 2 - 20, width: frame.width - 80, height: 44)
 window.contentView?.addSubview(label)
 window.makeKeyAndOrderFront(nil)
-app.activate(ignoringOtherApps: true)
+// macOS 15+ no longer lets a background tool take the front with activate(ignoringOtherApps:),
+// so another app's window (System Settings, an editor) could cover the fixture.
+window.orderFrontRegardless()
+app.activate()
 signal(SIGUSR1, SIG_IGN)
 signal(SIGUSR2, SIG_IGN)
 let move = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)

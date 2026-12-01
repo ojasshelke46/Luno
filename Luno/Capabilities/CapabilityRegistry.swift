@@ -91,6 +91,8 @@ final class CapabilityRegistry: ObservableObject {
     static let drawingSummary = "Drawing: available everywhere on screen, including images, PDFs, videos and empty space. No element needed (arrows, curved arrows, circles, boxes, underlines, highlights, brackets, labels, numbered steps, freehand)"
 
     var all: [Capability] { ID.allCases.map(capability) }
+    /// What can run right now; the ResponsePlanner reads it every turn.
+    var availableIDs: Set<ID> { Set(all.filter(\.available).map(\.id)) }
 
     /// The block every lane sees, every turn.
     func promptBlock() -> String {

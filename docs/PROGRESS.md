@@ -774,6 +774,22 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `scripts/test-messaging.sh` (20/20 phrasings, picker, app opening) and `MessagingTests` 53/53. `TaskSchedulerTests` 44/44 (its WhatsApp expectation now matches the intended order). The Xcode build succeeds.
 - **Not tested here:** real WhatsApp, Telegram or Messages sends, and reading real Contacts.
 
+### Prompt 12G part 4: Luno chooses how to answer (2026-12-01)
+
+- **Diagnosis:** [docs/bugs/wrong-feature-choice.md](bugs/wrong-feature-choice.md).
+  - Drawing happened only when the words asked for it.
+  - The Circle to Search lane always answered with a card. On 1 Dec a circled chemistry diagram got no drawing until the user asked again.
+  - Pointing and cards were left to the model.
+  - "Message" used as a noun, and any sentence naming an app, could start the messaging flow.
+- **Fix:** `Luno/Planner/ResponsePlanner.swift`, run before every voice, typed and circled answer.
+  - It reads the words, the screen type and the CapabilityRegistry.
+  - "No drawing", "just tell me" and "draw it" override it for the turn.
+  - The plan is sent to the model as one line. The voice prompt has the policy and examples.
+  - The debug panel shows the plan.
+- **Tests:** `scripts/test-planner.sh` 60/60; before the planner (`--baseline`) it was 37/60. The first unseen held-out run was 18/20. `ResponsePlannerTests` 38/38, `MessagingTests` 64/64, `IntentRouterTests` 70/70. The messaging, refusal guard, draw anywhere, circle and walkthrough harnesses pass. The Xcode build succeeds.
+  - The draw-anywhere anchor fixture now orders itself to the front. On this macOS, `activate(ignoringOtherApps:)` left it behind System Settings.
+- **Not tested here:** live model answers with the new policy. The eval checks the planner's choice, not what the model then draws.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

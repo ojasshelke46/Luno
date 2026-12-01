@@ -22,6 +22,7 @@ final class LunoTurnTimer {
         case hotkeyReleased = "hotkey_released"
         case releaseChime = "release_chime"
         case transcriptFinal = "transcript_final"
+        case responsePlanned = "response_planned"
         case privacyShieldComplete = "privacy_shield_complete"
         case screenWithheld = "screen_withheld"
         case dictationPasted = "dictation_pasted"
