@@ -10,6 +10,7 @@ import { lunoPage } from "./page-actions.js";
 const GROUP_COLORS = { operator: "red", browser: "purple", research: "green", writer: "pink", coder: "cyan", workflow: "orange" };
 const attached = new Set();
 const owners = new Map();      // tabId → taskId (one task per tab)
+const quiet = new Map();       // tabId → media allowed? Agent tabs start muted with autoplay blocked.
 let workspaceWindowId = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -28,13 +29,38 @@ async function attach(tabId) {
   }
   attached.add(tabId);
   await cdp(tabId, "Page.enable").catch(() => {});
+  if (quiet.has(tabId)) {
+    await cdp(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: QUIET_MEDIA_SOURCE }).catch(() => {});
+    if (quiet.get(tabId)) await cdp(tabId, "Runtime.evaluate", { expression: "window.__lunoMedia && (window.__lunoMedia.allowed = true)" }).catch(() => {});
+  }
   // Background tabs act as if focused (focus events, :focus, caret) and stay awake.
   await cdp(tabId, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
   await cdp(tabId, "Page.setWebLifecycleState", { state: "active" }).catch(() => {});
 }
 
 chrome.debugger?.onDetach?.addListener((source) => { attached.delete(source.tabId); });
-chrome.tabs?.onRemoved?.addListener((tabId) => { attached.delete(tabId); owners.delete(tabId); });
+chrome.tabs?.onRemoved?.addListener((tabId) => { attached.delete(tabId); owners.delete(tabId); quiet.delete(tabId); });
+// Runs in every document of an agent tab before the page's own scripts: media
+// stays paused unless Luno allowed it (the user asked to play something).
+const QUIET_MEDIA_SOURCE = `(() => {
+  if (window.__lunoMedia) return;
+  const state = { allowed: false };
+  Object.defineProperty(window, "__lunoMedia", { value: state, configurable: false });
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    if (state.allowed) return play.apply(this, args);
+    try { this.pause(); } catch {}
+    return Promise.reject(new DOMException("Luno keeps its tabs quiet", "NotAllowedError"));
+  };
+  document.addEventListener("play", (event) => {
+    if (!state.allowed && event.target instanceof HTMLMediaElement) event.target.pause();
+  }, true);
+})();`;
+function pauseAllMedia() {
+  let paused = 0;
+  for (const element of document.querySelectorAll("video, audio")) { if (!element.paused) { element.pause(); paused += 1; } }
+  return paused;
+}
 
 function claim(tabId, taskId) {
   const owner = owners.get(tabId);
@@ -151,16 +177,25 @@ async function moveGhost(tabId, command, x, y, style) {
 
 export const agentCommands = {
   /** Opens the task's tab in the background, in its own coloured group (or claims the user's tab "on this page"). */
-  async "agent.open"({ taskId, url, kind = "browser", title = "Luno", onThisPage = false, workspaceWindow = false }) {
+  async "agent.open"({ taskId, url, kind = "browser", title = "Luno", onThisPage = false, workspaceWindow = false, allowMedia = false, navigate = false }) {
     let tab;
+    let parsed = null;
+    if (url) {
+      try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
+      if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
+    }
     if (onThisPage) {
       [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (!tab) throw failure("no_tab", "No open tab");
       claim(tab.id, taskId);
+      await attach(tab.id);
+      // The user said to work in their tab (a session rule): searches go there too.
+      if (navigate && parsed) {
+        await cdp(tab.id, "Page.navigate", { url: parsed.href });
+        await sleep(300);
+      }
     } else {
-      let parsed;
-      try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
-      if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
+      if (!parsed) throw failure("invalid_url", "Not a valid URL");
       let windowId;
       if (workspaceWindow) {
         const existing = workspaceWindowId !== null ? await chrome.windows.get(workspaceWindowId).catch(() => null) : null;
@@ -170,17 +205,52 @@ export const agentCommands = {
         const current = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
         windowId = current?.id;
       }
-      tab = await chrome.tabs.create({ url: parsed.href, active: false, ...(windowId ? { windowId } : {}) });
+      // Blank first: muted, autoplay blocked before the page's first script, then the page.
+      tab = await chrome.tabs.create({ url: "about:blank", active: false, ...(windowId ? { windowId } : {}) });
       claim(tab.id, taskId);
+      quiet.set(tab.id, Boolean(allowMedia));
+      if (!allowMedia) await chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
       if (chrome.tabGroups) {
         const groupId = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
         await chrome.tabGroups.update(groupId, { color: GROUP_COLORS[kind] ?? "grey", title: String(title).slice(0, 28), collapsed: false });
       }
+      await attach(tab.id);
+      await cdp(tab.id, "Page.navigate", { url: parsed.href });
+      await sleep(300);
     }
-    await attach(tab.id);
     await loaded(tab.id);
     const current = await chrome.tabs.get(tab.id);
-    return { tabId: current.id, url: current.url, title: current.title, active: current.active };
+    return { tabId: current.id, url: current.url, title: current.title, active: current.active, muted: Boolean(current.mutedInfo?.muted) };
+  },
+
+  /** Lets an agent tab play (the user asked to play something), or quiets it again. */
+  async "agent.allowMedia"({ taskId, tabId, allow = true }) {
+    await ownedTab(tabId, taskId);
+    quiet.set(tabId, Boolean(allow));
+    await chrome.tabs.update(tabId, { muted: !allow }).catch(() => {});
+    await attach(tabId);
+    await cdp(tabId, "Runtime.evaluate", { expression: `window.__lunoMedia && (window.__lunoMedia.allowed = ${allow ? "true" : "false"})` }).catch(() => {});
+    if (!allow) await inPage(tabId, pauseAllMedia).catch(() => 0);
+    return { tabId, allowed: Boolean(allow) };
+  },
+
+  /** The user's active tab, read only: text, title, URL and what's visible. Nothing is claimed or attached. */
+  async "tabs.readActive"({ maxChars = 15000, screenshot = true }) {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (!tab) throw failure("no_tab", "There's no open tab in Chrome.");
+    if (!/^https?:/.test(tab.url ?? "") && !/^file:/.test(tab.url ?? "")) {
+      throw failure("unsupported_page", "Chrome doesn't let extensions read this page (Chrome's own pages and the Web Store are off limits).");
+    }
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: lunoPage, args: ["read", { maxChars }] });
+    const page = injection?.result ?? {};
+    if (page.error) throw failure(page.error.code, page.error.message);
+    let image = null;
+    if (screenshot) {
+      image = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 60 })
+        .then((dataURL) => dataURL.replace(/^data:image\/jpeg;base64,/, "")).catch(() => null);
+    }
+    return { tabId: tab.id, windowId: tab.windowId, url: tab.url, title: tab.title, text: page.text ?? "", screenshot: image,
+             audible: Boolean(tab.audible) };
   },
 
   async "agent.navigate"({ taskId, tabId, url }) {

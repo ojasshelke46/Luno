@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><title>video: waiting</title></head>
+<body><h1>A video page that autoplays</h1>
+<audio id="clip" autoplay loop></audio>
+<script>
+// A one-second tone as a WAV, so the page needs no media file.
+function tone() {
+  const rate = 8000, samples = rate, data = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (offset, value) => [...value].forEach((c, i) => data.setUint8(offset + i, c.charCodeAt(0)));
+  text(0, "RIFF"); data.setUint32(4, 36 + samples * 2, true); text(8, "WAVEfmt "); data.setUint32(16, 16, true);
+  data.setUint16(20, 1, true); data.setUint16(22, 1, true); data.setUint32(24, rate, true); data.setUint32(28, rate * 2, true);
+  data.setUint16(32, 2, true); data.setUint16(34, 16, true); text(36, "data"); data.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i++) data.setInt16(44 + i * 2, Math.sin(i / 4) * 8000, true);
+  return URL.createObjectURL(new Blob([data], { type: "audio/wav" }));
+}
+const clip = document.getElementById("clip");
+clip.src = tone();
+// Like a video site: keep trying to play.
+setInterval(() => { if (clip.paused) clip.play().catch(() => {}); document.title = "video: " + (clip.paused ? "paused" : "playing"); }, 300);
+</script></body></html>

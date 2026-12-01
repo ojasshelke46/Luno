@@ -195,3 +195,18 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | Old extension gets a new command | "Unknown command agent.open" | "Reload the Luno extension in chrome://extensions…" |
 | Luno itself dies (outside Xcode) | stays gone | reopens, says "Luno restarted after a problem" and opens the last chat; no relaunch loop |
 | `CrashResilienceTests` | — | 32/32 |
+
+### FIX 2: which browser tab
+
+`scripts/test-browser-engine.sh` (throwaway Chrome for Testing, `--autoplay-policy=no-user-gesture-required`): 23/23. `TabTargetPolicyTests` 41/41.
+
+| Check | Before | After |
+|---|---|---|
+| "Give me details opened on my browser's tab" | opened a new background tab | reads the active tab; tabs before = after (4), active tab unchanged |
+| "So it's on Chrome. I have opened my browser." | planner asked "what should I open?" | reads the open tab |
+| "I said use the current browser main window" | taken as an answer; another tab opened | one apology, rule chip "Your tab only", last request redone in the user's tab |
+| A search after that rule | new agent tab | loads in the user's tab (no new tab) |
+| Agent tab on a page that autoplays | played aloud | muted and paused (`video: paused`), even with Chrome's autoplay policy wide open |
+| "Play the video" | — | plays (`video: playing`) |
+| "Summarise this page" with Preview in front | — | stays a screen question (not Chrome) |
+| Engine harness's own "user's tab stayed active" checks | compared −1 with −1 (wrong key) | compare real tab ids |

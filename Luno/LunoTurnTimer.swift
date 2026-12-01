@@ -23,6 +23,8 @@ final class LunoTurnTimer {
         case releaseChime = "release_chime"
         case transcriptFinal = "transcript_final"
         case responsePlanned = "response_planned"
+        /// The user's own Chrome tab was read through the extension.
+        case browserTabRead = "browser_tab_read"
         case privacyShieldComplete = "privacy_shield_complete"
         case screenWithheld = "screen_withheld"
         case dictationPasted = "dictation_pasted"

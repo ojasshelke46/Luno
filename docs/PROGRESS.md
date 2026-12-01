@@ -804,6 +804,22 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `CrashResilienceTests` 32/32; `scripts/test-sanitizers.sh` passes under Thread and Address Sanitizer; `Luno.xctestplan` adds both sanitizer configurations to the scheme's tests; `scripts/test-browser.sh` passes (stale file-list expectation in `RoutineAndBrowserTests` fixed). The Xcode build succeeds.
 - **Not reproduced deterministically:** the Text Input Sources assertion depends on the Mac's input-source state; the evidence is the log alignment, and the fix removes the off-main call entirely.
 
+### Prompt 12H FIX 2: TabTargetPolicy and session rules (2026-12-02)
+
+- `Luno/Browser/TabTargetPolicy.swift` decides your tab vs. an agent tab. `Luno/Browser/CompanionManager+Tabs.swift` reads your tab (`tabs.readActive`), turns corrections into per-chat session rules (chips in the notch chat with ×), apologises once and redoes the last request in your tab. The scheduler applies the rules to every browser plan and gives them to the planner.
+- **Extension 1.2.0:**
+  - agent tabs open muted, with autoplay blocked before the page loads;
+  - `agent.allowMedia`;
+  - "on this page" tasks may navigate your tab under a rule;
+  - `tabs.readActive` refuses Chrome's own pages politely.
+- New latency stage `browser_tab_read`.
+- **Tests:**
+  - `TabTargetPolicyTests` 41/41;
+  - extension Node test 10/10;
+  - `scripts/test-browser-engine.sh` 23/23;
+  - intent, planner and messaging suites unchanged (70/70, 38/38, 64/64; planner held-out 20/20).
+  - The Xcode build succeeds.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

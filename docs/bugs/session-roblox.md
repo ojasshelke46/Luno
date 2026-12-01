@@ -88,3 +88,16 @@ No `.ips` crash report exists: the app ran under Xcode's debugger, which catches
   - A per-process marker and a small shell watchdog reopen Luno if it dies. The next launch says "Luno restarted after a problem" and reopens the latest chat.
   - Runs under a debugger are excluded, and a second crash within a minute of a crash relaunch isn't relaunched again.
 - **Sanitizers:** the `Luno.xctestplan` test plan adds Thread Sanitizer and Address Sanitizer configurations, and `scripts/test-sanitizers.sh` runs this crash path under both.
+
+### Fix 2: which browser tab (`Luno/Browser/TabTargetPolicy.swift`)
+
+- **Your tab:** "this page", "my tab", "the tab I have open", "what's open in my browser", "current window", "opened on my browser" (plus Hindi forms) mean the active tab of the front Chrome window. It applies when Chrome is in front, or when the words name the browser or a tab.
+  - **Reading it:** the new `tabs.readActive` extension command returns the page text, title and URL, and nothing is claimed or opened. The answer goes through the normal voice, card and pointing pipeline, with the page in the brain prompt.
+  - **Read only:** Luno acts on the tab only when the words ask it to click, type or scroll there.
+- **A new tab:** a search or task that names no page gets a background agent tab in Luno's tab group, as before.
+- **Session rules:**
+  - "Use my current window", "don't open new tabs" and "stop playing videos" become rules for the chat, shown as chips in the notch chat. Each chip has an × to lift it, and "you can open new tabs again" lifts them by voice.
+  - Luno says one apology line, stops its agent-tab tasks and redoes the last request that went to an agent tab, this time in your tab.
+  - Every later browser task gets the rules in its planner context. The scheduler turns agent-tab plans into "your tab" plans while the rule holds.
+  - Corrections and tab references are checked **before** a waiting task can take them as an answer. In step 3, "open a main tab on my current open browser" was swallowed as an answer.
+- **Media:** an agent tab opens blank and muted, gets a script that stops every `play()` before the page's own scripts run, and only then loads the page. `agent.allowMedia` lets it play when the request asks to ("play the video"). A "no videos" rule also pauses audible tabs at once.

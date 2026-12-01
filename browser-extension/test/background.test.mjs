@@ -21,6 +21,7 @@ globalThis.chrome = {
     get: async (id) => tabs.find((tab) => tab.id === id),
     create: async ({ url }) => { const tab = { id: 8, windowId: 1, url, title: "New", active: true, status: "complete" }; tabs.push(tab); return tab; },
     onUpdated: { addListener() {}, removeListener() {} },
+    captureVisibleTab: async () => "data:image/jpeg;base64,SEVMTE8=",
   },
   windows: { update: async () => ({}) },
   scripting: { executeScript: async ({ args: [action] }) => [{ result: pageResults[action] ?? { ok: true } }] },
@@ -53,4 +54,12 @@ const password = await run(5, "page.type", { tabId: 7, ref: "e1", text: "hunter2
 check("typing into a password field comes back as password_field", !password.ok && password.error.code === "password_field");
 const unknown = await run(6, "shell.exec", {});
 check("unknown commands are refused", !unknown.ok && unknown.error.code === "unknown_command");
+const pong = await run(7, "ping", {});
+check("ping answers with the extension's version", pong.ok && pong.result.pong === true && pong.result.version === "1.0.0");
+const active = await run(8, "tabs.readActive", {});
+check("tabs.readActive reads the user's tab with a picture, claiming nothing", active.ok && active.result.tabId === 7 && active.result.text === "Hello"
+  && active.result.screenshot === "SEVMTE8=" && active.result.url === "https://example.com/");
+tabs.splice(0, tabs.length, { id: 9, windowId: 1, url: "chrome://settings/", title: "Settings", active: true, status: "complete" });
+const settings = await run(9, "tabs.readActive", {});
+check("Chrome's own pages get a plain refusal", !settings.ok && settings.error.code === "unsupported_page" && settings.error.message.includes("Chrome doesn't let extensions"));
 process.exit(failures ? 1 : 0);

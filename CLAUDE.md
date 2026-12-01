@@ -450,6 +450,9 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Drawing/DrawingAnchors.swift` | ~165 | Marks follow their window; scroll or content change fades them and offers "Redraw?". |
 | `Luno/Drawing/TeachingMode.swift` | ~110 | Drawing requests, teaching voice commands and the last explanation's record. |
 | `Luno/Drawing/CompanionManager+Teaching.swift` | ~130 | "Next", "again", "slower", "clear", "explain this part" and redraw. |
+| `Luno/Browser/TabTargetPolicy.swift` | ~180 | The user's tab vs. an agent tab, session rules from corrections, media allowance. |
+| `Luno/Browser/CompanionManager+Tabs.swift` | ~150 | Corrections → rules + one apology + redo; reading the active tab into the answer pipeline. |
+| `LunoTests/TabTargetPolicyTests.swift` | ~100 | Phrases, Chrome-in-front guard, rules, plans under rules, the tab prompt. |
 | `Luno/CrashRecovery.swift` | ~130 | Per-run marker, shell watchdog that reopens Luno after a crash (never under a debugger, no loops), "restarted after a problem" + last chat. |
 | `LunoTests/CrashResilienceTests.swift` | ~170 | Off-main key parsing, crash markers and watchdog, Codex restart policy, browser reconnect/ping/outdated extension. |
 | `scripts/test-sanitizers.sh` + `scripts/sanitizer-e2e/` | | The crash path under Thread and Address Sanitizer. `Luno.xctestplan` runs the unit tests in Default, Thread Sanitizer and Address Sanitizer configurations. |

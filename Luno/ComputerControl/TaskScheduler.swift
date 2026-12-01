@@ -25,6 +25,10 @@ nonisolated struct EnginePlan: Equatable, Sendable {
     var appName: String
     var kind: SubagentKind
     var onThisPage = false
+    /// "On this page" because of a session rule: searches and links load in the user's tab.
+    var navigatesUserTab = false
+    /// The request asked to play something; otherwise agent tabs are muted with autoplay blocked.
+    var allowsMedia = false
     /// Direct tasks: what to do without any GUI.
     var direct: DirectTask?
 }
@@ -146,6 +150,8 @@ final class TaskScheduler: ObservableObject {
     var foregroundSurface: () -> any ComputerSurface = { ComputerSession() }
     var whatsAppInstalled: () -> Bool = { WhatsAppScreen.bundleIDs.contains { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil } }
     var configureRunner: (ComputerTaskRunner, String) -> Void = { _, _ in }
+    /// The current chat's session rules ("use my current tab", "no videos").
+    var sessionRules: () -> Set<SessionRule> = { [] }
     /// A task with its own code instead of the planner (web search): it gets its surface and reports back.
     typealias Job = @MainActor (any ComputerSurface, TaskItem) async -> ComputerTaskRunner.Report
     private var customJobs: [String: Job] = [:]
@@ -189,8 +195,28 @@ final class TaskScheduler: ObservableObject {
         return start(goal: goal, plan: plan)
     }
 
+    /// A browser plan under the chat's rules: the user's tab instead of a new
+    /// one when they said so, and media only when the request asks to play.
+    nonisolated static func applying(_ rules: Set<SessionRule>, to plan: EnginePlan, goal: String) -> EnginePlan {
+        guard plan.engine == .browser else { return plan }
+        var plan = plan
+        if !plan.onThisPage, plan.appName != "WhatsApp Web", rules.contains(.useCurrentTab) || rules.contains(.noNewTabs) {
+            plan.onThisPage = true
+            plan.navigatesUserTab = true
+        }
+        plan.allowsMedia = TabTargetPolicy.allowsMedia(goal, rules: rules)
+        return plan
+    }
+
+    /// What the planner is told about the rules, after the goal.
+    nonisolated static func goal(_ goal: String, with rules: Set<SessionRule>) -> String {
+        guard !rules.isEmpty else { return goal }
+        return goal + "\n\nRules the user set for this chat:\n" + SessionRule.allCases.filter(rules.contains).map { "- " + $0.plannerNote }.joined(separator: "\n")
+    }
+
     @discardableResult
-    func start(goal: String, plan: EnginePlan, job: Job? = nil) -> String {
+    func start(goal: String, plan incomingPlan: EnginePlan, job: Job? = nil) -> String {
+        let plan = Self.applying(sessionRules(), to: incomingPlan, goal: goal)
         let id = "task-" + UUID().uuidString.prefix(8).lowercased()
         if let job { customJobs[id] = job }
         let shade = tasks.filter { $0.plan.kind == plan.kind }.count
@@ -241,6 +267,8 @@ final class TaskScheduler: ObservableObject {
             surface = makeBrowserSurface?(item) ?? {
                 let tab = BrowserTabSurface(bridge: browser ?? BrowserBridge(), taskID: item.id, kind: item.plan.kind, shade: item.shade,
                                             title: String(item.goal.prefix(28)), onThisPage: item.plan.onThisPage)
+                tab.navigatesUserTab = item.plan.navigatesUserTab
+                tab.allowsMedia = item.plan.allowsMedia
                 tab.usesWorkspaceWindow = LunoSettings.shared.agentTabsInWorkspaceWindow
                 return tab
             }()
@@ -271,7 +299,7 @@ final class TaskScheduler: ObservableObject {
         runners[item.id] = runner
         observe(runner, id: item.id)
         runner.onFinish = { [weak self] report in self?.finished(item.id, report: report) }
-        runner.start(goal: item.goal)
+        runner.start(goal: Self.goal(item.goal, with: sessionRules()))
     }
 
     private func observe(_ runner: ComputerTaskRunner, id: String) {

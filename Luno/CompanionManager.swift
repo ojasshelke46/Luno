@@ -297,6 +297,10 @@ final class CompanionManager: ObservableObject {
     let capabilities = CapabilityRegistry()
     /// Who "him" is, per chat ("" = the current voice chat).
     var referentsByChat: [String: ConversationReferents] = [:]
+    /// Standing instructions per chat ("use my current tab"), shown as chips in the notch chat.
+    @Published var sessionRulesByChat: [String: Set<SessionRule>] = [:]
+    /// The last request that used the browser, per chat, and whether it went to an agent tab: redone after a correction.
+    var lastWebRequestByChat: [String: (request: String, usedAgentTab: Bool)] = [:]
     /// "Send another to him" without a message: the next thing said is the message.
     var pendingMessageRecipient: ConversationReferents.Contact?
     /// A message waiting for its contact or text (Luno asked one short question).
@@ -763,8 +767,9 @@ final class CompanionManager: ObservableObject {
     func askTyped(_ text: String, speak: Bool, attachment: TypedAttachment = .none, chatID: String? = nil) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
-        if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
         let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "typed → \(decision)", detail: question) }
+        if attachment == .none, routeTabRequest(question, source: .typed, chatID: chatID) { route("tab policy"); return }
+        if computerTasks.isWaitingForUser, computerTasks.answer(question) { return }
         if attachment == .none, routeSystemCommand(question, source: .typed, speaks: speak, chatID: chatID) { route("system command"); return }
         if attachment == .none, routeIntent(question, source: .typed, chatID: chatID) { route("tool lane"); return }
         route("brain, voice lane (no tools)")
@@ -912,6 +917,12 @@ final class CompanionManager: ObservableObject {
                         }
                         if let screens {
                             // Questions only: dictation never becomes a lesson command or a job.
+                            // A correction ("use my current window") or the user's own tab: before a waiting task takes it as an answer.
+                            if self.routeTabRequest(finalTranscript, source: .voice, chatID: nil, screens: screens) {
+                                self.captureTask = nil
+                                LunoLog.note(LunoLog.router, "router", "voice → tab policy", detail: finalTranscript)
+                                return
+                            }
                             // Luno asked something mid-task: this is the answer.
                             if self.computerTasks.isWaitingForUser, self.computerTasks.answer(finalTranscript) {
                                 self.captureTask = nil
@@ -1785,6 +1796,7 @@ extension CompanionManager {
         }
         scheduler.browser = browserBridge
         scheduler.onSpeak = { [weak self] line in self?.speakWhenFree(line) }
+        scheduler.sessionRules = { [weak self] in self?.sessionRules(for: nil) ?? [] }
         scheduler.configureRunner = { [weak self] runner, id in
             runner.onMark = { stage, detail in self?.computerTaskOrigins[id]?.timer?.mark(stage, detail: detail) }
         }

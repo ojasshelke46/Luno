@@ -311,6 +311,14 @@ final class NotchHubController {
             self?.companionManager.askTyped(text, speak: speak, attachment: attachment, chatID: chatID)
         }
         model.chatActions.beginTalking = { [weak self] in self?.companionManager.beginHoldToTalk() }
+        model.chatActions.liftRule = { [weak self] rule in self?.companionManager.liftSessionRule(rule) }
+        // Rule chips follow the rules and the selected chat.
+        companionManager.$sessionRulesByChat.combineLatest(companionManager.chatStore?.$currentChatID.eraseToAnyPublisher() ?? Just(nil).eraseToAnyPublisher())
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] rules, chatID in
+                self?.model.chatActions.sessionRules = SessionRule.allCases.filter((rules[chatID ?? ""] ?? rules[""] ?? []).contains)
+            }
+            .store(in: &cancellables)
         model.chatActions.endTalking = { [weak self] in self?.companionManager.endHoldToTalk() }
         model.onAsk = { [weak self] in
             self?.collapse()

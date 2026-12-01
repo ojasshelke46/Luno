@@ -24,6 +24,10 @@ final class BrowserTabSurface: ComputerSurface {
     let onThisPage: Bool
     /// All agent tabs in a separate "Luno workspace" window behind the user's.
     var usesWorkspaceWindow = false
+    /// The user's rule says to work in their tab: pages load there.
+    var navigatesUserTab = false
+    /// Agent tabs are muted with autoplay blocked unless the request asked to play.
+    var allowsMedia = false
     let systemControls = SystemControls()
     private(set) var tabID: Int?
     private(set) var pageTitle = ""
@@ -65,13 +69,16 @@ final class BrowserTabSurface: ComputerSurface {
     }
 
     /// Opens the task's tab (or claims the user's, "on this page").
-    func open(_ url: String) async throws {
+    func open(_ url: String?) async throws {
         if tabID != nil {
+            guard let url else { return }
             _ = try await command("agent.navigate", ["url": url])
             return
         }
-        let reply = try await command("agent.open", ["url": url, "kind": kind.rawValue, "title": title, "onThisPage": onThisPage,
-                                                     "workspaceWindow": usesWorkspaceWindow])
+        var params: [String: Any] = ["kind": kind.rawValue, "title": title, "onThisPage": onThisPage,
+                                     "workspaceWindow": usesWorkspaceWindow, "allowMedia": allowsMedia, "navigate": navigatesUserTab]
+        if let url { params["url"] = url }
+        let reply = try await command("agent.open", params)
         tabID = reply["tabId"] as? Int
         isUserTab = onThisPage
         LunoLog.note(LunoLog.browser, "browser", "task \(taskID) has tab \(tabID ?? -1)\(onThisPage ? " (the user's, on this page)" : " in a background group")")
@@ -92,7 +99,7 @@ final class BrowserTabSurface: ComputerSurface {
         case .openURL(let text):
             let url = text.contains("://") ? text : "https://" + text
             try await open(url)
-            return ComputerActionResult(succeeded: true, summary: "opened \(URL(string: url)?.host ?? url) in a background tab")
+            return ComputerActionResult(succeeded: true, summary: "opened \(URL(string: url)?.host ?? url) \(onThisPage ? "in your tab" : "in a background tab")")
         case .openApp(let name), .focusApp(let name):
             let lowered = name.lowercased()
             if lowered.contains("whatsapp") {
@@ -183,6 +190,7 @@ final class BrowserTabSurface: ComputerSurface {
     /// The page as a screen: ARIA roles become Accessibility roles, so the
     /// planner, safety rules and the WhatsApp flow read it like an app.
     func readScreen(includeText: Bool) async throws -> ScreenSummary {
+        if tabID == nil, onThisPage { try await open(nil) }  // the user's tab: claim it on first look
         guard tabID != nil else {
             return ScreenSummary(appName: "Chrome", bundleID: "com.google.Chrome", windowTitle: "No tab yet", windowFrame: nil, elements: [])
         }

@@ -191,22 +191,25 @@ extension CompanionManager {
     /// The web: a plain search runs in a background tab and comes back as a
     /// summary card; anything more is a browser task with the planner. Without
     /// the extension, a background agent (with web search) does it.
-    func startBrowserTask(_ request: String, source: ChatMessage.Source, chatID: String?) -> Bool {
+    func startBrowserTask(_ request: String, source: ChatMessage.Source, chatID: String?, announces: Bool = true) -> Bool {
+        let usesAgentTab = TaskScheduler.applying(sessionRules(for: chatID), to: EnginePlan(engine: .browser, appName: "Chrome", kind: .browser), goal: request).onThisPage == false
+        lastWebRequestByChat[chatID ?? chatStore?.currentChatID ?? ""] = (request, usesAgentTab)
         guard browserBridge.isConnected else {
             agents.start(task: request + "\n\nFinish with a short summary of what you found.")
             speakWhenFree("On it. I'll do that in the background.")
             return true
         }
         if let query = WebSearchRequest.query(in: request) {
-            return startWebSearch(query, request: request, source: source, chatID: chatID)
+            return startWebSearch(query, request: request, source: source, chatID: chatID, announces: announces)
         }
-        speakWhenFree("On it. I'll do that in a background tab.")
+        if announces { speakWhenFree(usesAgentTab ? "On it. I'll do that in a background tab." : "On it, in your tab.") }
         return startComputerTask(request, source: source, chatID: chatID)
     }
 
     /// "Search Wispr Flow on Google": a background tab, then a summary card.
-    func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?, onSummary: ((String) -> Void)? = nil) -> Bool {
-        speakWhenFree("Searching for \(query).")
+    func startWebSearch(_ query: String, request: String, source: ChatMessage.Source, chatID: String?, announces: Bool = true,
+                        onSummary: ((String) -> Void)? = nil) -> Bool {
+        if announces { speakWhenFree("Searching for \(query).") }
         let plan = EnginePlan(engine: .browser, appName: "Google", kind: .research)
         let job: TaskScheduler.Job = { [weak self] surface, item in
             guard let self else { return WebSearchRequest.failedReport(item.goal, "Luno closed.") }

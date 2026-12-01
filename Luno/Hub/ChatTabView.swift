@@ -29,6 +29,9 @@ final class ChatTabActions: ObservableObject {
     var ask: (String, Bool, CompanionManager.TypedAttachment, String?) -> Void = { _, _, _, _ in }
     var beginTalking: () -> Void = {}
     var endTalking: () -> Void = {}
+    /// The current chat's standing rules ("Your tab only"), shown as chips.
+    @Published var sessionRules: [SessionRule] = []
+    var liftRule: (SessionRule) -> Void = { _ in }
 }
 
 struct ChatTabView: View {
@@ -166,6 +169,7 @@ private struct ChatConversationView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !actions.sessionRules.isEmpty { ruleChips }
             if messages.isEmpty && !actions.isAnswering {
                 emptyState
             } else {
@@ -188,6 +192,25 @@ private struct ChatConversationView: View {
             }
             inputBar
         }
+    }
+
+    /// "Your tab only · No videos": what Luno was told to keep doing in this chat. × lifts one.
+    private var ruleChips: some View {
+        HStack(spacing: LunoDS.Spacing.xs) {
+            Text("Rules").lunoText(.caption).foregroundStyle(palette.secondaryText)
+            ForEach(actions.sessionRules) { rule in
+                Button { actions.liftRule(rule) } label: {
+                    LunoChip(title: rule.chip + "  ×", systemImage: rule == .noMedia ? "speaker.slash.fill" : "macwindow")
+                }
+                .buttonStyle(.plain)
+                .lunoPointerCursor()
+                .help("Luno keeps this for the chat. Click to lift it.")
+                .accessibilityLabel("Rule: \(rule.chip). Remove")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, LunoDS.Spacing.md)
+        .padding(.vertical, LunoDS.Spacing.xs)
     }
 
     private var emptyState: some View {

@@ -64,7 +64,7 @@ struct BrowserEngineHarness {
         browser.executableURL = chrome
         browser.arguments = ["--headless=new", "--user-data-dir=\(profile.path)", "--load-extension=\(extensionFolder.path)",
                              "--disable-extensions-except=\(extensionFolder.path)", "--no-first-run", "--no-default-browser-check",
-                             "--window-size=1280,800", "\(base)/user.html"]
+                             "--window-size=1280,800", "--autoplay-policy=no-user-gesture-required", "\(base)/user.html"]
         var environment = ProcessInfo.processInfo.environment
         environment["LUNO_BROWSER_SOCKET"] = socket
         browser.environment = environment
@@ -83,12 +83,12 @@ struct BrowserEngineHarness {
         let connected = await waitFor(25) { bridge.isConnected }
         check(connected, "the extension connected through the native relay (\(bridge.extensionVersion ?? "no version"))")
         guard connected else { return 1 }
-        check(bridge.extensionVersion == "1.1.0", "it's the agent-engine version of the extension")
+        check(bridge.extensionVersion == BrowserBridge.bundledExtensionVersion, "it's this build's extension (\(BrowserBridge.bundledExtensionVersion))")
 
         func activeTab() async -> (url: String, id: Int)? {
             guard let tabs = try? await bridge.send("tabs.list", [:])["tabs"] as? [[String: Any]],
                   let active = tabs.first(where: { $0["active"] as? Bool == true }) else { return nil }
-            return (active["url"] as? String ?? "", active["id"] as? Int ?? -1)
+            return (active["url"] as? String ?? "", active["tabId"] as? Int ?? -1)
         }
         _ = await waitFor(10) { false }
         let userTab = await activeTab()
@@ -158,7 +158,37 @@ struct BrowserEngineHarness {
         check(page?.windowTitle == "WhatsApp (2 sent to Rahul Sharma)", "both messages are in the chat (\(page?.windowTitle ?? "?"))")
         check(await activeTab()?.id == userTab?.id, "the user's tab is still the active one")
 
-        // 4. Release: the ghost and the debugger go, the tab stays for the user.
+        // 4. Prompt 12H FIX 2: agent tabs are quiet; the user's tab is read without opening anything.
+        func tabCount() async -> Int { ((try? await bridge.send("tabs.list", [:]))?["tabs"] as? [Any])?.count ?? -1 }
+        let video = BrowserTabSurface(bridge: bridge, taskID: "task-video", kind: .research, title: "Roblox video")
+        _ = await video.perform(.openURL("\(base)/video.html"), screenshot: false)
+        try? await Task.sleep(for: .milliseconds(1500))
+        var videoTab = (try? await bridge.send("tabs.list", [:]))?["tabs"] as? [[String: Any]]
+        var videoTitle = videoTab?.first { $0["tabId"] as? Int == video.tabID }?["title"] as? String ?? "?"
+        check(videoTitle == "video: paused", "an agent tab never autoplays, even with Chrome's autoplay policy open (\(videoTitle))")
+        let mutedReply = try? await bridge.send("agent.allowMedia", ["taskId": "task-video", "tabId": video.tabID ?? -1, "allow": true])
+        try? await Task.sleep(for: .milliseconds(1200))
+        videoTab = (try? await bridge.send("tabs.list", [:]))?["tabs"] as? [[String: Any]]
+        videoTitle = videoTab?.first { $0["tabId"] as? Int == video.tabID }?["title"] as? String ?? "?"
+        check(mutedReply != nil && videoTitle == "video: playing", "it plays only when the user asked (\(videoTitle))")
+        _ = try? await bridge.send("agent.allowMedia", ["taskId": "task-video", "tabId": video.tabID ?? -1, "allow": false])
+        let before = await tabCount()
+        let read = try? await bridge.send("tabs.readActive", ["screenshot": false])
+        check((read?["text"] as? String)?.contains("The user's own tab") == true && read?["tabId"] as? Int == userTab?.id,
+              "\"this page\" reads the user's active tab")
+        let countAfterRead = await tabCount(), activeAfterRead = await activeTab()
+        check(countAfterRead == before && activeAfterRead?.id == userTab?.id, "reading it opened nothing and switched nothing (\(before) tabs)")
+        // "Use my current window": a search loads in the user's tab instead of a new one.
+        let inUsersTab = BrowserTabSurface(bridge: bridge, taskID: "task-rule", kind: .research, title: "Luau docs", onThisPage: true)
+        inUsersTab.navigatesUserTab = true
+        let ruled = await inUsersTab.perform(.openURL("\(base)/search.html"), screenshot: false)
+        let afterRule = await activeTab(), countAfterRule = await tabCount()
+        check(ruled.result.succeeded && inUsersTab.tabID == userTab?.id && afterRule?.url.hasSuffix("/search.html") == true && countAfterRule == before,
+              "under \"use my tab\", the search loaded in the user's tab (\(ruled.result.summary))")
+        await inUsersTab.finish()
+        await video.finish()
+
+        // 5. Release: the ghost and the debugger go, the tab stays for the user.
         await search.finish()
         await whatsapp.finish()
         let after = try? await bridge.send("agent.click", ["taskId": "task-search", "tabId": search.tabID ?? -1, "x": 5, "y": 5])
