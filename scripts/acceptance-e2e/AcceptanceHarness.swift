@@ -10,7 +10,7 @@
 //    • two WhatsApp sends in a row, the second to "him"
 //    • WhatsApp, a search and a Finder folder at the same time: three
 //      ghosts in three colours; cursor, focus, typing and clipboard untouched
-//    • real input doesn't stop tasks; Stop and Escape twice do
+//    • real input and Escape don't stop tasks; Stop and "stop everything" do
 //
 //  Writes results as JSON for docs/ojt-report-data.md.
 //

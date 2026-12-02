@@ -37,7 +37,7 @@ No tasks recorded yet. Run the demo list in `docs/computer-control-demo.md` with
 
 ## Prompt 12E: background agents, files, Circle to Search
 
-_Generated 2026-11-30 by `scripts/test-12e.sh`. Stub brain, headless Chrome for Testing and local fixture pages: the numbers measure Luno's own machinery (routing, engines, scheduler, cards), not a model, and nothing touched the user's Chrome, WhatsApp or files._
+_Generated 2026-12-03 by `scripts/test-12e.sh`. Stub brain, headless Chrome for Testing and local fixture pages: the numbers measure Luno's own machinery (routing, engines, scheduler, cards), not a model, and nothing touched the user's Chrome, WhatsApp or files._
 
 | Test from the prompt | Result |
 |---|---|
@@ -45,7 +45,7 @@ _Generated 2026-11-30 by `scripts/test-12e.sh`. Stub brain, headless Chrome for 
 | "make a PDF about X": file created, card opens it | ✓ |
 | Two WhatsApp sends in a row, the second using "him" | ✓ |
 | WhatsApp + Google + Finder at once: three ghosts, three colours, cursor/typing/clipboard untouched | ✓ |
-| Moving the mouse doesn't stop tasks; Stop and Escape twice do | ✓ (12I changed this: Escape twice now clears overlays and tasks keep running; Stop and "stop everything" stop them, re-verified 2 Dec) |
+| Moving the mouse doesn't stop tasks; Stop and "stop everything" do (12I: Escape twice clears overlays, tasks keep running) | ✓ |
 | A hidden window shows the picture-in-picture preview with its ghost | ✓ |
 | Borrow mode only after a yes | ✓ |
 | Circle a word and ask "what does this mean": the card answers next to it | ✓ |
@@ -54,30 +54,30 @@ _Generated 2026-11-30 by `scripts/test-12e.sh`. Stub brain, headless Chrome for 
 
 | End-to-end task | Passed | Time |
 |---|---|---|
-| Search whisper flow on Google | ✓ | 0.2 s |
-| Make a PDF about black holes | ✓ | 0.5 s |
-| WhatsApp send, then "send him …" | ✓ | 3.1 s |
-| WhatsApp + search + Finder folder at once | ✓ | 3.1 s |
-| Mouse doesn't stop; Stop and Escape twice do (12I: "stop everything" instead of Escape twice) | ✓ | – |
+| Search whisper flow on Google | ✓ | 0.6 s |
+| Make a PDF about black holes | ✓ | 0.6 s |
+| WhatsApp send, then "send him …" | ✓ | 3.4 s |
+| WhatsApp + search + Finder folder at once | ✓ | 3.4 s |
+| Mouse and Escape don't stop; Stop and "stop everything" do | ✓ | – |
 
 | Measure | Value |
 |---|---|
 | Success rate (end-to-end tasks) | 5/5 (100%) |
-| Average time per task | 1.7 s |
+| Average time per task | 2.0 s |
 | Interference: Luno input in the shared input stream | 0 events |
 | Interference: clipboard changes | 0 |
-| Checks passed across all 12E suites | 127/127 |
+| Checks passed across all 12E suites | 143/143 |
 
 | Suite | Passed | Failed | Seconds |
 |---|---|---|---|
-| `acceptance` | 16 | 0 | 25 |
-| `refusal-guard` | 8 | 0 | 61 |
-| `files` | 29 | 0 | 78 |
-| `browser-engine` | 18 | 0 | 71 |
-| `background` | 18 | 0 | 52 |
-| `scheduler` | 18 | 0 | 54 |
-| `circle` | 13 | 0 | 68 |
-| `agents` | 7 | 0 | 63 |
+| `acceptance` | 16 | 0 | 20 |
+| `refusal-guard` | 8 | 0 | 63 |
+| `files` | 29 | 0 | 64 |
+| `browser-engine` | 32 | 0 | 89 |
+| `background` | 18 | 0 | 64 |
+| `scheduler` | 20 | 0 | 67 |
+| `circle` | 13 | 0 | 70 |
+| `agents` | 7 | 0 | 71 |
 
 ## Prompt 12F: draw anywhere on screen
 

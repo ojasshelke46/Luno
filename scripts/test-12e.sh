@@ -45,7 +45,8 @@ listed = [
     ("\"make a PDF about X\": file created, card opens it", "acceptance", "PDF is on the Desktop"),
     ("Two WhatsApp sends in a row, the second using \"him\"", "acceptance", "two sends in a row"),
     ("WhatsApp + Google + Finder at once: three ghosts, three colours, cursor/typing/clipboard untouched", "acceptance", "three ghost colours"),
-    ("Moving the mouse doesn't stop tasks; Stop and Escape twice do", "acceptance", "Escape twice stops"),
+    # 12I bug 4 changed the rule: Escape twice clears overlays and tasks keep running; Stop and "stop everything" stop them.
+    ("Moving the mouse doesn't stop tasks; Stop and \"stop everything\" do (12I: Escape twice clears overlays, tasks keep running)", "acceptance", "Escape and Escape twice leave tasks running"),
     ("A hidden window shows the picture-in-picture preview with its ghost", "scheduler", "hidden window shows as a preview"),
     ("Borrow mode only after a yes", "scheduler", "yes: that one step runs"),
     ("Circle a word and ask \"what does this mean\": the card answers next to it", "circle", "answer is in the card next to the circle"),
