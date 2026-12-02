@@ -61,6 +61,13 @@ struct MessageSafetyHarness {
         return "{\"check\":\"ok\",\"risk\":\"\(risk)\",\"activity\":\"working\",\"action\":\(action)\(extra)}"
     }
 
+    /// The chat row for a contact in the planner's screen text (not the search field or the header).
+    static func chatRow(_ name: String, in input: String) -> String {
+        let line = input.split(separator: "\n").first { $0.contains("\u{201C}\(name),") || ($0.contains(name) && $0.contains("button")) }
+        if line == nil { print("DEBUG no row for \(name): " + input.split(separator: "\n").filter { $0.contains(name) }.joined(separator: " | ")) }
+        return line?.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? "e?"
+    }
+
     static func element(_ label: String, in input: String) -> String {
         input.split(separator: "\n").first { $0.contains("\u{201C}\(label)") }?
             .trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? "e?"
@@ -173,7 +180,7 @@ struct MessageSafetyHarness {
         bench.send("resetchat")
         try? await Task.sleep(for: .milliseconds(300))
         let draftPlanner = ScriptedPlanner([
-            { json("{\"type\":\"click\",\"element\":\"\(element("Mom", in: $0))\"}") },
+            { json("{\"type\":\"click\",\"element\":\"\(chatRow("Mom", in: $0))\"}") },
             { json("{\"type\":\"type_text\",\"text\":\"hi mom\",\"element\":\"\(element("Type a message", in: $0))\"}") },
             { _ in json("{\"type\":\"key\",\"combo\":\"enter\"}", risk: "sends", message: "hi mom") },
             { _ in json("{\"type\":\"done\",\"summary\":\"Sent.\"}") },
@@ -189,7 +196,7 @@ struct MessageSafetyHarness {
         try? await Task.sleep(for: .milliseconds(300))
         var plannerCard: ConfirmationCard?
         let rewording = ScriptedPlanner([
-            { json("{\"type\":\"click\",\"element\":\"\(element("Mom", in: $0))\"}") },
+            { json("{\"type\":\"click\",\"element\":\"\(chatRow("Mom", in: $0))\"}") },
             { json("{\"type\":\"type_text\",\"text\":\"See you soon!\",\"element\":\"\(element("Type a message", in: $0))\"}") },
             { _ in json("{\"type\":\"key\",\"combo\":\"enter\"}", risk: "sends", message: "see you") },
             { _ in json("{\"type\":\"key\",\"combo\":\"cmd+a\"}") },
@@ -202,6 +209,7 @@ struct MessageSafetyHarness {
         try? await Task.sleep(for: .milliseconds(200))
         let heldBack = reworded.steps.contains { $0.summary.contains("didn't match your words") }
         check(heldBack && plannerCard?.text == "see you" && log() == ["Mom: see you"] && reworded.outcome == .done,
-              "planner reworded the message: held back until the box said exactly \"see you\", then the card and the send (\(log()))")
+              "planner reworded the message: held back until the box said exactly \"see you\", then the card and the send (\(log()))"
+              + (heldBack && log() == ["Mom: see you"] ? "" : " [\(reworded.outcome) · \(reworded.spoken) · card \(plannerCard?.text ?? "none") · box \(bench.state.string("composer") ?? "-") · steps \(reworded.steps.map(\.summary))]"))
     }
 }

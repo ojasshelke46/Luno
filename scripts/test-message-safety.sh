@@ -24,4 +24,4 @@ until [[ "$(idle_seconds)" -ge 20 ]]; do
     sleep 5; waited=$((waited + 5))
     (( waited < 1800 )) || { echo "SKIP  the Mac was in use for 30 minutes"; exit 2; }
 done
-caffeinate -i "$build_dir/whatsapp-safety-harness" 2>&1 | grep -E "^(PASS|FAIL|SKIP|INFO|      |All)"
+caffeinate -i "$build_dir/whatsapp-safety-harness" 2>&1 | grep -E "^(PASS|FAIL|SKIP|INFO|DEBUG|      |All)"
