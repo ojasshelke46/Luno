@@ -16,6 +16,8 @@ swiftc -swift-version 6 -default-isolation MainActor -parse-as-library -O \
   "$repo_root/Luno/SarvamRealtimeTranscriptionProvider.swift" \
   "$repo_root/Luno/BuddyTranscriptionProvider.swift" \
   "$repo_root/Luno/BuddyAudioConversionSupport.swift" \
+  "$repo_root/Luno/Voice/LiveTranscript.swift" \
+  "$repo_root/Luno/LunoLog.swift" \
   "$repo_root/Luno/BackendClient.swift" \
   "$repo_root/Luno/AuthManager.swift" \
   "$repo_root/Luno/KeychainStore.swift" \

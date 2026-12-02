@@ -95,7 +95,12 @@ final class CompanionManager: ObservableObject {
 
     /// What the user is saying, updated with every partial transcript while
     /// the hotkey is held, then the final text. Shown in the cursor bubble.
-    @Published private(set) var liveTranscriptText = ""
+    @Published private(set) var liveTranscriptText = "" {
+        didSet { if liveTranscriptText.isEmpty, !liveTranscript.isEmpty { liveTranscript = LiveTranscript(utteranceID: liveTranscript.utteranceID) } }
+    }
+    /// The bubble's words for this press: committed (two partials agreed), the faint tail, then the final (Prompt 12I bug 1).
+    @Published private(set) var liveTranscript = LiveTranscript()
+    private var transcriptStabilizer = TranscriptStabilizer()
     /// True while the Apple Speech fallback is listening instead of Sarvam.
     @Published private(set) var isUsingSpeechFallback = false {
         didSet { if isUsingSpeechFallback && !oldValue { toasts.show(.info, "Using Apple Speech", detail: "Sarvam isn't reachable right now, so your Mac is listening instead.") } }
@@ -478,6 +483,14 @@ final class CompanionManager: ObservableObject {
     func start() {
         // The computer controller presses keys off the main thread; the layout must be read on it.
         KeyboardLayoutCache.startObserving()
+        // No final transcript (Prompt 12I bug 1): say so, never act on a partial guess.
+        buddyDictationManager.onFinalMissing = { [weak self] _ in
+            guard let self else { return }
+            self.voiceState = .idle
+            self.liveTranscriptText = ""
+            self.showNotHeardChip()
+            self.speakWhenFree("Sorry, I didn't catch that. Say it again?")
+        }
         configureCapabilities()
         appResolver.start()
         ContactDirectory.shared.extraNames = { [weak self] in
@@ -765,7 +778,23 @@ final class CompanionManager: ObservableObject {
             hasMarkedFirstPartialForCurrentTurn = true
             currentTurnTimer?.mark(.firstPartial, detail: listeningStatus.activeEngine.displayName)
         }
-        liveTranscriptText = trimmedTranscriptText
+        // A new press: start the agreement over. Updates only come for the current press (BuddyDictationManager checks its id).
+        let utteranceID = buddyDictationManager.currentUtteranceID
+        if utteranceID != liveTranscript.utteranceID || liveTranscript.isFinal {
+            transcriptStabilizer.reset()
+            liveTranscript = LiveTranscript(utteranceID: utteranceID)
+        }
+        let shown = transcriptStabilizer.ingest(trimmedTranscriptText)
+        liveTranscript.committed = shown.committed
+        liveTranscript.tail = shown.tail
+        liveTranscriptText = liveTranscript.text
+    }
+
+    /// Key released and the real final arrived: it replaces the partials (the bubble crossfades).
+    private func showFinalTranscript(_ finalTranscript: String) {
+        let text = finalTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+        liveTranscript = LiveTranscript(utteranceID: buddyDictationManager.currentUtteranceID, committed: text, tail: "", isFinal: true)
+        liveTranscriptText = text
     }
 
     private func bindShortcutTransitions() {
@@ -930,7 +959,7 @@ final class CompanionManager: ObservableObject {
                     submitDraftText: { [weak self] finalTranscript in
                         guard let self, currentTurnTimer === turnTimer else { return }
                         self.lastTranscript = finalTranscript
-                        self.liveTranscriptText = finalTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                        self.showFinalTranscript(finalTranscript)
                         if self.listeningStatus.activeEngine == .sarvam {
                             self.lastSpokenLanguageCode = self.listeningStatus.lastDetectedLanguageCode
                         }

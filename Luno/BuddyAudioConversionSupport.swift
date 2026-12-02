@@ -88,7 +88,7 @@ nonisolated final class OneShotAudioBufferSource: @unchecked Sendable {
     }
 }
 
-enum BuddyWAVFileBuilder {
+nonisolated enum BuddyWAVFileBuilder {
     static func buildWAVData(
         fromPCM16MonoAudio pcm16AudioData: Data,
         sampleRate: Int,

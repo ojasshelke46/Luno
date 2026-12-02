@@ -274,3 +274,39 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | Times Luno switched the user's tab | 1 | 0 |
 
 Other sessions: follow-up search 3/3, correction mid-search 3/3, tab references 4/4 (including the picker), "stop playing videos" 2/2, diagram follow-ups 4/4.
+
+## Prompt 12I: four bugs from testing (2 Dec 2026)
+
+### Bug 2: Luno sent a WhatsApp message the user asked to draft
+
+| Measure | Before (1 Dec session) | After |
+|---|---|---|
+| A long complaint said while the send card waited | Approved the send (it contained "send" and "okay") | Declined. Only a short, plain yes approves; unclear answers are asked again. |
+| Draft requests ("draft", "write", "type", "don't send", "abhi mat bhejna") | No draft intent: treated as sends | 15/15 routed as drafts; typed and never sent |
+| Send requests: exact words on the card and in the chat | Text could be placeholder words ("him the message") | 16/16 exact, including Hinglish and text containing "don't send" or an app name |
+| "Send him the message" | Sent the words "him the message" | Asks for the exact words |
+| The answer "Ravi Kishan Paliwal on WhatsApp" | Contact became "Ravi Kishan" | The whole name is kept |
+| Box changed after approval | Sent anyway | Not sent; Luno says what differs |
+| Words the planner changed | Sent with the planner's text on the card | Held back until the box matches the user's words |
+| Undo | None | "Sent ✓, Undo (5s)", which deletes the message for everyone |
+
+Sources:
+- `LunoTests/MessagingTests.swift` (224/224);
+- `scripts/test-messaging.sh` (the real router);
+- `scripts/test-message-safety.sh` (a fake WhatsApp driven with real input, which waits for an idle Mac).
+
+### Bug 1: the live transcript
+
+| Measure | Before | After |
+|---|---|---|
+| Audio Sarvam receives (20 clips: English, Hindi, Hinglish, Marathi) | Not checked | 20/20 are 16 kHz mono PCM16 in ~43 ms messages, full length, unclipped, and bit-identical to a one-shot conversion |
+| Shown words that later changed on screen (11 clips with Apple's on-device recognizer) | 19 (every partial shown as is) | **0 committed words changed**; the unstable tail is faint and italic |
+| "Finals" that were really the last partial (1 Dec, 13 turns) | 2 of 13 (the 3 s wait ran out) | 0: a missing final replays the press into Apple Speech; failing that, "Sorry, I didn't catch that" |
+| Presses lost with no reply (1 Dec) | 1 of 13 (10.7 s, no partial, no final, no message) | Stuck socket detected after 3 s of speech and replayed; otherwise "didn't catch that" |
+| Reply language when Sarvam's auto-detection flips mid-sentence | The last reported language | The first second's language, locked for the utterance |
+| Final word error rate (Apple on-device; scoring ignores hyphens and number formatting) | n/a | English 0.0% (0/50 words), Hinglish 15.6% (5/32, Apple's English-India model reading Hinglish), overall 6.1%. Hindi and Marathi have no on-device model on this Mac. Live Sarvam: `scripts/test-listening-clips.sh --sarvam` with a signed-in token (not run). |
+
+Sources:
+- `LunoTests/LiveTranscriptTests.swift` (43/43);
+- `scripts/test-listening-clips.sh`;
+- [docs/bugs/live-transcript.md](bugs/live-transcript.md).

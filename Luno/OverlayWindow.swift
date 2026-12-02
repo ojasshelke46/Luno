@@ -320,7 +320,7 @@ struct BlueCursorView: View {
             // pill when the offline fallback is listening instead of Sarvam.
             if buddyIsVisibleOnThisScreen && isShowingLiveTranscriptBubble {
                 LiveTranscriptBubble(
-                    transcriptText: companionManager.liveTranscriptText,
+                    transcript: companionManager.liveTranscript,
                     isUsingSpeechFallback: companionManager.isUsingSpeechFallback
                 )
                 .overlay(
@@ -851,10 +851,20 @@ class OverlayWindowManager {
 // MARK: - Live Transcript Bubble
 
 /// The user's words next to the cursor while they speak. Long text keeps
-/// the newest words visible (truncates at the start).
+/// the newest words visible (truncates at the start). Committed words (two
+/// partials agreed) are full strength and never change; the newest guess is
+/// faint and italic; on release the final crossfades in (Prompt 12I bug 1).
 private struct LiveTranscriptBubble: View {
-    let transcriptText: String
+    let transcript: LiveTranscript
     let isUsingSpeechFallback: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var styledText: Text {
+        let committed = Text(transcript.committed).foregroundColor(LunoPalette.light.text)
+        guard !transcript.tail.isEmpty else { return committed }
+        let tail = Text(transcript.tail).italic().foregroundColor(LunoPalette.light.text.opacity(0.4))
+        return transcript.committed.isEmpty ? tail : committed + Text(" ") + tail
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.xxs) {
@@ -862,17 +872,20 @@ private struct LiveTranscriptBubble: View {
                 LunoChip(title: "Apple Speech", systemImage: "wifi.slash", fill: LunoDS.Colors.lime)
                     .help("Sarvam is unavailable, so Apple's on-device speech recognition is listening.")
             }
-            if !transcriptText.isEmpty {
-                Text(transcriptText)
+            if !transcript.isEmpty {
+                styledText
                     .lunoText(.body)
-                    .foregroundStyle(LunoPalette.light.text)
                     .lineLimit(3)
                     .truncationMode(.head)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: 300, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    // Partials → final: a short crossfade, not a jump.
+                    .id(transcript.isFinal)
+                    .transition(.opacity)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: transcript.isFinal)
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .lunoBubble()

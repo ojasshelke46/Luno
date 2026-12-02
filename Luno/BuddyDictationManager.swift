@@ -288,6 +288,13 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     private var draftCallbacks: BuddyDictationDraftCallbacks?
     private var draftTextBeforeCurrentDictation = ""
     private var latestRecognizedText = ""
+    /// One id per press (Prompt 12I bug 1): a late event from an earlier press is dropped, never shown in the new bubble.
+    private(set) var currentUtteranceID = 0
+    /// Only a real final is submitted; a partial is never passed on as the final.
+    private var hasReceivedFinalTranscript = false
+    /// No final arrived (seconds of the press): the caller says "didn't catch that" instead of acting on a guess.
+    var onFinalMissing: ((Double) -> Void)?
+    private var lastPressSeconds: Double = 0
     private var shouldAutomaticallySubmitFinalDraft = false
     private var hasFinishedCurrentDictationSession = false
     private var finalizeFallbackWorkItem: DispatchWorkItem?
@@ -440,6 +447,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
         draftTextBeforeCurrentDictation = currentDraftText
         latestRecognizedText = ""
+        currentUtteranceID += 1
+        hasReceivedFinalTranscript = false
         draftCallbacks = BuddyDictationDraftCallbacks(
             updateDraftText: updateDraftText,
             submitDraftText: submitDraftText
@@ -533,11 +542,12 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
         print("🎙️ BuddyDictationManager: opening transcription provider \(transcriptionProvider.displayName)")
 
+        let utteranceID = currentUtteranceID
         let activeTranscriptionSession = try await transcriptionProvider.startStreamingSession(
             keyterms: buildTranscriptionKeyterms(),
             onTranscriptUpdate: { [weak self] transcriptText in
                 Task { @MainActor in
-                    guard let self, !self.hasFinishedCurrentDictationSession else { return }
+                    guard let self, !self.hasFinishedCurrentDictationSession, self.currentUtteranceID == utteranceID else { return }
                     self.latestRecognizedText = transcriptText
                     // Live partials go to the UI (the cursor bubble) as they arrive.
                     self.draftCallbacks?.updateDraftText(self.composeDraftText(withTranscribedText: transcriptText))
@@ -545,8 +555,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             },
             onFinalTranscriptReady: { [weak self] transcriptText in
                 Task { @MainActor in
-                    guard let self else { return }
+                    guard let self, self.currentUtteranceID == utteranceID else { return }
                     self.latestRecognizedText = transcriptText
+                    self.hasReceivedFinalTranscript = true
 
                     if self.isFinalizingTranscript {
                         self.finishCurrentDictationSessionIfNeeded(
@@ -557,7 +568,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             },
             onError: { [weak self] error in
                 Task { @MainActor in
-                    self?.handleRecognitionError(error)
+                    guard let self, self.currentUtteranceID == utteranceID else { return }
+                    self.handleRecognitionError(error)
                 }
             }
         )
@@ -608,6 +620,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         }
         guard let opened = microphoneOpenedAt else { return }
         microphoneOpenedAt = nil
+        lastPressSeconds = lastVoiceGateReport?.speechSeconds ?? Date().timeIntervalSince(opened)
         microphoneCloseCount += 1
         let report = lastVoiceGateReport.map { String(format: " · speech %.1f s, sent %.1f s, other voice %.1f s, music %.0f%%", $0.speechSeconds, $0.forwardedSeconds, $0.otherSpeakerSeconds, $0.musicShare * 100) } ?? ""
         LunoLog.note(LunoLog.controller, "mic", String(format: "microphone closed after %.1f s", Date().timeIntervalSince(opened)) + report)
@@ -658,6 +671,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let finalDraftText = composeDraftText(withTranscribedText: latestRecognizedText)
         let finalTranscriptText = latestRecognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentDraftCallbacks = draftCallbacks
+        let gotFinal = hasReceivedFinalTranscript
+        let heardSeconds = lastPressSeconds
 
         if !shouldSubmitFinalDraft && !finalDraftText.isEmpty {
             currentDraftCallbacks?.updateDraftText(finalDraftText)
@@ -669,7 +684,15 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         resetSessionState()
 
         guard shouldSubmitFinalDraft else { return }
-        guard !finalTranscriptText.isEmpty else { return }
+        // Only a real final goes on (to the brain, a message, a paste); a partial is a guess.
+        guard gotFinal, !finalTranscriptText.isEmpty else {
+            if heardSeconds >= 1.0 || !finalTranscriptText.isEmpty {
+                LunoLog.note(LunoLog.controller, "listening", String(format: "no final transcript after %.1f s of speech: not acting on a partial", heardSeconds),
+                             detail: finalTranscriptText)
+                onFinalMissing?(heardSeconds)
+            }
+            return
+        }
 
         currentDraftCallbacks?.submitDraftText(finalDraftText)
     }

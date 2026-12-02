@@ -64,10 +64,22 @@ private struct LatencyDebugView: View {
     @ObservedObject var listeningStatus: ListeningStatus
     @ObservedObject var performance: PerformanceMonitor
     @Environment(\.lunoPalette) private var palette
+    /// Prompt 12I bug 1: keep the last 10 presses' audio (exactly as sent to Sarvam) and every partial and final.
+    @AppStorage(ListeningDebugRecorder.enabledKey) private var savesListeningAudio = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
             performanceRow
+            HStack(spacing: LunoDS.Spacing.sm) {
+                Toggle("Save what Luno hears (last 10 presses)", isOn: $savesListeningAudio)
+                    .toggleStyle(LunoToggleStyle())
+                    .lunoText(.caption).foregroundStyle(palette.text)
+                Spacer()
+                LunoButton(title: "Show files", size: .small) {
+                    try? FileManager.default.createDirectory(at: ListeningDebugRecorder.folder, withIntermediateDirectories: true)
+                    NSWorkspace.shared.open(ListeningDebugRecorder.folder)
+                }
+            }
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Latency").lunoText(.title).foregroundStyle(palette.text)

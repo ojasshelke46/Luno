@@ -889,6 +889,28 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `ComputerSafetyTests` 74/74, `IntentRouterTests` 74/74, `WhatsAppFlowTests` 42/42, `ComputerAgentTests` 86/86, `TaskSchedulerTests` 44/44.
   - `scripts/test-message-safety.sh` drives the fake WhatsApp with real input. It waits until the Mac has been idle for 20 s.
 
+### Prompt 12I bug 1: the live transcript showed different words (2026-12-02)
+
+- **Diagnosis:** [docs/bugs/live-transcript.md](bugs/live-transcript.md).
+  - Sarvam's "fast" partials are guesses that change, and Luno showed each one as it was.
+  - On 1 Dec, 2 of 13 "finals" were the last partial (the 3 s wait ran out), and one 10.7 s press got nothing back and no message.
+  - The reply language followed Sarvam's last report.
+  - UI updates carried no press id.
+  - The audio itself is correct.
+- **Fix:**
+  - `Luno/Voice/LiveTranscript.swift`:
+    - `TranscriptStabilizer` (LocalAgreement-2): committed words in full strength, the tail faint and italic, then a crossfade to the final;
+    - `LanguageLock` (the first second, then locked);
+    - `ListeningDebugRecorder` ("Save what Luno hears" in the debug panel: the WAV sent to Sarvam plus every event, last 10 presses);
+    - `AudioFormatReport` and `WordErrorRate`.
+  - Utterance ids in `BuddyDictationManager`. Only a real final is submitted.
+  - The failover session replays the press into Apple Speech when Sarvam gives no final in 2.5 s or no partial for 3 s of speech. Otherwise Luno says "didn't catch that".
+- **Tests:**
+  - `LiveTranscriptTests` 43/43, `ListeningTests` 34/34, `SarvamRealtimeProtocolTests` 27/27.
+  - `scripts/test-listening-clips.sh`:
+    - 20/20 clips correct at the audio level;
+    - on-device: 0 committed-word changes (19 before), English WER 0%, Hinglish 15.6%.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

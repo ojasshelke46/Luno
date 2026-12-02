@@ -145,7 +145,15 @@ nonisolated private final class SwitchingAudioBufferReceiver: BuddyAudioBufferRe
     private var currentReceiver: (any BuddyAudioBufferReceiver)?
     private var recordedBuffersForReplay: [AVAudioPCMBuffer] = []
     private var recordedSeconds: Double = 0
+    private var totalSecondsReceived: Double = 0
     private var isRecordingForReplay = true
+
+    /// All audio received this press (the stall watchdog's measure).
+    var secondsRecorded: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return totalSecondsReceived
+    }
     /// Keep at most this much audio for replay (a very long press).
     private static let maximumReplaySeconds = 90.0
 
@@ -159,6 +167,7 @@ nonisolated private final class SwitchingAudioBufferReceiver: BuddyAudioBufferRe
         lock.lock()
         defer { lock.unlock() }
         currentReceiver?.receiveAudioBuffer(audioBuffer)
+        totalSecondsReceived += Double(audioBuffer.frameLength) / max(audioBuffer.format.sampleRate, 1)
 
         guard isRecordingForReplay, let copiedBuffer = copyAudioBuffer(audioBuffer) else { return }
         recordedBuffersForReplay.append(copiedBuffer)
@@ -196,9 +205,17 @@ nonisolated private final class SwitchingAudioBufferReceiver: BuddyAudioBufferRe
 // MARK: - One press with failover
 
 private final class FailoverTranscriptionSession: BuddyStreamingTranscriptionSession {
-    /// Long enough for a replayed Apple Speech pass after a late failover.
-    /// Normal Sarvam finals arrive long before this and end the wait early.
-    let finalTranscriptFallbackDelaySeconds: TimeInterval = 3.0
+    /// Long enough for Sarvam's final (up to `sarvamFinalWaitSeconds`) and then a
+    /// replayed Apple Speech pass. Normal Sarvam finals arrive long before this.
+    let finalTranscriptFallbackDelaySeconds: TimeInterval = 6.0
+    /// Prompt 12I bug 1: on 1 Dec two "finals" were really the last partial (the
+    /// 3 s wait ran out) and one 10.7 s press got nothing at all. Now a missing
+    /// final, or a socket that hears nothing, replays the press into Apple Speech.
+    static let sarvamFinalWaitSeconds: TimeInterval = 2.5
+    /// Speech sent with no partial back for this long: the socket is stuck.
+    static let stallSeconds: TimeInterval = 3.0
+    private var primaryHasSpoken = false
+    private var watchdog: Task<Void, Never>?
 
     var audioBufferReceiver: any BuddyAudioBufferReceiver { switchingAudioBufferReceiver }
     private let switchingAudioBufferReceiver = SwitchingAudioBufferReceiver()
@@ -232,13 +249,21 @@ private final class FailoverTranscriptionSession: BuddyStreamingTranscriptionSes
         let primarySession = try await primaryProvider.startStreamingSession(
             keyterms: keyterms,
             onTranscriptUpdate: { [weak self] transcriptText in
-                guard let self, !self.isUsingFallback, !self.hasFinished else { return }
+                guard let self else { return }
+                if !transcriptText.isEmpty { self.primaryHasSpoken = true }
+                guard !self.isUsingFallback, !self.hasFinished else { return }
                 self.onTranscriptUpdate(transcriptText)
             },
             onFinalTranscriptReady: { [weak self] finalText in
-                guard let self, !self.isUsingFallback, !self.hasFinished else { return }
+                // Sarvam's real final wins even if the replay already started.
+                guard let self, !self.hasFinished else { return }
                 self.hasFinished = true
+                self.watchdog?.cancel()
                 self.switchingAudioBufferReceiver.stopRecordingForReplay()
+                if self.isUsingFallback {
+                    LunoLog.note(LunoLog.controller, "listening", "Sarvam's final arrived during the Apple Speech replay: using Sarvam's")
+                    self.activeInnerSession?.cancel()
+                }
                 self.onFinalTranscriptReady(finalText)
             },
             onError: { [weak self] error in
@@ -247,8 +272,22 @@ private final class FailoverTranscriptionSession: BuddyStreamingTranscriptionSes
             }
         )
         activeInnerSession = primarySession
+        primaryInnerSession = primarySession
         switchingAudioBufferReceiver.setReceiver(primarySession.audioBufferReceiver)
+        // A socket that takes audio but answers nothing (1 Dec, turn 5): replay into Apple Speech.
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !self.hasFinished, !self.isUsingFallback else { return }
+                if !self.primaryHasSpoken, self.switchingAudioBufferReceiver.secondsRecorded >= Self.stallSeconds {
+                    LunoLog.note(LunoLog.controller, "listening", "Sarvam stalled: \(String(format: "%.1f", self.switchingAudioBufferReceiver.secondsRecorded)) s of speech and no partial; replaying into Apple Speech")
+                    await self.failOverToAppleSpeech(after: SarvamTranscriptionError.stalled)
+                    return
+                }
+            }
+        }
     }
+    private var primaryInnerSession: (any BuddyStreamingTranscriptionSession)?
 
     private func failOverToAppleSpeech(after primaryError: Error) async {
         guard !isUsingFallback, !hasFinished else { return }
@@ -295,9 +334,19 @@ private final class FailoverTranscriptionSession: BuddyStreamingTranscriptionSes
     func requestFinalTranscript() {
         hasRequestedFinal = true
         activeInnerSession?.requestFinalTranscript()
+        guard !isUsingFallback else { return }
+        // No final from Sarvam in time: never pass a partial on as the final; replay the press into Apple Speech.
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.sarvamFinalWaitSeconds))
+            guard let self, !Task.isCancelled, !self.hasFinished, !self.isUsingFallback else { return }
+            LunoLog.note(LunoLog.controller, "listening", "no Sarvam final \(Self.sarvamFinalWaitSeconds) s after key-up; replaying into Apple Speech")
+            await self.failOverToAppleSpeech(after: SarvamTranscriptionError.noFinal)
+        }
     }
 
     func cancel() {
+        watchdog?.cancel()
         hasFinished = true
         switchingAudioBufferReceiver.stopRecordingForReplay()
         activeInnerSession?.cancel()

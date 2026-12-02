@@ -30,9 +30,15 @@ enum SarvamTranscriptionError: LocalizedError {
     case connectionLost(String)
     case connectTimedOut
     case serverError(code: String, message: String)
+    /// Speech went out and nothing came back (Prompt 12I bug 1).
+    case stalled
+    /// No final after key-up within the wait.
+    case noFinal
 
     var errorDescription: String? {
         switch self {
+        case .stalled: return "Sarvam heard nothing back for 3 s of speech."
+        case .noFinal: return "Sarvam's final didn't arrive in time."
         case .connectionLost(let reason): return "Sarvam connection lost: \(reason)"
         case .connectTimedOut: return "Sarvam didn't connect in time."
         case .serverError(let code, let message): return "Sarvam error \(code): \(message)"
@@ -117,9 +123,12 @@ nonisolated final class SarvamAudioBufferReceiver: BuddyAudioBufferReceiver, @un
     private let lock = NSLock()
     private var batchedPCM16AudioData = Data()
     private var isAcceptingAudio = true
+    /// Debug (Prompt 12I bug 1): a copy of exactly what's sent, when "Save what Luno hears" is on.
+    private let recorder: ListeningDebugRecorder?
 
-    init(outbox: SarvamOutbox) {
+    init(outbox: SarvamOutbox, recorder: ListeningDebugRecorder? = nil) {
         self.outbox = outbox
+        self.recorder = recorder
     }
 
     func receiveAudioBuffer(_ audioBuffer: AVAudioPCMBuffer) {
@@ -132,6 +141,7 @@ nonisolated final class SarvamAudioBufferReceiver: BuddyAudioBufferReceiver, @un
         guard isAcceptingAudio else { return }
         batchedPCM16AudioData.append(pcm16AudioData)
         if batchedPCM16AudioData.count >= SarvamRealtimeConnectionParameters.audioBatchByteCount {
+            recorder?.appendSentAudio(batchedPCM16AudioData)
             outbox.enqueue(SarvamRealtimeClientMessage.audioInput(pcm16AudioData: batchedPCM16AudioData))
             batchedPCM16AudioData = Data()
         }
@@ -145,6 +155,7 @@ nonisolated final class SarvamAudioBufferReceiver: BuddyAudioBufferReceiver, @un
         guard isAcceptingAudio else { return }
         isAcceptingAudio = false
         if !batchedPCM16AudioData.isEmpty {
+            recorder?.appendSentAudio(batchedPCM16AudioData)
             outbox.enqueue(SarvamRealtimeClientMessage.audioInput(pcm16AudioData: batchedPCM16AudioData))
             batchedPCM16AudioData = Data()
         }
@@ -452,6 +463,11 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
     private var transcriptAssembler = SarvamTranscriptAssembler(ignoreUtterancesUpToIndex: -1)
     private var hasEnded = false
     private var connectTimeoutTask: Task<Void, Never>?
+    /// Settings → Language, or Auto locked to the first second's language (Prompt 12I bug 1).
+    private var languageLock = LanguageLock(chosen: UserDefaults.standard.string(forKey: "spokenLanguage"))
+    private var startedAt = Date()
+    private let recorder: ListeningDebugRecorder?
+    private static var nextDebugID = 0
 
     init(
         connection: SarvamRealtimeConnection,
@@ -461,7 +477,10 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
         onLanguageDetected: @escaping (String) -> Void
     ) {
         self.connection = connection
-        self.sarvamAudioBufferReceiver = SarvamAudioBufferReceiver(outbox: connection.outbox)
+        Self.nextDebugID += 1
+        let recorder = ListeningDebugRecorder.isEnabled ? ListeningDebugRecorder(utteranceID: Self.nextDebugID) : nil
+        self.recorder = recorder
+        self.sarvamAudioBufferReceiver = SarvamAudioBufferReceiver(outbox: connection.outbox, recorder: recorder)
         self.onTranscriptUpdate = onTranscriptUpdate
         self.onFinalTranscriptReady = onFinalTranscriptReady
         self.onError = onError
@@ -471,6 +490,8 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
     func start() {
         let ignoreUtterancesUpToIndex = connection.beginSession(self)
         transcriptAssembler = SarvamTranscriptAssembler(ignoreUtterancesUpToIndex: ignoreUtterancesUpToIndex)
+        startedAt = Date()
+        recorder?.note("start", language: languageLock.chosen)
         connection.outbox.enqueue(SarvamRealtimeClientMessage.speechStart)
 
         if connection.state != .ready {
@@ -485,6 +506,15 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
     func handle(_ serverEvent: SarvamRealtimeServerEvent) {
         guard !hasEnded else { return }
         connectTimeoutTask?.cancel()
+        // Every partial and final with its time and language: in the debug log, and saved when the toggle is on.
+        switch serverEvent {
+        case .partialTranscript(let index, let text, let language), .finalTranscript(let index, let text, let language):
+            let kind: String = { if case .finalTranscript = serverEvent { return "final" } else { return "partial" } }()
+            let milliseconds = Int(Date().timeIntervalSince(startedAt) * 1000)
+            LunoLog.note(LunoLog.controller, "listening", "sarvam \(kind) +\(milliseconds) ms · utterance \(index) · \(language ?? "-") · \(text.count) chars", detail: text)
+            recorder?.note(kind, text: text, language: language, utteranceIndex: index)
+        default: break
+        }
 
         switch transcriptAssembler.ingest(serverEvent) {
         case .ignored:
@@ -526,8 +556,15 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
     }
 
     private func reportDetectedLanguage() {
-        if let detectedLanguageCode = transcriptAssembler.detectedLanguageCode {
-            onLanguageDetected(detectedLanguageCode)
+        guard let detectedLanguageCode = transcriptAssembler.detectedLanguageCode else { return }
+        // The utterance's language is locked after its first second: a late flip doesn't change the reply language.
+        let flipsBefore = languageLock.flipsIgnored
+        if let language = languageLock.observe(detectedLanguageCode, elapsed: Date().timeIntervalSince(startedAt)) {
+            if languageLock.flipsIgnored > flipsBefore {
+                LunoLog.note(LunoLog.controller, "listening", "language flip ignored: \(detectedLanguageCode) (locked to \(language))")
+                recorder?.note("language_flip_ignored", language: detectedLanguageCode)
+            }
+            onLanguageDetected(language)
         }
     }
 
@@ -535,6 +572,8 @@ final class SarvamRealtimeTranscriptionSession: BuddyStreamingTranscriptionSessi
         hasEnded = true
         connectTimeoutTask?.cancel()
         connection.endSession(self)
+        recorder?.note("end", text: transcriptAssembler.assembledText, language: languageLock.locked)
+        recorder?.save()
     }
 }
 
