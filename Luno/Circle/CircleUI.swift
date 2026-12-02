@@ -227,7 +227,7 @@ final class CircleCardController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
+        panel.level = WindowLayoutManager.level(for: .circleCard)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = host
         let size = CGSize(width: Self.width, height: 440)

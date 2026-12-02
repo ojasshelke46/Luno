@@ -245,7 +245,7 @@ final class LunoToastPresenter {
                 let area = screen.visibleFrame
                 var frame = CGRect(x: area.maxX - 360, y: area.maxY - 420, width: 360, height: 420)
                 // Never over the field the user is typing in (12I bug 4).
-                frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: area)
+                frame = WindowLayoutManager.shared.placeClear(frame, in: area)
                 panel.setFrame(frame, display: true)
             }
             panel.orderFrontRegardless()
@@ -269,7 +269,7 @@ final class LunoToastPresenter {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .statusBar
+        panel.level = WindowLayoutManager.level(for: .toast)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: LunoToastStack(center: center).lunoPalette(.light))
         // The window is 420 pt tall for the stack; only the toasts themselves take clicks.

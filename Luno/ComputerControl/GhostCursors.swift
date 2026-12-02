@@ -121,7 +121,7 @@ final class GhostCursorController {
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
-            panel.level = .statusBar
+            panel.level = WindowLayoutManager.level(for: .ghostCursor)
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             let frameCG = CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
             panel.contentView = NSHostingView(rootView: GhostLayer(model: model, screenFrame: frameCG).lunoThemed())
@@ -190,7 +190,7 @@ final class GhostCursorController {
                 } else {
                     frame = CGRect(origin: CGPoint(x: screen.visibleFrame.maxX - size.width - 20, y: screen.visibleFrame.minY + 20 + CGFloat(index) * (size.height + 14)), size: size)
                 }
-                frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: screen.visibleFrame)
+                frame = WindowLayoutManager.shared.placeClear(frame, in: screen.visibleFrame)
                 if panel.frame != frame { panel.setFrame(frame, display: true) }
             }
             if !panel.isVisible { panel.orderFrontRegardless() }
@@ -206,7 +206,7 @@ final class GhostCursorController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
+        panel.level = WindowLayoutManager.level(for: .preview)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         let dragger = CardPanelDragger()
         dragger.panel = panel

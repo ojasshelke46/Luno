@@ -304,8 +304,8 @@ final class ResponseCardController {
             if let stack = stacks[item.screen], stack.frame.intersects(rect) {
                 rect.origin.x = max(area.minX, stack.frame.minX - width - 8)
             }
-            // Never over the field the user is typing in (12I bug 4).
-            rect = WindowLayoutManager.placeAside(rect, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: area)
+            // Off the drawings, the pointed target and the field being typed in: the
+            // layout manager places it when it registers (12G part 5).
         }
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoResponseCard")
@@ -361,7 +361,7 @@ final class ResponseCardController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
-        panel.level = .screenSaver
+        panel.level = WindowLayoutManager.level(for: .responseCard)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return panel
     }

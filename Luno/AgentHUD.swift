@@ -259,7 +259,7 @@ final class AgentHUDController {
         let panel = AgentHUDPanel(contentRect: CGRect(x: 0, y: 0, width: AgentHUDView.width, height: contentHeight),
                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
-        panel.level = .floating
+        panel.level = WindowLayoutManager.level(for: .helpers)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.backgroundColor = .clear
         panel.isOpaque = false
@@ -294,7 +294,7 @@ final class AgentHUDController {
     private func makePill() -> NSPanel {
         let pill = NSPanel(contentRect: CGRect(origin: .zero, size: Self.pillSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         pill.isFloatingPanel = true
-        pill.level = .floating
+        pill.level = WindowLayoutManager.level(for: .helpersPill)
         pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         pill.backgroundColor = .clear
         pill.isOpaque = false
@@ -317,7 +317,7 @@ final class AgentHUDController {
         } else {
             frame = CGRect(x: area.maxX - AgentHUDView.width - 12, y: area.maxY - height - 8, width: size.width, height: size.height)
         }
-        frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: (panel.screen ?? screen).visibleFrame)
+        frame = WindowLayoutManager.shared.placeClear(frame, in: (panel.screen ?? screen).visibleFrame)
         panel.setFrame(frame, display: true)
     }
 }

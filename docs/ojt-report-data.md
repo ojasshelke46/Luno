@@ -346,3 +346,22 @@ Sources:
 - `scripts/test-brain-eval.sh`;
 - `LunoTests/AgentRolesTests.swift`;
 - [docs/bugs/weak-decisions.md](bugs/weak-decisions.md).
+
+## Prompt 12G part 5: Luno never covers what it's showing (3 Dec 2026)
+
+The "Before" column comes from reading the code before this change; it wasn't measured. The "After" column is from the tests.
+
+| Measure | Before | After |
+|---|---|---|
+| Drawings vs answer and diagram cards | Same window level (`screenSaver`); a card shown later sat on top of the drawing | Drawings are one level above every Luno surface (checked for all 17 kinds) |
+| Where an answer card goes | Beside the cursor, moved only off a focused text field | Off the drawings, circled area, pointed target and focused field; avoids the focused window when there's room; docks as a 300 pt side panel when nothing fits |
+| Cards when a teaching step reveals a drawing under them | Stayed put | Move off it (unless the pointer is on the card) |
+| Floating cards at once | Unlimited | At most 2; the oldest shrinks into the notch |
+| "Open Spotify" during a drawing | Came to the front and wiped the drawing (switching apps clears it) | Opens behind; comes forward when the drawing is cleared |
+| The acceptance test (4-step drawing + WhatsApp send + answer card) | No test | 14/14: drawings on top and uncovered, no app came to the front, card limit kept |
+
+Sources:
+- `scripts/test-window-layout.sh` (14/14);
+- `LunoTests/OverlayTests.swift` (90/90; 5 new layout tests);
+- `scripts/test-overlays.sh` (17/17).
+

@@ -66,6 +66,78 @@ struct OverlayTests {
         #expect(WindowLayoutManager.placeAside(hud, avoiding: CGRect(x: 10, y: 10, width: 100, height: 30), in: screen) == hud)
     }
 
+    // MARK: 12G part 5: the layout manager
+
+    @Test func drawingsAreAboveEveryOtherSurface() {
+        let drawing = WindowLayoutManager.level(for: .drawing)
+        for kind in OverlayKind.allCases where kind != .drawing {
+            #expect(WindowLayoutManager.level(for: kind) < drawing, "\(kind.rawValue) would cover a drawing")
+        }
+        #expect(WindowLayoutManager.level(for: .responseCard) == .screenSaver && WindowLayoutManager.level(for: .toast) == .statusBar)
+    }
+
+    @Test func cardsGoWhereTheyCoverNothing() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let card = CGRect(x: 620, y: 300, width: 392, height: 300)
+        // Clear: it stays where it was going.
+        #expect(WindowLayoutManager.place(card, busy: BusyRegion(), in: screen) == OverlayPlacement(frame: card))
+        // A diagram drawn there: it moves off it, and off the pointed target and the circled area.
+        let diagram = CGRect(x: 500, y: 250, width: 500, height: 400)
+        let pointed = CGRect(x: 1200, y: 700, width: 240, height: 100)
+        let circled = CGRect(x: 40, y: 600, width: 300, height: 200)
+        let busy = BusyRegion(hard: [diagram, pointed, circled])
+        let moved = WindowLayoutManager.place(card, busy: busy, in: screen)
+        let padded = busy.hard.map { $0.insetBy(dx: -WindowLayoutManager.clearance, dy: -WindowLayoutManager.clearance) }
+        #expect(!moved.docked && screen.contains(moved.frame) && !padded.contains { $0.intersects(moved.frame) })
+        #expect(moved.frame.size == card.size)
+        // The focused window: avoided when a spot outside it exists, ignored when it covers everything.
+        let window = CGRect(x: 450, y: 200, width: 600, height: 500)
+        let offWindow = WindowLayoutManager.place(card, busy: BusyRegion(soft: [window]), in: screen)
+        #expect(!offWindow.frame.intersects(window))
+        let everywhere = WindowLayoutManager.place(card, busy: BusyRegion(soft: [screen]), in: screen)
+        #expect(everywhere.frame == card, "moving only helps if it covers less of the window")
+        // Nothing fits: a slim side panel, on the side the busy things cover least.
+        let crowded = BusyRegion(hard: [CGRect(x: 0, y: 0, width: 1100, height: 875), CGRect(x: 1100, y: 0, width: 340, height: 100)])
+        let docked = WindowLayoutManager.place(card, busy: crowded, in: screen)
+        #expect(docked.docked && docked.frame.width == WindowLayoutManager.dockWidth && docked.frame.maxX > 1400)
+    }
+
+    @Test func placeAsideAvoidsEveryObstacle() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let toast = CGRect(x: 1068, y: 700, width: 360, height: 100)
+        let drawing = CGRect(x: 1000, y: 650, width: 440, height: 200)
+        let moved = WindowLayoutManager.placeAside(toast, avoiding: [drawing], in: screen)
+        #expect(screen.contains(moved) && !moved.intersects(drawing.insetBy(dx: -WindowLayoutManager.clearance, dy: -WindowLayoutManager.clearance)))
+    }
+
+    @Test func atMostTwoFloatingCards() {
+        let registry = OverlayRegistry.shared
+        var closed: [String] = []
+        let before = WindowLayoutManager.shared.collapsedIntoNotch.count
+        registry.register("t-answer", kind: .responseCard, owner: "test", window: nil) { closed.append("answer") }
+        registry.register("t-diagram", kind: .diagramCard, owner: "test", window: nil) { closed.append("diagram") }
+        #expect(closed.isEmpty)
+        registry.register("t-file", kind: .fileCard, owner: "test", window: nil) { closed.append("file") }
+        #expect(closed == ["answer"] && WindowLayoutManager.shared.collapsedIntoNotch.suffix(from: before) == [.responseCard])
+        #expect(registry.entries.filter { WindowLayoutManager.floatingCardKinds.contains($0.kind) }.count == 2)
+        // A pinned card or a toast doesn't count.
+        registry.register("t-toast", kind: .toast, owner: "test", window: nil) { closed.append("toast") }
+        #expect(closed == ["answer"])
+        ["t-diagram", "t-file", "t-toast"].forEach(registry.unregister)
+    }
+
+    @Test func appsWaitBehindDrawings() async {
+        let layout = WindowLayoutManager.shared
+        var drawingsUp = true
+        layout.frontIsBusy = { drawingsUp }
+        #expect(!layout.mayBringToFront())
+        #expect(await layout.waitUntilFrontIsFree(timeout: .milliseconds(300)) == false)
+        Task { try? await Task.sleep(for: .milliseconds(200)); drawingsUp = false }
+        #expect(await layout.waitUntilFrontIsFree(timeout: .seconds(3)))
+        #expect(layout.mayBringToFront())
+        layout.frontIsBusy = { false }
+    }
+
     @Test func escapeTwiceClearsAllButEssential() {
         var singles = 0, doubles = 0
         let key = OverlayPanicKey()

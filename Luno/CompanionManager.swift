@@ -499,6 +499,7 @@ final class CompanionManager: ObservableObject {
         buddyVisibility.start()
         // "Redraw?" after the content under a drawing changed: ask again on a fresh screenshot.
         screenDrawings.onRedraw = { [weak self] in self?.redrawLastExplanation() }
+        configureWindowLayout()
         memoryService?.start()
         ideasService?.start()
         refreshAllPermissions()
@@ -1924,3 +1925,29 @@ extension CompanionManager {
         }
     }
 }
+
+// MARK: - Window layout (Prompt 12G part 5)
+
+extension CompanionManager {
+    /// Tells the layout manager what Luno is showing, so cards stay off it and
+    /// apps don't jump in front of a drawing (switching apps wipes drawings).
+    func configureWindowLayout() {
+        let layout = WindowLayoutManager.shared
+        layout.setBusySource("drawings") { [weak self] in self?.screenDrawings.markFrames() ?? [] }
+        layout.setBusySource("pointing") { [weak self] in
+            // The buddy and its label at the pointed target.
+            guard let point = self?.detectedElementScreenLocation else { return [] }
+            return [CGRect(x: point.x - 40, y: point.y - 50, width: 240, height: 100)]
+        }
+        layout.setBusySource("circle") { [weak self] in
+            guard let circled = self?.circles.model.highlight else { return [] }
+            return [WindowLayoutManager.flipped(circled)]
+        }
+        layout.frontIsBusy = { [weak self] in
+            guard let drawings = self?.screenDrawings else { return false }
+            // A teaching explanation keeps its marks until the next question, so the marks cover it.
+            return !drawings.marks.isEmpty || drawings.isInking
+        }
+    }
+}
+

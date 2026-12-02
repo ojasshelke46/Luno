@@ -52,7 +52,6 @@ final class DiagramCardController: ObservableObject {
         renderer.render(spec, stepByStep: stepByStep)
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoDiagramCard")
-        OverlayRegistry.shared.register("diagram-card", kind: .diagramCard, owner: "diagrams", window: panel) { [weak self] in self?.close(force: true) }
         panel.contentView = CardHostingFirstMouseView(rootView: DiagramCardView(controller: self, dragger: dragger).lunoThemed())
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let area = (screen?.visibleFrame ?? .zero).insetBy(dx: 12, dy: 12)
@@ -63,6 +62,8 @@ final class DiagramCardController: ObservableObject {
         let frame = CGRect(x: max(area.minX, min(x, area.maxX - Self.width)), y: max(area.minY, min(mouse.y - height / 2, area.maxY - height)),
                            width: Self.width, height: height)
         panel.setFrame(frame, display: true)
+        // With its frame, so the layout manager can move it off drawings and the user's work.
+        OverlayRegistry.shared.register("diagram-card", kind: .diagramCard, owner: "diagrams", window: panel) { [weak self] in self?.close(force: true) }
         panel.orderFrontRegardless()
         dragger.panel = panel
         self.panel = panel
@@ -166,7 +167,7 @@ final class DiagramCardController: ObservableObject {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hidesOnDeactivate = false
-        panel.level = .screenSaver
+        panel.level = WindowLayoutManager.level(for: .diagramCard)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         return panel
     }

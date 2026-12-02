@@ -950,6 +950,24 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - Custom jobs (the web search route) and the fixed WhatsApp route don't plan, so they don't use it.
 - Checks: `ComputerAgentTests` 89/89 (new `stepInputCarriesTheSituation`); `scripts/test-scheduler.sh` all pass, with a new check that every planning step gets the block and that a card number in it is redacted.
 
+### Prompt 12G part 5: Luno never covers what it's showing (2026-12-03)
+
+- **`WindowLayoutManager`** (`Luno/Overlays/WindowLayoutManager.swift`) owns every surface's window level and placement. Registering with `OverlayRegistry` sets the level and places a card.
+- **Z order:** drawings and ink are one level above every Luno card and panel. Before, answer and diagram cards shared the drawings' level and covered them.
+- **The busy region:**
+  - Never covered: Luno's drawings (with room for labels), the circled area, the pointed target and the focused text field.
+  - Avoided when there's somewhere better: the focused window.
+  - Cards (answer, diagram, file, Circle to Search, walkthrough step) go where they were headed if that's clear, else to the corner or side dock with the most room, else a slim 300 pt panel docked along a side.
+  - The Helpers card, toasts and previews move above, below or beside anything busy.
+  - When a drawing appears or a teaching step is revealed, cards move off it.
+- **At most 2 floating cards:** a third sends the oldest into the notch. Its answer is in the chat.
+- **Apps don't jump in front of a drawing.** Switching apps wipes the drawings. Background tasks already open apps without activating them. "Open Spotify" during a drawing opens it behind, and it comes forward when the drawing is cleared. The foreground session waits up to 20 s, then reports that it would cover the drawing, so the planner asks.
+- **The walkthrough step card** is now a registered overlay: draggable, Escape twice hides it until the next step, and the lesson goes on.
+- **Checks:**
+  - `scripts/test-window-layout.sh` 14/14: a 4-step drawing, a background WhatsApp send and an answer card at once; nothing covers the drawing, and no app came to the front.
+  - `OverlayTests` 90/90, with new tests for levels, placement, docking, the card limit and the front gate.
+  - `scripts/test-overlays.sh` 17/17.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

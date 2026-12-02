@@ -5,7 +5,13 @@
 **What every overlay follows:**
 - **Escape twice** (within 0.6 s) clears everything that isn't essential. Jobs and computer tasks keep running; stop them with their Stop button or "stop everything". One Escape clears drawings and collapses the Helpers card.
 - **Clicks pass through** an overlay unless the pointer is on its visible part, or it's asking for input. This is `OverlayClickThrough` on the Helpers card, the pill and the toasts.
-- **Nothing covers the field you're typing in.** `WindowLayoutManager` (12G part 5) reads the focused text field through Accessibility and moves the overlay above it, below it or to the other side of the screen. This applies to the Helpers card (when it appears, then twice a second while it's open and not hovered), answer cards, toasts and previews.
+- **Nothing covers what Luno is showing, or your work.** `WindowLayoutManager` (`Luno/Overlays/WindowLayoutManager.swift`, 12G part 5) owns every surface's window level and placement.
+  - **Z order:** drawings and ink are always above every card and panel (`WindowLayoutManager.level(for:)`).
+  - **The busy region:** Luno's drawings, the circled area, the pointed target and the field you're typing in are never covered. The focused window is avoided when there's a free spot outside it.
+  - **Cards** (answer, diagram, file, Circle to Search, walkthrough step) are placed when they register: where they were going if that covers nothing, else the corner or side dock with the most room, else a slim 300 pt panel docked along a side. When a drawing appears or a teaching step is revealed, cards move off it (not while the pointer is on one).
+  - **The Helpers card, toasts and previews** move above, below or beside anything busy (the Helpers card re-checks twice a second while it's open and not hovered).
+  - **At most 2 floating cards:** when a third appears, the oldest shrinks into the notch. Its answer is in the chat.
+  - **Apps don't jump in front of a drawing or an explanation** (switching apps wipes drawings). Background tasks never activate apps. "Open Spotify" during a drawing opens it behind, and it comes forward when the drawing is cleared. The foreground session waits up to 20 s, then reports that it would cover the drawing, so the planner asks you.
 - **Settings → Cursor → "Reset overlay positions"** forgets every remembered spot.
 
 | Kind | Name in code | Owner | Appears | Moves | Hides | Time-out | Essential |
@@ -17,6 +23,7 @@
 | Diagram card | `diagramCard` | diagrams | "Explain it with a diagram" | Drag | ✕; the next question (unless pinned); Escape twice | Until the next question | No |
 | File card | `fileCard` | files | A file Luno made | Drag | ✕, Open or Show; Escape twice | 15 s | No |
 | Circle to Search card | `circleCard` | circle | A circled area | Drag | ✕; Escape twice | Until the next question | No |
+| Walkthrough step card | `walkthroughCard` | walkthrough | A walkthrough or lesson runs ("Step 2 of 5", Back / Next / Stop) | Drag anywhere | Stop, or the lesson ends; Escape twice hides it until the next step (the lesson goes on) | Until the lesson ends | No |
 | Task preview (picture in picture) | `preview` | tasks | A task works out of sight (background window or tab) | Drag; the stack's spot is remembered | Its task ends; Escape twice (until that task ends) | Until its task ends | No |
 | Toast | `toast` | toasts | Notices ("Sent ✓, Undo (5s)", "Stopped"…) | Fixed top right, moved off a focused field | ✕; by itself | 4 s (6 s with Undo); held while hovered | No |
 | Response bubble | `responseBubble` | voice | The spoken answer streams | Follows the cursor | By itself; Escape twice | 6 s after the answer ends | No |
@@ -35,6 +42,7 @@
   - the click-through rule and moving off the focused field;
   - Escape and Escape twice, with essential surfaces staying;
   - every kind has a lifetime and is listed in this file.
+- **`scripts/test-window-layout.sh`** (12G part 5): a 4-step teaching explanation is drawn while a fake WhatsApp send runs in the background and an answer card appears. It checks that the drawings are the top layer, that no card or preview covers them, that no app comes to the front, that a third card sends the oldest into the notch, and that apps may come forward once the drawings are cleared. 14 checks, with real windows.
 - **`scripts/test-overlays.sh`:** real windows and controllers, a scripted pointer (the real mouse is never moved) and the scripted Codex app-server.
   - The Helpers card appears; it can be dragged by its header, is remembered and snaps to an edge.
   - Clicks pass through it unless the pointer is on it.

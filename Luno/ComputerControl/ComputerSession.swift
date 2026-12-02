@@ -94,6 +94,8 @@ final class ComputerSession {
     private func openApp(_ name: String) async -> ComputerActionResult {
         let found = Self.findApplication(name)
         guard let url = found.url else { return .failed("couldn't find \(name)", "\(name) doesn't seem to be installed.") }
+        // This session drives the front: it waits until Luno's drawings are cleared (12G part 5).
+        guard await Self.frontIsFree() else { return .failed("didn't open \(name) over the drawing on screen", Self.drawingsBusyDetail) }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         do {
@@ -102,6 +104,13 @@ final class ComputerSession {
         } catch {
             return .failed("couldn't open \(name)", error.localizedDescription)
         }
+    }
+
+    static let drawingsBusyDetail = "Luno's drawings or an explanation are on screen, and switching apps would wipe them. Ask the user, or wait until they're cleared."
+
+    /// Waits up to 20 s for the drawings to go; a background task never needs this.
+    private static func frontIsFree() async -> Bool {
+        await WindowLayoutManager.shared.waitUntilFrontIsFree(timeout: .seconds(20))
     }
 
     private func quitApp(_ name: String) -> ComputerActionResult {
@@ -113,6 +122,7 @@ final class ComputerSession {
 
     private func focusApp(_ name: String) async -> ComputerActionResult {
         guard let app = Self.findApplication(name).running else { return await openApp(name) }
+        guard await Self.frontIsFree() else { return .failed("didn't switch to \(name) over the drawing on screen", Self.drawingsBusyDetail) }
         app.unhide()
         guard app.activate() else { return .failed("couldn't switch to \(name)") }
         return ComputerActionResult(succeeded: true, summary: "switched to \(app.localizedName ?? name)", route: .workspace)

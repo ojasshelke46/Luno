@@ -434,7 +434,33 @@ final class ScreenDrawingController {
         surface.marks.append(mark)
         anchors.anchor(mark.id, at: mark.center, on: screen)
         scheduleExpiry()
+        if mark.isRevealed { WindowLayoutManager.shared.busyRegionChanged() }
         return mark.id
+    }
+
+    /// Where the drawings are (AppKit global coordinates, with room for labels), for the layout manager.
+    func markFrames() -> [CGRect] {
+        displays.flatMap { display -> [CGRect] in
+            let frame = display.surface.frame
+            func global(_ local: CGRect) -> CGRect {
+                CGRect(x: frame.minX + local.minX, y: frame.maxY - local.maxY, width: local.width, height: local.height)
+            }
+            let marks = display.surface.marks.map { mark -> CGRect in
+                var points = [mark.start, mark.end] + mark.points
+                if let pointer = mark.pointer { points.append(pointer) }
+                let xs = points.map(\.x), ys = points.map(\.y)
+                var local = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!).insetBy(dx: -18, dy: -18)
+                // A label runs to the right of its point.
+                if let label = mark.label, !label.isEmpty { local.size.width += CGFloat(min(label.count, 40)) * 8 + 16; local.size.height = max(local.height, 44) }
+                return global(local)
+            }
+            let strokes = display.surface.strokes.compactMap { stroke -> CGRect? in
+                guard let first = stroke.first else { return nil }
+                let bounds = stroke.reduce(CGRect(origin: first, size: .zero)) { $0.union(CGRect(origin: $1, size: .zero)) }
+                return global(bounds.insetBy(dx: -12, dy: -12))
+            }
+            return marks + strokes
+        }
     }
 
     /// Teaching mode: the step whose sentence is playing. Its marks appear;
@@ -455,6 +481,7 @@ final class ScreenDrawingController {
                 display.surface.marks[index].isDimmed = markStep < step
             }
         }
+        WindowLayoutManager.shared.busyRegionChanged()
     }
 
     /// "Again": replay one step's marks.
@@ -546,6 +573,8 @@ final class ScreenDrawingController {
     private func display(for screen: NSScreen) -> Display {
         if let existing = displays.first(where: { $0.surface.frame == screen.frame }) { return existing }
         let window = OverlayWindow(screen: screen)
+        // Above every Luno card and panel: nothing Luno shows covers its drawings (12G part 5).
+        window.level = WindowLayoutManager.level(for: .drawing)
         let surface = DrawingSurface(frame: screen.frame)
         window.contentView = NSHostingView(rootView: DrawingSurfaceView(surface: surface,
             toolbarInset: screen.frame.maxY - screen.visibleFrame.maxY,

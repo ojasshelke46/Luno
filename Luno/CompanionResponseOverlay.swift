@@ -86,7 +86,7 @@ final class CompanionResponseOverlayManager {
             defer: false
         )
 
-        responseOverlayPanel.level = .statusBar
+        responseOverlayPanel.level = WindowLayoutManager.level(for: .responseBubble)
         responseOverlayPanel.isOpaque = false
         responseOverlayPanel.backgroundColor = .clear
         responseOverlayPanel.hasShadow = false

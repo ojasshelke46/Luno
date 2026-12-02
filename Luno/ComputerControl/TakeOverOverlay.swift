@@ -50,7 +50,7 @@ final class TakeOverOverlay {
             panel.backgroundColor = .clear
             panel.hasShadow = false
             panel.ignoresMouseEvents = true
-            panel.level = .statusBar
+            panel.level = WindowLayoutManager.level(for: .takeOverBorder)
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             // Global CG frame of this screen, to place the cursor.
             let frameCG = CGRect(x: screen.frame.minX, y: primaryHeight - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)

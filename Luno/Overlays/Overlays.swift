@@ -6,7 +6,7 @@
 //  registers here with an owner, a lifetime and a way to dismiss it; it can
 //  be moved (positions remembered, snapped to screen edges), clicks pass
 //  through it unless the pointer is on it or it's asking for input, it moves
-//  off the field the user is typing in (WindowLayoutManager, 12G part 5),
+//  off what Luno is showing and the user's work (WindowLayoutManager, 12G part 5),
 //  and Escape twice clears everything that isn't essential (jobs keep
 //  running). docs/overlays.md lists every kind.
 //
@@ -18,8 +18,8 @@ import SwiftUI
 
 /// Every kind of floating surface Luno shows.
 nonisolated enum OverlayKind: String, CaseIterable, Sendable {
-    case helpers, helpersPill, responseCard, pinnedCard, diagramCard, fileCard, circleCard, preview, toast, responseBubble, transcriptBubble,
-         confirmCard, dictationPill, ghostCursor, takeOverBorder, drawing
+    case helpers, helpersPill, responseCard, pinnedCard, diagramCard, fileCard, circleCard, walkthroughCard, preview, toast, responseBubble,
+         transcriptBubble, confirmCard, dictationPill, ghostCursor, takeOverBorder, drawing
 
     var title: String {
         switch self {
@@ -30,6 +30,7 @@ nonisolated enum OverlayKind: String, CaseIterable, Sendable {
         case .diagramCard: "Diagram card"
         case .fileCard: "File card"
         case .circleCard: "Circle to Search card"
+        case .walkthroughCard: "Walkthrough step card"
         case .preview: "Task preview (picture in picture)"
         case .toast: "Toast"
         case .responseBubble: "Response bubble"
@@ -52,7 +53,7 @@ nonisolated enum OverlayKind: String, CaseIterable, Sendable {
         case .responseBubble: .seconds(6)
         case .transcriptBubble: .whileListening
         case .helpers: .untilJobsDone(extraSeconds: 4)
-        case .helpersPill, .preview, .ghostCursor, .takeOverBorder: .untilTaskEnds
+        case .helpersPill, .preview, .ghostCursor, .takeOverBorder, .walkthroughCard: .untilTaskEnds
         case .responseCard, .diagramCard, .circleCard: .untilNextQuestion
         case .fileCard: .seconds(15)
         case .pinnedCard: .untilDismissed
@@ -109,7 +110,10 @@ final class OverlayRegistry: ObservableObject {
 
     func register(_ id: String, kind: OverlayKind, owner: String, lifetime: OverlayLifetime? = nil, window: NSWindow?, dismiss: @escaping @MainActor () -> Void) {
         entries.removeAll { $0.id == id }
-        entries.append(Entry(id: id, kind: kind, owner: owner, lifetime: lifetime ?? kind.defaultLifetime, window: window, dismiss: dismiss, shownAt: Date()))
+        let entry = Entry(id: id, kind: kind, owner: owner, lifetime: lifetime ?? kind.defaultLifetime, window: window, dismiss: dismiss, shownAt: Date())
+        entries.append(entry)
+        // Its level, its spot off the busy region, and the two-card limit (12G part 5).
+        WindowLayoutManager.shared.adopt(entry)
     }
 
     func unregister(_ id: String) { entries.removeAll { $0.id == id } }
@@ -242,64 +246,6 @@ final class OverlayPanicKey {
             lastEscape = now
             onSingle()
         }
-    }
-}
-
-/// Prompt 12G part 5, as Bug 4 needs it: where the user is typing, so Luno's
-/// overlays never cover it.
-@MainActor
-final class WindowLayoutManager {
-    static let shared = WindowLayoutManager()
-    /// Test hook and cache: the focused text input's frame (AppKit global coordinates).
-    var focusedInputFrame: () -> CGRect? = { WindowLayoutManager.readFocusedInputFrame() }
-    static let clearance: CGFloat = 16
-
-    static let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea"]
-
-    /// The focused element's frame when it's a text input in another app.
-    static func readFocusedInputFrame() -> CGRect? {
-        guard AXIsProcessTrusted(), NSWorkspace.shared.frontmostApplication?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.15)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let element = focused, CFGetTypeID(element) == AXUIElementGetTypeID() else { return nil }
-        let axElement = unsafeDowncast(element as AnyObject, to: AXUIElement.self)
-        var roleValue: CFTypeRef?
-        AXUIElementCopyAttributeValue(axElement, kAXRoleAttribute as CFString, &roleValue)
-        guard let role = roleValue as? String, textRoles.contains(role) else { return nil }
-        var positionValue: CFTypeRef?, sizeValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(axElement, kAXPositionAttribute as CFString, &positionValue) == .success,
-              AXUIElementCopyAttributeValue(axElement, kAXSizeAttribute as CFString, &sizeValue) == .success,
-              let positionRef = positionValue, let sizeRef = sizeValue,
-              CFGetTypeID(positionRef) == AXValueGetTypeID(), CFGetTypeID(sizeRef) == AXValueGetTypeID() else { return nil }
-        var position = CGPoint.zero, size = CGSize.zero
-        AXValueGetValue(unsafeDowncast(positionRef as AnyObject, to: AXValue.self), .cgPoint, &position)
-        AXValueGetValue(unsafeDowncast(sizeRef as AnyObject, to: AXValue.self), .cgSize, &size)
-        // AX is top-left of the main display; AppKit is bottom-left.
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-        let frame = CGRect(x: position.x, y: primaryHeight - position.y - size.height, width: size.width, height: size.height)
-        // A whole web page or editor "focused" is too big to steer around: only real fields.
-        return frame.width * frame.height > 0 && frame.height < 600 ? frame : nil
-    }
-
-    /// The frame moved off the input the user is typing in: above or below it, else to the other side of the screen.
-    static func placeAside(_ frame: CGRect, avoiding input: CGRect?, in screen: CGRect) -> CGRect {
-        guard let input, frame.intersects(input.insetBy(dx: -clearance, dy: -clearance)) else { return frame }
-        var candidates: [CGRect] = []
-        candidates.append(CGRect(x: frame.minX, y: input.maxY + clearance, width: frame.width, height: frame.height))           // above
-        candidates.append(CGRect(x: frame.minX, y: input.minY - clearance - frame.height, width: frame.width, height: frame.height)) // below
-        let otherSide = input.midX > screen.midX ? screen.minX + OverlayPositions.edgeMargin : screen.maxX - frame.width - OverlayPositions.edgeMargin
-        candidates.append(CGRect(x: otherSide, y: frame.minY, width: frame.width, height: frame.height))
-        let fitting = candidates.filter { screen.contains($0) && !$0.intersects(input.insetBy(dx: -clearance, dy: -clearance)) }
-        return fitting.min { hypot($0.midX - frame.midX, $0.midY - frame.midY) < hypot($1.midX - frame.midX, $1.midY - frame.midY) } ?? frame
-    }
-
-    /// For a window about to show or already showing: keeps it off the input.
-    func keepClear(_ window: NSWindow) {
-        guard let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let moved = Self.placeAside(window.frame, avoiding: focusedInputFrame(), in: screen)
-        if moved != window.frame { window.setFrame(moved, display: true) }
     }
 }
 

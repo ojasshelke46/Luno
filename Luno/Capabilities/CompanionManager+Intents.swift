@@ -253,10 +253,18 @@ extension CompanionManager {
         case .openURL:
             if let url = URL(string: action.value) { NSWorkspace.shared.open(url) }
         case .openApp:
-            // Opens it (in front: the user asked for it by voice).
+            // Opens it in front (the user asked for it by voice), but never over a drawing or an
+            // explanation: switching apps would wipe it. It comes forward once they're cleared.
             if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: action.value)
                 ?? appResolver.resolve(action.value)?.url ?? AppLocator.url(forName: action.value) {
-                NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = WindowLayoutManager.shared.mayBringToFront()
+                let deferred = !configuration.activates
+                // The async form: a completion handler written here would be main-actor and AppKit calls it elsewhere.
+                Task {
+                    let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+                    if deferred, let app { WindowLayoutManager.shared.bringForward(app) }
+                }
             }
         case .system:
             if let command = SystemCommandParser.parse(action.value) {

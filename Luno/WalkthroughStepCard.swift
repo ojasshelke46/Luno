@@ -29,16 +29,21 @@ final class WalkthroughStepCardController {
         if isRunning {
             if panel == nil {
                 let panel = LunoPanel(size: Self.size) { WalkthroughStepCardView(session: self.session) }
-                panel.level = .statusBar
+                panel.level = WindowLayoutManager.level(for: .walkthroughCard)
                 self.panel = panel
             }
             guard let panel, !panel.isVisible, let screen = NSScreen.main else { return }
             let area = screen.visibleFrame
             panel.setFrameOrigin(CGPoint(x: area.maxX - panel.frame.width - 16, y: area.maxY - panel.frame.height - 16))
+            // Escape twice hides the card; the lesson goes on ("stop" ends it), and the next step shows it again.
+            OverlayRegistry.shared.register("walkthrough-card", kind: .walkthroughCard, owner: "walkthrough", window: panel) { [weak self] in
+                self?.panel?.orderOut(nil)
+            }
             panel.orderFrontRegardless()
         } else {
             panel?.closeAnimated()
             panel = nil
+            OverlayRegistry.shared.unregister("walkthrough-card")
         }
     }
 }

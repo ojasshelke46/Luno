@@ -32,7 +32,7 @@ final class FileCardController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .floating
+        panel.level = WindowLayoutManager.level(for: .fileCard)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = host
         let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main

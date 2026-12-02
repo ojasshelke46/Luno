@@ -46,7 +46,7 @@ final class DictationPillController {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
-        panel.level = .statusBar
+        panel.level = WindowLayoutManager.level(for: .dictationPill)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         panel.contentView = host
         return panel
