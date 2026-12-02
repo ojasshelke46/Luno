@@ -11,4 +11,5 @@ for source in Luno/*.swift Luno/*/*.swift; do
 done
 swiftc -swift-version 6 -default-isolation MainActor -parse-as-library -O \
     "${sources[@]}" scripts/perf-e2e/PerfHarness.swift -o "$build_dir/perf-harness"
-"$build_dir/perf-harness" "$@" 2>&1 | grep -E "^(PASS|FAIL|SKIP|INFO|All)"
+# caffeinate: a Mac that sleeps mid-run shows the sleep as a 15-minute "stall".
+caffeinate -i "$build_dir/perf-harness" "$@" 2>&1 | grep -E "^(PASS|FAIL|SKIP|INFO|All)"
