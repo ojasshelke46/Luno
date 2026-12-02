@@ -45,6 +45,15 @@ The "Running /bin/zsh" activity is Codex's own shell. Every agent thread had it,
 | **Plan before acting** | Browser and Research helpers write a 2–4 step plan first. The Helpers card ticks it off, and the pill shows "2/4 · step". |
 | **Sources** | Browser and Research helpers must cite the tab URL after each figure and end with "Sources". The result card lists the cited sites as links, and flags "No sources given: check these numbers" when the result has prices or figures but no URLs. |
 
+**Checked against the real Codex (ChatGPT app's codex-cli 0.171, 2 Dec).** Two ephemeral, read-only threads were each asked to "run exactly: echo hi" with the shell tool, one tiny low-effort turn each:
+
+| Thread | What happened |
+|---|---|
+| `features.shell_tool` and `features.unified_exec` false | No command item; the model replied "NO_SHELL" |
+| Default | A `commandExecution` item ran `echo hi` |
+
+Codex accepts unknown feature names silently, so this live check, not the thread starting, is the proof.
+
 ## The eval (`tests/brain_eval.jsonl`, `scripts/test-brain-eval.sh`)
 
 There are 60 cases:
