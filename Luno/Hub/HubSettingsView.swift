@@ -710,6 +710,7 @@ private struct ShortcutsSettingsPage: View {
 private struct CursorSettingsPage: View {
     @ObservedObject var manager: CompanionManager
     @ObservedObject private var settings = LunoSettings.shared
+    @State private var resetOverlaysDone = false
     var body: some View {
         SettingsPage(title: "Cursor") {
             LunoCard {
@@ -730,6 +731,13 @@ private struct CursorSettingsPage: View {
                     }
                     .zIndex(2)
                     Toggle("Hide while I type", isOn: $settings.buddyHideWhileTyping).toggleStyle(.luno)
+                    // Prompt 12I bug 4: every card, the Helpers card and previews can be dragged; this puts them all back.
+                    SettingRow(title: "Cards and helpers", detail: "Drag any card, the Helpers card or a task preview where you like; Luno remembers. Escape twice clears them all (tasks keep running).") {
+                        LunoButton(title: resetOverlaysDone ? "Positions reset" : "Reset overlay positions", systemImage: "arrow.counterclockwise", size: .small) {
+                            OverlayPositions.resetAll()
+                            resetOverlaysDone = true
+                        }
+                    }
                 }
             }
             HStack {
@@ -750,7 +758,7 @@ private struct ComputerControlSettingsPage: View {
 
     var body: some View {
         SettingsPage(title: "Computer Control",
-                     subtitle: "Ask Luno to do things on your Mac (\u{201C}open WhatsApp and send Rahul I'm on my way\u{201D}). It works in the background with its own ghost cursor while you keep working. Escape twice or \u{201C}stop everything\u{201D} stops it.") {
+                     subtitle: "Ask Luno to do things on your Mac (\u{201C}open WhatsApp and send Rahul I'm on my way\u{201D}). It works in the background with its own ghost cursor while you keep working. Its Stop button or \u{201C}stop everything\u{201D} stops it.") {
             LunoCard {
                 VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
                     SettingRow(title: "Most steps per task", detail: "Luno stops and tells you how far it got.") {
@@ -775,7 +783,7 @@ private struct ComputerControlSettingsPage: View {
                         SubagentMascotView(kind: .operator, size: 40, frozenTime: 0.5)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("You're always in charge").lunoText(.headline).foregroundStyle(palette.text)
-                            Text("Luno works in the background with its own ghost cursor: your cursor, typing and clipboard stay yours. Stop a task with its Stop button, or press Escape twice or say \u{201C}stop everything\u{201D}. If Luno ever needs your real cursor it asks first; while it borrows it a red border shows, and moving your mouse stops it at once.")
+                            Text("Luno works in the background with its own ghost cursor: your cursor, typing and clipboard stay yours. Stop a task with its Stop button, or say \u{201C}stop everything\u{201D}. Escape twice clears Luno's cards and bubbles; tasks keep running. If Luno ever needs your real cursor it asks first; while it borrows it a red border shows, and moving your mouse stops it at once.")
                                 .lunoText(.callout).foregroundStyle(palette.secondaryText).fixedSize(horizontal: false, vertical: true)
                         }
                     }

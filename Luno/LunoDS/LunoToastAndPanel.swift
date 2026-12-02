@@ -234,16 +234,27 @@ final class LunoToastPresenter {
         center.show(LunoToastMessage(kind: kind, title: title, detail: detail, action: action))
     }
 
+    /// Roughly one toast's height on screen, for the click-through area.
+    static let toastHeight: CGFloat = 96
+
     private func update(visible: Bool) {
         if visible {
             let panel = self.panel ?? makePanel()
             self.panel = panel
             if let screen = NSScreen.main {
                 let area = screen.visibleFrame
-                panel.setFrame(CGRect(x: area.maxX - 360, y: area.maxY - 420, width: 360, height: 420), display: true)
+                var frame = CGRect(x: area.maxX - 360, y: area.maxY - 420, width: 360, height: 420)
+                // Never over the field the user is typing in (12I bug 4).
+                frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: area)
+                panel.setFrame(frame, display: true)
             }
             panel.orderFrontRegardless()
+            OverlayRegistry.shared.register("toasts", kind: .toast, owner: "toasts", window: panel) { [weak self] in
+                guard let self else { return }
+                for toast in self.center.toasts { self.center.dismiss(toast.id) }
+            }
         } else {
+            OverlayRegistry.shared.unregister("toasts")
             // Let the last toast's exit play first.
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(250))
@@ -261,6 +272,12 @@ final class LunoToastPresenter {
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = NSHostingView(rootView: LunoToastStack(center: center).lunoPalette(.light))
+        // The window is 420 pt tall for the stack; only the toasts themselves take clicks.
+        OverlayClickThrough.shared.track(panel, visibleRect: { [weak self] window in
+            let count = CGFloat(self?.center.toasts.count ?? 0)
+            let height = min(window.frame.height, count * Self.toastHeight + LunoDS.Spacing.md)
+            return CGRect(x: 0, y: window.frame.height - height, width: window.frame.width, height: height)
+        })
         return panel
     }
 }

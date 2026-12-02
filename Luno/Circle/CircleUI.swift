@@ -219,7 +219,8 @@ final class CircleCardController {
                                   translate: { [weak self] in self?.onTranslate() }, copy: { [weak self] in self?.copyText() },
                                   followUp: { [weak self] text in self?.onFollowUp(text) }, save: { [weak self] in self?.onSave() },
                                   close: { [weak self] in self?.close() })
-        let host = NSHostingView(rootView: view.lunoThemed())
+        let dragger = CardPanelDragger()
+        let host = NSHostingView(rootView: view.overlayDraggable(dragger).lunoThemed())
         host.sizingOptions = []
         let panel = self.panel ?? CircleCardPanel(contentRect: CGRect(x: 0, y: 0, width: Self.width, height: 420),
                                                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -239,8 +240,10 @@ final class CircleCardController {
         origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
         origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        dragger.panel = panel
         panel.orderFrontRegardless()
         self.panel = panel
+        OverlayRegistry.shared.register("circle-card", kind: .circleCard, owner: "circle", window: panel) { [weak self] in self?.close() }
     }
 
     func copyText() {
@@ -253,6 +256,7 @@ final class CircleCardController {
     }
 
     func close() {
+        OverlayRegistry.shared.unregister("circle-card")
         panel?.orderOut(nil)
         panel = nil
         onClose()

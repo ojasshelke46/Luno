@@ -52,6 +52,7 @@ final class DiagramCardController: ObservableObject {
         renderer.render(spec, stepByStep: stepByStep)
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoDiagramCard")
+        OverlayRegistry.shared.register("diagram-card", kind: .diagramCard, owner: "diagrams", window: panel) { [weak self] in self?.close(force: true) }
         panel.contentView = CardHostingFirstMouseView(rootView: DiagramCardView(controller: self, dragger: dragger).lunoThemed())
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let area = (screen?.visibleFrame ?? .zero).insetBy(dx: 12, dy: 12)
@@ -103,6 +104,7 @@ final class DiagramCardController: ObservableObject {
 
     func close(force: Bool = false) {
         guard force || !isPinned else { return }
+        OverlayRegistry.shared.unregister("diagram-card")
         panel?.orderOut(nil)
         panel = nil
         expandedWindow?.orderOut(nil)

@@ -236,6 +236,7 @@ final class ResponseCardController {
         currentPanel?.close()
         currentPanel = nil
         current = nil
+        OverlayRegistry.shared.unregister("answer-card")
     }
 
     func togglePin(_ id: UUID) {
@@ -263,6 +264,7 @@ final class ResponseCardController {
         for panel in stacks.values { panel.close() }
         stacks.removeAll()
         pinned.removeAll()
+        OverlayRegistry.shared.entries.filter { $0.kind == .pinnedCard }.forEach { OverlayRegistry.shared.unregister($0.id) }
     }
 
     private func content(for item: Item, pinned: Bool, dragger: CardPanelDragger) -> some View {
@@ -302,6 +304,8 @@ final class ResponseCardController {
             if let stack = stacks[item.screen], stack.frame.intersects(rect) {
                 rect.origin.x = max(area.minX, stack.frame.minX - width - 8)
             }
+            // Never over the field the user is typing in (12I bug 4).
+            rect = WindowLayoutManager.placeAside(rect, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: area)
         }
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoResponseCard")
@@ -309,11 +313,23 @@ final class ResponseCardController {
         dragger.onDrop = { [weak self] frame in self?.userPlacedCardTopLeft = CGPoint(x: frame.minX, y: frame.maxY) }
         present(ScrollView { content.lunoPopInOnAppear(anchor: .topLeading) }.scrollIndicators(.never), in: panel, frame: rect)
         currentPanel = panel
+        OverlayRegistry.shared.register("answer-card", kind: .responseCard, owner: "answers", window: panel) { [weak self] in self?.closeCurrent() }
     }
 
     private func refreshStack(on screen: NSScreen) {
         let items = pinned.reversed().filter { $0.screen == screen }
-        guard !items.isEmpty else { stacks.removeValue(forKey: screen)?.close(); return }
+        let stackID = "pinned-\(screen.localizedName)"
+        guard !items.isEmpty else {
+            stacks.removeValue(forKey: screen)?.close()
+            OverlayRegistry.shared.unregister(stackID)
+            return
+        }
+        // Pinned cards stay until closed, but Escape twice clears them too.
+        OverlayRegistry.shared.register(stackID, kind: .pinnedCard, owner: "answers", window: nil) { [weak self] in
+            guard let self else { return }
+            self.pinned.removeAll { $0.screen == screen }
+            self.stacks.removeValue(forKey: screen)?.close()
+        }
         let area = screen.visibleFrame.insetBy(dx: 8, dy: 8)
         let width = min(360, area.width)
         let dragger = CardPanelDragger()

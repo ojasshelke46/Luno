@@ -13,18 +13,55 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// What the card's header asks of its controller (drag, close, hover).
+@MainActor
+final class HelpersHUDActions: ObservableObject {
+    var onHover: (Bool) -> Void = { _ in }
+    var onClose: () -> Void = {}
+    var onDragChanged: (CGSize) -> Void = { _ in }
+    var onDragEnded: () -> Void = {}
+    var onExpand: () -> Void = {}
+}
+
+/// Prompt 12I bug 4: the Helpers card is never stuck. It can be dragged by its
+/// header (snapping to edges, remembered), collapses to a small pill beside the
+/// notch after 6 s without hover while jobs run (hover or click the pill to
+/// expand), shows results for 4 s when everything's done and then fades away,
+/// and ✕ or Escape never stops a job.
 @MainActor
 final class AgentHUDController {
     private let center: AgentCenter
     private let tasks: TaskScheduler
     private var panel: AgentHUDPanel?
+    private var pillPanel: NSPanel?
     private var jobsCancellable: AnyCancellable?
     private var tasksCancellable: AnyCancellable?
     private var contentHeight: CGFloat = 120
+    let actions = HelpersHUDActions()
+    let dragger = CardPanelDragger()
+    private var timer: Timer?
+    private var hovered = false
+    private var lastHoverEnd = Date()
+    private var allDoneAt: Date?
+    private var userCollapsed = false
+    /// Escape twice: hidden until something new happens (a new job, or one needs the user).
+    private var panicHidden = false
+    private var knownJobIDs: Set<String> = []
+    private(set) var mode: HelpersPresentation.Mode = .hidden
+    var now: () -> Date = { Date() }
 
     init(center: AgentCenter, tasks: TaskScheduler) {
         self.center = center
         self.tasks = tasks
+        actions.onHover = { [weak self] inside in self?.hoverChanged(inside) }
+        actions.onClose = { [weak self] in self?.closePressed() }
+        actions.onExpand = { [weak self] in self?.expandPressed() }
+        actions.onDragChanged = { [weak self] translation in
+            guard let self, let panel = self.panel else { return }
+            self.dragger.panel = panel
+            self.dragger.changed(translationSoFar: translation)
+        }
+        actions.onDragEnded = { [weak self] in self?.dragEnded() }
         jobsCancellable = center.$jobs
             .receive(on: DispatchQueue.main)
             .sink { [weak self] jobs in self?.jobsChanged(jobs) }
@@ -39,29 +76,180 @@ final class AgentHUDController {
             }
     }
 
-    var isVisible: Bool { panel?.isVisible == true }
+    var isVisible: Bool { panel?.isVisible == true || pillPanel?.isVisible == true }
+
+    private var visibleJobs: [AgentCenter.Job] { center.jobs.filter { !$0.isQuiet } }
+
+    var inputs: HelpersPresentation.Inputs {
+        let jobs = visibleJobs
+        return HelpersPresentation.Inputs(
+            running: jobs.filter(\.isRunning).count + tasks.tasks.count,
+            needsYou: jobs.contains { $0.needsYou != nil },
+            finished: jobs.filter { !$0.isRunning }.count,
+            hovered: hovered,
+            secondsWithoutHover: now().timeIntervalSince(lastHoverEnd),
+            secondsSinceAllDone: allDoneAt.map { now().timeIntervalSince($0) },
+            userCollapsed: userCollapsed)
+    }
 
     private func jobsChanged(_ jobs: [AgentCenter.Job]) {
-        if jobs.allSatisfy(\.isQuiet) && tasks.tasks.isEmpty {
-            panel?.orderOut(nil)
-            return
+        let ids = Set(jobs.filter { !$0.isQuiet }.map(\.id))
+        // Something new wakes the card up (expanded, with a fresh 6 s before it tucks away).
+        if !ids.subtracting(knownJobIDs).isEmpty || jobs.contains(where: { !$0.isQuiet && $0.needsYou != nil }) {
+            panicHidden = false
+            userCollapsed = false
+            lastHoverEnd = now()
         }
+        knownJobIDs = ids
+        refresh()
+    }
+
+    /// Re-applies the rules (twice a second while anything shows).
+    func refresh() {
+        // When everything finished: the 4 s result clock starts now (and stops if new work arrives).
+        let counts = inputs
+        if counts.running == 0, counts.finished > 0 {
+            if allDoneAt == nil { allDoneAt = now() }
+        } else {
+            allDoneAt = nil
+        }
+        let current = inputs
+        if HelpersPresentation.clearsFinished(current) {
+            // Results shown long enough: they fade away (the files stay in each job folder).
+            for job in visibleJobs where !job.isRunning { center.dismiss(job.id) }
+            allDoneAt = nil
+        }
+        var next = HelpersPresentation.mode(inputs)
+        if panicHidden && !current.needsYou { next = .hidden }
+        apply(next)
+        // The user clicked into a field under the card: move it aside (not while they're on the card).
+        if next == .expanded, !hovered, let panel, panel.isVisible { WindowLayoutManager.shared.keepClear(panel) }
+        if next == .hidden { stopTimer() } else { startTimer() }
+    }
+
+    private func apply(_ next: HelpersPresentation.Mode) {
+        mode = next
+        switch next {
+        case .hidden:
+            fadeOut(panel)
+            fadeOut(pillPanel)
+            OverlayRegistry.shared.unregister("helpers")
+            OverlayRegistry.shared.unregister("helpers-pill")
+        case .expanded:
+            fadeOut(pillPanel)
+            OverlayRegistry.shared.unregister("helpers-pill")
+            showExpanded()
+        case .pill:
+            fadeOut(panel)
+            OverlayRegistry.shared.unregister("helpers")
+            showPill()
+        }
+    }
+
+    private func fadeOut(_ window: NSWindow?) {
+        guard let window, window.isVisible else { return }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.2
+            window.animator().alphaValue = 0
+        }, completionHandler: {
+            MainActor.assumeIsolated {
+                window.orderOut(nil)
+                window.alphaValue = 1
+            }
+        })
+    }
+
+    private func showExpanded() {
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        OverlayRegistry.shared.register("helpers", kind: .helpers, owner: "agents", window: panel) { [weak self] in
+            self?.panicHidden = true
+            self?.refresh()
+        }
         // @Published fires before the new value is stored: measure next turn.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                guard let self, self.mode == .expanded else { return }
                 self.contentHeight = self.measuredHeight()
                 self.position(panel)
-                if !panel.isVisible { panel.orderFrontRegardless() }
+                if !panel.isVisible { panel.alphaValue = 1; panel.orderFrontRegardless() }
             }
         }
     }
 
+    private func showPill() {
+        let pill = pillPanel ?? makePill()
+        pillPanel = pill
+        OverlayRegistry.shared.register("helpers-pill", kind: .helpersPill, owner: "agents", window: pill) { [weak self] in
+            self?.panicHidden = true
+            self?.refresh()
+        }
+        pill.setFrame(Self.pillFrame(size: Self.pillSize), display: true)
+        if !pill.isVisible { pill.alphaValue = 1; pill.orderFrontRegardless() }
+    }
+
+    // MARK: User actions
+
+    private func hoverChanged(_ inside: Bool) {
+        hovered = inside
+        if !inside { lastHoverEnd = now() }
+        if inside, mode == .pill { userCollapsed = false }
+        refresh()
+    }
+
+    /// ✕: collapse to the pill while jobs run, otherwise close. Never stops a job.
+    func closePressed() {
+        if inputs.running > 0 {
+            userCollapsed = true
+        } else {
+            for job in visibleJobs where !job.isRunning { center.dismiss(job.id) }
+        }
+        hovered = false
+        refresh()
+    }
+
+    /// One Escape: the same as ✕.
+    func escapePressed() {
+        guard mode == .expanded else { return }
+        closePressed()
+    }
+
+    private func expandPressed() {
+        userCollapsed = false
+        panicHidden = false
+        lastHoverEnd = now()
+        refresh()
+    }
+
+    private func dragEnded() {
+        guard let panel else { return }
+        dragger.panel = panel
+        dragger.onDrop = { frame in
+            let screen = (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame
+            let snapped = OverlayPositions.snapped(frame, in: screen)
+            if snapped != frame { panel.setFrame(snapped, display: true) }
+            OverlayPositions.save(.helpers, topLeft: CGPoint(x: snapped.minX, y: snapped.maxY))
+        }
+        dragger.ended()
+    }
+
+    // MARK: Layout
+
+    private func startTimer() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
     /// The content's natural height, laid out off screen at the HUD's width.
     private func measuredHeight() -> CGFloat {
-        let measuring = NSHostingView(rootView: AgentHUDContent(center: center, tasks: tasks)
+        let measuring = NSHostingView(rootView: AgentHUDContent(center: center, tasks: tasks, actions: actions)
             .frame(width: AgentHUDView.width - LunoDS.Shadow.large.width).lunoThemed())
         // Room for the outline and the hard shadow under the cards.
         return measuring.fittingSize.height + LunoDS.Shadow.large.height + 2 * LunoDS.Border.large
@@ -79,21 +267,91 @@ final class AgentHUDController {
         panel.hasShadow = false
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        let hostingView = NSHostingView(rootView: AgentHUDView(center: center, tasks: tasks))
+        let hostingView = NSHostingView(rootView: AgentHUDView(center: center, tasks: tasks, actions: actions))
         // The panel follows the measured content height; without this the
         // hosting view pins the window to the ScrollView's small ideal size.
         hostingView.sizingOptions = []
         panel.contentView = hostingView
+        // Clicks pass through the shadow margin, and through the card unless the pointer is on it.
+        OverlayClickThrough.shared.track(panel, visibleRect: { window in
+            CGRect(x: 0, y: LunoDS.Shadow.large.height, width: window.frame.width - LunoDS.Shadow.large.width,
+                   height: window.frame.height - LunoDS.Shadow.large.height)
+        }, wantsInput: { [weak self] in self?.inputs.needsYou == true })
         return panel
     }
 
-    /// Top right of the screen with the menu bar, under it.
+    static let pillSize = CGSize(width: 168, height: 30)
+
+    /// Just below the menu bar, to the right of the notch (or the top centre).
+    static func pillFrame(size: CGSize) -> CGRect {
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return CGRect(origin: .zero, size: size) }
+        let info = NotchScreenInfo(screen)
+        let notch = NotchGeometry.notchRect(on: info)
+        let x = min(notch.maxX + NotchGeometry.statusWingWidth + 8, info.frame.maxX - size.width - 8)
+        return CGRect(x: x, y: screen.visibleFrame.maxY - size.height - 6, width: size.width, height: size.height)
+    }
+
+    private func makePill() -> NSPanel {
+        let pill = NSPanel(contentRect: CGRect(origin: .zero, size: Self.pillSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        pill.isFloatingPanel = true
+        pill.level = .floating
+        pill.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        pill.backgroundColor = .clear
+        pill.isOpaque = false
+        pill.hasShadow = false
+        pill.hidesOnDeactivate = false
+        pill.contentView = NSHostingView(rootView: HelpersPill(center: center, tasks: tasks, actions: actions).lunoThemed())
+        OverlayClickThrough.shared.track(pill)
+        return pill
+    }
+
+    /// The remembered spot (snapped to an edge), else the top right under the menu bar; never over the field being typed in.
     private func position(_ panel: NSPanel) {
         guard let screen = NSScreen.screens.first else { return }
         let area = screen.visibleFrame
         let height = min(contentHeight, area.height - 24)
-        panel.setFrame(CGRect(x: area.maxX - AgentHUDView.width - 12, y: area.maxY - height - 8,
-                              width: AgentHUDView.width, height: height), display: true)
+        let size = CGSize(width: AgentHUDView.width, height: height)
+        var frame: CGRect
+        if let saved = OverlayPositions.saved(.helpers) {
+            frame = CardPlacement.frame(topLeft: saved, size: size, screens: NSScreen.screens.map(\.visibleFrame))
+        } else {
+            frame = CGRect(x: area.maxX - AgentHUDView.width - 12, y: area.maxY - height - 8, width: size.width, height: size.height)
+        }
+        frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: (panel.screen ?? screen).visibleFrame)
+        panel.setFrame(frame, display: true)
+    }
+}
+
+/// "2 working" with the helpers' mascots, docked by the notch. Hover or click to expand.
+private struct HelpersPill: View {
+    @ObservedObject var center: AgentCenter
+    @ObservedObject var tasks: TaskScheduler
+    @ObservedObject var actions: HelpersHUDActions
+    @Environment(\.lunoPalette) private var palette
+
+    private var running: [AgentCenter.Job] { center.jobs.filter { !$0.isQuiet && $0.isRunning } }
+
+    var body: some View {
+        Button(action: actions.onExpand) {
+            HStack(spacing: LunoDS.Spacing.xxs) {
+                HStack(spacing: -6) {
+                    ForEach(running.prefix(3)) { job in
+                        SubagentMascotView(kind: job.helper, phase: job.helperPhase, size: 18).frame(width: 20, height: 20)
+                    }
+                }
+                Text("\(running.count + tasks.tasks.count) working").lunoText(.caption).fontWeight(.semibold).foregroundStyle(palette.text)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").font(LunoDS.bodyFont(size: 9, weight: .bold)).foregroundStyle(palette.secondaryText)
+            }
+            .padding(.horizontal, LunoDS.Spacing.sm)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .lunoSurface(fill: palette.background, radius: 15, border: LunoDS.Border.small, shadow: .zero)
+        }
+        .buttonStyle(.plain)
+        .lunoPointerCursor()
+        .onHover { actions.onHover($0) }
+        .help("Helpers: hover or click to see them. Jobs keep running.")
+        .accessibilityLabel("Helpers, \(running.count + tasks.tasks.count) working. Expand.")
     }
 }
 
@@ -106,10 +364,11 @@ struct AgentHUDView: View {
     static let width: CGFloat = 360
     @ObservedObject var center: AgentCenter
     @ObservedObject var tasks: TaskScheduler
+    @ObservedObject var actions: HelpersHUDActions
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
-        ScrollView { AgentHUDContent(center: center, tasks: tasks) }
+        ScrollView { AgentHUDContent(center: center, tasks: tasks, actions: actions) }
             .scrollIndicators(.never)
             .background(palette.background)
             .clipShape(RoundedRectangle(cornerRadius: LunoDS.Radius.panel, style: .continuous))
@@ -117,6 +376,7 @@ struct AgentHUDView: View {
             .padding(.trailing, LunoDS.Shadow.large.width)
             .padding(.bottom, LunoDS.Shadow.large.height)
             .frame(width: Self.width)
+            .onHover { actions.onHover($0) }
             .lunoThemed()
     }
 }
@@ -126,6 +386,7 @@ struct AgentHUDView: View {
 struct AgentHUDContent: View {
     @ObservedObject var center: AgentCenter
     @ObservedObject var tasks: TaskScheduler
+    var actions: HelpersHUDActions? = nil
     @Environment(\.lunoPalette) private var palette
 
     private var orderedJobs: [AgentCenter.Job] {
@@ -135,6 +396,7 @@ struct AgentHUDContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
+            // The whole header is the drag handle.
             HStack(spacing: LunoDS.Spacing.xs) {
                 Text("Helpers").lunoText(.title).foregroundStyle(palette.text)
                 if center.runningCount > 0 {
@@ -144,7 +406,15 @@ struct AgentHUDContent: View {
                 LunoIconButton(systemImage: "list.bullet.rectangle", help: "Open WORK.md, every job", size: .small) {
                     NSWorkspace.shared.open(center.workspace.root.appendingPathComponent("WORK.md"))
                 }
+                LunoIconButton(systemImage: "xmark", help: "Close (jobs keep running in the pill by the notch)", size: .small) {
+                    actions?.onClose()
+                }
             }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .onChanged { actions?.onDragChanged($0.translation) }
+                .onEnded { _ in actions?.onDragEnded() })
+            .onHover { inside in if inside { NSCursor.openHand.push() } else { NSCursor.pop() } }
             ForEach(tasks.tasks) { item in
                 ComputerTaskRow(item: item) { tasks.stop(item.id) }
             }

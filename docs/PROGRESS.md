@@ -911,6 +911,22 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
     - 20/20 clips correct at the audio level;
     - on-device: 0 committed-word changes (19 before), English WER 0%, Hinglish 15.6%.
 
+### Prompt 12I bug 4: overlays got stuck (2026-12-02)
+
+- **Diagnosis:** [docs/bugs/stuck-overlays.md](bugs/stuck-overlays.md).
+  - The Helpers card was pinned at the top right and could never be moved; finished jobs stayed until each ✕ was clicked; it had no collapsed state.
+  - Previews snapped back after every update.
+  - The file and Circle cards couldn't be dragged.
+  - The toast window took clicks across 360 × 420 pt.
+  - There was no list of overlays and no clear-all key.
+- **Fix:**
+  - `Luno/Overlays/Overlays.swift`: `OverlayRegistry`, `OverlayPositions` (edge snapping, remembered spots, reset), `OverlayClickThrough`, `OverlayPanicKey`, `WindowLayoutManager` (keeps overlays off the focused text field; 12G part 5), `HelpersPresentation`.
+  - The Helpers card can be dragged, collapses to a pill by the notch after 6 s, shows results for 4 s then fades, and its ✕ and Escape never stop a job.
+  - Cards and previews can be dragged. Escape twice clears non-essential overlays, and jobs keep running (this changes the 12E behaviour, where Escape twice stopped tasks).
+  - Settings → Cursor → Reset overlay positions.
+  - Audit: [docs/overlays.md](overlays.md).
+- **Tests:** `OverlayTests` 56/56; `scripts/test-overlays.sh` 17/17.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

@@ -61,6 +61,10 @@ final class GhostCursorController {
     private let scheduler: TaskScheduler
     private var overlays: [NSPanel] = []
     private var previewPanels: [String: NSPanel] = [:]
+    private var previewDraggers: [String: CardPanelDragger] = [:]
+    /// Previews the user cleared (Escape twice): hidden until their task ends (Prompt 12I bug 4).
+    private var dismissedPreviews: Set<String> = []
+    private var draggingPreview: String?
     private var cancellables: Set<AnyCancellable> = []
     private var timer: Timer?
     private var lastActions: [String: (ComputerAction?, Int)] = [:]
@@ -164,17 +168,36 @@ final class GhostCursorController {
 
     private func syncPreviewPanels() {
         let ids = Set(model.previews.map(\.id))
-        for (id, panel) in previewPanels where !ids.contains(id) {
+        dismissedPreviews.formIntersection(ids)
+        for (id, panel) in previewPanels where !ids.contains(id) || dismissedPreviews.contains(id) {
+            // The task ended (or the user cleared it): the preview goes with it.
             panel.orderOut(nil)
             previewPanels[id] = nil
+            previewDraggers[id] = nil
+            OverlayRegistry.shared.unregister("preview-\(id)")
         }
         guard let screen = NSScreen.main else { return }
-        for (index, preview) in model.previews.enumerated() {
+        let size = Self.previewSize
+        let shown = model.previews.filter { !dismissedPreviews.contains($0.id) }
+        for (index, preview) in shown.enumerated() {
             let panel = previewPanels[preview.id] ?? makePreviewPanel(preview.id)
-            let size = Self.previewSize
-            let origin = CGPoint(x: screen.visibleFrame.maxX - size.width - 20, y: screen.visibleFrame.minY + 20 + CGFloat(index) * (size.height + 14))
-            panel.setFrame(CGRect(origin: origin, size: size), display: true)
+            // Where the user dragged the stack (remembered), else the bottom right; never mid-drag.
+            if draggingPreview != preview.id {
+                var frame: CGRect
+                if let saved = OverlayPositions.saved(.preview) {
+                    frame = CardPlacement.frame(topLeft: CGPoint(x: saved.x, y: saved.y - CGFloat(index) * (size.height + 14)), size: size,
+                                                screens: NSScreen.screens.map(\.visibleFrame))
+                } else {
+                    frame = CGRect(origin: CGPoint(x: screen.visibleFrame.maxX - size.width - 20, y: screen.visibleFrame.minY + 20 + CGFloat(index) * (size.height + 14)), size: size)
+                }
+                frame = WindowLayoutManager.placeAside(frame, avoiding: WindowLayoutManager.shared.focusedInputFrame(), in: screen.visibleFrame)
+                if panel.frame != frame { panel.setFrame(frame, display: true) }
+            }
             if !panel.isVisible { panel.orderFrontRegardless() }
+            OverlayRegistry.shared.register("preview-\(preview.id)", kind: .preview, owner: "tasks", window: panel) { [weak self] in
+                self?.dismissedPreviews.insert(preview.id)
+                self?.syncPreviewPanels()
+            }
         }
     }
 
@@ -185,9 +208,25 @@ final class GhostCursorController {
         panel.hasShadow = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let dragger = CardPanelDragger()
+        dragger.panel = panel
+        dragger.onDrop = { [weak self] frame in
+            self?.draggingPreview = nil
+            let snapped = OverlayPositions.snapped(frame, in: (panel.screen ?? NSScreen.main)?.visibleFrame ?? frame)
+            if snapped != frame { panel.setFrame(snapped, display: true) }
+            OverlayPositions.save(.preview, topLeft: CGPoint(x: snapped.minX, y: snapped.maxY))
+        }
+        previewDraggers[id] = dragger
         panel.contentView = NSHostingView(rootView: GhostPreviewCard(model: model, id: id, open: { [weak self] in
             self?.scheduler.surface(for: id)?.bringToFront()
-        }, stop: { [weak self] in self?.onStop(id) }).lunoThemed())
+        }, stop: { [weak self] in self?.onStop(id) })
+            .simultaneousGesture(DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                .onChanged { [weak self] value in
+                    self?.draggingPreview = id
+                    dragger.changed(translationSoFar: value.translation)
+                }
+                .onEnded { _ in dragger.ended() })
+            .lunoThemed())
         previewPanels[id] = panel
         return panel
     }

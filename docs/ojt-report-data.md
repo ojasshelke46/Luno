@@ -310,3 +310,17 @@ Sources:
 - `LunoTests/LiveTranscriptTests.swift` (43/43);
 - `scripts/test-listening-clips.sh`;
 - [docs/bugs/live-transcript.md](bugs/live-transcript.md).
+
+### Bug 4: stuck overlays
+
+| Measure | Before | After |
+|---|---|---|
+| Helpers card can be moved | No (re-pinned at the top right on every change) | Drag by the header; snaps to edges; remembered |
+| Helpers card when all jobs are done | Stayed until each result's ✕ | Result for 4 s, then fades |
+| Helpers card while jobs run, untouched | Open, full size | Collapses to a pill by the notch after 6 s |
+| Overlay kinds with a recorded owner, lifetime and dismiss | 0 of 16 | 16 of 16 (`OverlayRegistry`, docs/overlays.md) |
+| Clear everything at once | None (Escape twice stopped tasks) | Escape twice clears non-essential overlays; jobs keep running |
+| Draggable cards | Answer and diagram cards | Plus file, Circle to Search, Helpers and previews |
+| Overlays kept off the field being typed in | None | Helpers, answer cards, toasts, previews |
+
+Sources: `LunoTests/OverlayTests.swift` (56/56); `scripts/test-overlays.sh` (17/17).

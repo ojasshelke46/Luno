@@ -25,7 +25,8 @@ final class FileCardController {
             NSWorkspace.shared.activateFileViewerSelecting([url])
             self?.hide()
         }, close: { [weak self] in self?.hide() })
-        let host = NSHostingView(rootView: card.lunoThemed())
+        let dragger = CardPanelDragger()
+        let host = NSHostingView(rootView: card.overlayDraggable(dragger).lunoThemed())
         let size = host.fittingSize
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -41,8 +42,10 @@ final class FileCardController {
             origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
         }
         panel.setFrameOrigin(origin)
+        dragger.panel = panel
         panel.orderFrontRegardless()
         self.panel = panel
+        OverlayRegistry.shared.register("file-card", kind: .fileCard, owner: "files", window: panel) { [weak self] in self?.hide() }
         let duration = visibleFor
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: duration)
@@ -53,6 +56,7 @@ final class FileCardController {
 
     func hide() {
         hideTask?.cancel()
+        OverlayRegistry.shared.unregister("file-card")
         panel?.orderOut(nil)
         panel = nil
     }

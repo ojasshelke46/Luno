@@ -1848,14 +1848,18 @@ extension CompanionManager {
 extension CompanionManager {
     /// Escape clears drawings; twice within 0.6 s it also stops every task
     /// (background tasks never take the keyboard, so one Escape is the user's own).
+    /// Escape clears drawings and tucks the Helpers card away. Escape twice (Prompt 12I bug 4) clears every
+    /// non-essential overlay; jobs and tasks keep running (Stop buttons and "stop everything" stop them; a
+    /// confirm card and the "Luno is driving" border stay).
     func handleEscape(at now: Date = Date()) {
         screenDrawings.clear()
-        if now.timeIntervalSince(lastEscapeAt) < 0.6, computerTasks.isActive {
-            computerTasks.stopAll()
+        if now.timeIntervalSince(lastEscapeAt) < OverlayPanicKey.window {
             lastEscapeAt = .distantPast
-            speakWhenFree("Stopped everything.")
+            OverlayRegistry.shared.clearNonEssential()
+            responseCards.closeAll()
         } else {
             lastEscapeAt = now
+            agentHUD?.escapePressed()
         }
     }
 

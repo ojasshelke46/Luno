@@ -257,7 +257,7 @@ struct AcceptanceHarness {
         check(userTabStill, "the user's Chrome tab is still the active one")
         print("SKIP  typing in Notes during the run: macOS won't let a test bring its own window in front, and Luno never types into the user's real apps; the input-stream check covers it")
 
-        // 5. Real input doesn't stop tasks; Stop and Escape twice do.
+        // 5. Real input doesn't stop tasks; Stop and "stop everything" do. Escape twice only clears overlays (12I bug 4).
         reports.removeAll()
         _ = manager.routeIntent("send Mom 'call me' on WhatsApp", source: .voice)
         _ = await waitFor(5) { !manager.computerTasks.tasks.isEmpty }
@@ -266,16 +266,18 @@ struct AcceptanceHarness {
         manager.handleEscape()
         let stillRunning = !manager.computerTasks.tasks.isEmpty
         manager.handleEscape(at: Date().addingTimeInterval(0.2))
+        let survivesEscapeTwice = !manager.computerTasks.tasks.isEmpty
+        _ = manager.routeIntent("stop everything", source: .voice)
         _ = await waitFor(5) { manager.computerTasks.tasks.isEmpty }
-        let escapeStopped = manager.computerTasks.tasks.isEmpty && reports.values.contains { if case .stopped = $0.outcome { true } else { false } }
+        let escapeStopped = survivesEscapeTwice && manager.computerTasks.tasks.isEmpty && reports.values.contains { if case .stopped = $0.outcome { true } else { false } }
         check(!armed, "the mouse and keyboard kill switch is not armed for background tasks, so moving the mouse stops nothing")
-        check(stillRunning && escapeStopped, "one Escape (the user's) leaves tasks running; Escape twice stops them")
+        check(stillRunning && escapeStopped, "Escape and Escape twice leave tasks running (overlays clear); \"stop everything\" stops them")
         let stopID = manager.computerTasks.start(goal: "search ipl schedule on Google")
         _ = await waitFor(2) { false }
         if let stopID { manager.computerTasks.stop(stopID) }
         _ = await waitFor(5) { manager.computerTasks.tasks.isEmpty }
         check(manager.computerTasks.tasks.isEmpty, "the HUD's Stop ends one task")
-        record("Mouse doesn't stop; Stop and Escape twice do", passed: !armed && stillRunning && escapeStopped && manager.computerTasks.tasks.isEmpty, seconds: nil,
+        record("Mouse and Escape don't stop; Stop and \"stop everything\" do", passed: !armed && stillRunning && escapeStopped && manager.computerTasks.tasks.isEmpty, seconds: nil,
                detail: "kill switch only armed in borrow mode")
 
         results.append(["test": "interference", "taggedEvents": tagged, "clipboardChanged": NSPasteboard.general.changeCount != clipboard])

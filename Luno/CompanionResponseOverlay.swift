@@ -45,6 +45,7 @@ final class CompanionResponseOverlayManager {
         startCursorTracking()
         overlayPanel?.alphaValue = 1
         overlayPanel?.orderFrontRegardless()
+        OverlayRegistry.shared.register("response-bubble", kind: .responseBubble, owner: "voice", window: overlayPanel) { [weak self] in self?.hideOverlay() }
     }
 
     func updateStreamingText(_ accumulatedText: String) {
@@ -63,6 +64,7 @@ final class CompanionResponseOverlayManager {
     }
 
     func hideOverlay() {
+        OverlayRegistry.shared.unregister("response-bubble")
         autoHideWorkItem?.cancel()
         autoHideWorkItem = nil
         stopCursorTracking()
