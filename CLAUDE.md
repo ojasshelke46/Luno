@@ -462,6 +462,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `LunoTests/DiagramTests.swift` and `scripts/test-diagrams.sh` | | Spec repair, Mermaid, planner rule, topic follow-ups; the whole flow with a scripted brain. |
 | `Luno/PerformanceMonitor.swift` | ~130 | CPU, memory, browser action times and main-thread stalls against the budget, for the debug panel. |
 | `scripts/test-performance.sh` + `scripts/perf-e2e/` | | A browser task with its preview on a text-heavy page: CPU, memory, stalls, action times against the budget. |
+| `tests/e2e/` + `scripts/test-sessions.sh` | | The 1 Dec Roblox session and five more, end to end: real manager, scripted brain, real extension in a throwaway Chrome for Testing, local pages. |
 | `Luno/CrashRecovery.swift` | ~130 | Per-run marker, shell watchdog that reopens Luno after a crash (never under a debugger, no loops), "restarted after a problem" + last chat. |
 | `LunoTests/CrashResilienceTests.swift` | ~170 | Off-main key parsing, crash markers and watchdog, Codex restart policy, browser reconnect/ping/outdated extension. |
 | `scripts/test-sanitizers.sh` + `scripts/sanitizer-e2e/` | | The crash path under Thread and Address Sanitizer. `Luno.xctestplan` runs the unit tests in Default, Thread Sanitizer and Address Sanitizer configurations. |
@@ -693,6 +694,7 @@ open Luno.xcodeproj
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with
   `git config core.hooksPath .githooks`). Setup and keys: `docs/backend-setup.md`.
+- Sessions (12H regression): `scripts/test-sessions.sh [Session] [/abs/results.md]`; needs Playwright's Chrome for Testing (chromium-1243), never the user's Chrome.
 - Sanitizers: `scripts/test-sanitizers.sh`; in Xcode, ⌘U runs the `Luno` test plan (Default, Thread Sanitizer, Address Sanitizer).
 - **Performance budget:** CPU < 10% with a task running and < 2% idle, memory < 400 MB, each browser action < 800 ms (`scripts/test-performance.sh`, Option-click debug panel). Preview pictures never run text recognition; never parse snapshots or run Vision on the main thread.
 - **Keyboard layout:** only `KeyboardLayoutCache` reads Text Input Sources, on the main actor. Never call TIS from an actor or background queue (it crashed Luno on 1 Dec).

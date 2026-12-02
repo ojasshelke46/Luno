@@ -142,3 +142,17 @@ No `.ips` crash report exists: the app ran under Xcode's debugger, which catches
 - **The debugger:** it detaches from tabs no task has used for 90 s and re-attaches on the next command.
 - **`agent.scroll`:** it compares the scroll position before and after. It falls back from the wheel to scrolling the scrollable element under the point (and the reverse), and reports `not_scrolled` instead of a false success.
 - **Debug panel:** it shows CPU, memory, the slowest recent browser action and the worst main-thread stall against the budget, sampled only while the panel is open.
+
+### Fix 6: the session as a regression test
+
+`scripts/test-sessions.sh` runs the real `CompanionManager` with a scripted brain, the real extension in a throwaway Chrome for Testing (autoplay allowed, so muting is really tested), and local pages. It runs `tests/e2e/session_roblox.swift`: the five steps above, with the user's tab open on a fake Roblox Studio article that autoplays a clip, and a video tab Luno opened earlier. It also runs five more sessions in `tests/e2e/sessions_more.swift`:
+- a follow-up search ("search it on Google" after black holes);
+- a correction mid-search;
+- tab references ("that video tab", "the tab you opened", and a picker when unclear);
+- the "stop playing videos" rule;
+- diagram follow-ups ("draw it out", "slower", "next").
+
+Building it found three more bugs, now fixed:
+- Rules, and the request to redo, were filed under "no chat" when the correction was the first thing said. The turn's chat is only created when it's recorded.
+- "Close that video tab" fell through to the foreground planner when Luno hadn't started a task this session. Naming a tab now always goes to Luno's own tab list.
+- A new question didn't close an unpinned diagram card.

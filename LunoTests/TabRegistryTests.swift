@@ -53,6 +53,8 @@ struct TabRegistryTests {
         #expect(CompanionManager.closeMeansLunosTabs("close this video", reference: video, knownTabs: 1, tasksStarted: 0))
         #expect(CompanionManager.closeMeansLunosTabs("close the video tab you opened", reference: .described([]), knownTabs: 0, tasksStarted: 0))
         #expect(CompanionManager.closeMeansLunosTabs("close all your tabs", reference: .allOfLunos, knownTabs: 0, tasksStarted: 0))
+        // Naming a tab always goes to Luno's own list (it never closes the user's).
+        #expect(CompanionManager.closeMeansLunosTabs("close that video tab", reference: .described(["video"]), knownTabs: 0, tasksStarted: 0))
     }
 
     @Test func tabsDecodeFromTheExtension() {

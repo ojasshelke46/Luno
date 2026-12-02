@@ -252,3 +252,25 @@ Five spoken steps; four went wrong and the last one crashed Luno. Diagnosis in [
 | Text recognition for previews | — | every 1–1.5 s per preview, 493 ms of CPU | none (previews skip it) |
 | Preview pictures in 20 s | — | ~15, full size | 4, small |
 | Scrolling a background tab | — | not checked; could report success without moving | 0 → 600 px, checked; past the top reports "didn't scroll" |
+
+### FIX 6: the Roblox session as a regression test (+ 5 more sessions)
+
+`scripts/test-sessions.sh`: 22/22 steps across six sessions. Before is the real session on 1 Dec (Xcode's launch record and the unified log). After is the test against the same five sentences, with a scripted brain, so the times leave out model latency.
+
+| # | Said | Before (1 Dec) | After | Time after |
+|---|---|---|---|---|
+| 1 | Give me details about Roblox Studio development | ✓ text card | ✓ text card | 0.29 s |
+| 2 | Give me details and explain me through a diagram | ✗ card only, no diagram | ✓ Roblox Studio diagram (9 boxes), 5 steps spoken in sync | 0.40 s |
+| 3 | Give me details opened on my browser's tab | ✗ new background tab, video autoplayed | ✓ read the article in the user's tab; tabs 2 → 2; Luno's tabs silent | 0.06 s |
+| 4 | I said use the current browser main window | ✗ another tab opened; sluggish | ✓ one apology; rule chip "Your tab only"; no new tab | < 0.01 s |
+| 5 | Close the video tab you opened | ✗ switched to the tab, then crashed | ✓ closed in the background; tabs 2 → 1; active tab unchanged; "Closed it." | 0.05 s |
+
+| Whole session | Before | After |
+|---|---|---|
+| Steps that did what was expected | 1/5 | 5/5 |
+| Crashes | 1 (step 5) | 0 |
+| Luno CPU with a browser task running (performance harness) | 13.3% | 0.8% |
+| Luno CPU idle, 10 s after the session | — | 0.1% |
+| Times Luno switched the user's tab | 1 | 0 |
+
+Other sessions: follow-up search 3/3, correction mid-search 3/3, tab references 4/4 (including the picker), "stop playing videos" 2/2, diagram follow-ups 4/4.

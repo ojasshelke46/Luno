@@ -13,7 +13,7 @@ import AppKit
 extension CompanionManager {
     private func ruleKey(_ chatID: String?) -> String { chatID ?? chatStore?.currentChatID ?? "" }
 
-    func sessionRules(for chatID: String?) -> Set<SessionRule> { sessionRulesByChat[ruleKey(chatID)] ?? [] }
+    func sessionRules(for chatID: String?) -> Set<SessionRule> { sessionRulesByChat[ruleKey(chatID)] ?? sessionRulesByChat[""] ?? [] }
 
     /// Chips for the notch chat (current chat).
     var currentSessionRules: [SessionRule] { SessionRule.allCases.filter(sessionRules(for: nil).contains) }
@@ -65,6 +65,9 @@ extension CompanionManager {
         if reference == .allOfLunos { return true }
         let words = TabTargetPolicy.normalized(transcript)
         if [" you ", " your ", " opened ", " luno ", " tumne "].contains(where: words.contains) { return true }
+        // Naming a tab: Luno only ever closes its own, and says so when it has none like that
+        // (the foreground planner pressing cmd+w in the user's tab is how 1 Dec crashed).
+        if [" tab ", " tabs "].contains(where: words.contains) { return true }
         return knownTabs > 0 || tasksStarted > 0
     }
 
@@ -110,8 +113,15 @@ extension CompanionManager {
 
     private func applyRuleChange(_ change: SessionRuleChange, transcript: String, source: ChatMessage.Source, chatID: String?,
                                  screens: Task<[CompanionScreenCapture], Error>?) {
+        // The chat this belongs to exists once the turn is recorded: key the rules after that,
+        // or a correction said first in a new chat would be filed under no chat.
+        let preview = SessionRule.allCases.first { change.added.contains($0) }?.apology
+            ?? (change.lifted.contains(.noMedia) && change.lifted.count == 1 ? "Okay, videos can play again." : "Okay, I'll use my own tabs again.")
+        chatStore?.recordTurn(question: transcript, source: source, answer: preview, card: nil,
+                              chips: SessionRule.allCases.filter(change.added.contains).map { "Rule: \($0.chip)" }, screenshots: [], into: chatID)
         let key = ruleKey(chatID)
-        var rules = sessionRulesByChat[key] ?? []
+        var rules = sessionRulesByChat[key] ?? sessionRulesByChat[""] ?? []
+        sessionRulesByChat[""] = nil
         rules.subtract(change.lifted)
         let newlyAdded = change.added.subtracting(rules)
         rules.formUnion(change.added)
@@ -121,23 +131,21 @@ extension CompanionManager {
         if !change.lifted.isEmpty && change.added.isEmpty {
             let line = change.lifted.contains(.noMedia) && change.lifted.count == 1 ? "Okay, videos can play again." : "Okay, I'll use my own tabs again."
             speakWhenFree(line)
-            chatStore?.recordTurn(question: transcript, source: source, answer: line, card: nil, chips: [], screenshots: [], into: chatID)
             return
         }
         // One apology, for the most important new rule, then do it right.
         let apology = (SessionRule.allCases.first { newlyAdded.contains($0) } ?? SessionRule.allCases.first { change.added.contains($0) })?.apology
             ?? "Okay."
         speakWhenFree(apology)
-        chatStore?.recordTurn(question: transcript, source: source, answer: apology, card: nil,
-                              chips: SessionRule.allCases.filter(rules.contains).map { "Rule: \($0.chip)" }, screenshots: [], into: chatID)
         if change.added.contains(.noMedia) {
             Task { [browserBridge] in _ = try? await browserBridge.send("media.pause", timeout: .seconds(3)) }
         }
         if change.added.contains(.useCurrentTab) || change.added.contains(.noNewTabs) {
             stopAgentTabTasks()
             // Redo the last browser request the right way; never repeat the wrong action.
-            if let last = lastWebRequestByChat[key], last.usedAgentTab {
+            if let last = lastWebRequestByChat[key] ?? lastWebRequestByChat[""], last.usedAgentTab {
                 lastWebRequestByChat[key] = (last.request, false)
+                lastWebRequestByChat[""] = nil
                 if !startBrowserTask(last.request, source: source, chatID: chatID, announces: false) {
                     readActiveTab(question: last.request, source: source, chatID: chatID, screens: screens)
                 }

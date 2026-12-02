@@ -851,6 +851,20 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** `scripts/test-performance.sh` 6/6 (CPU 13.3% → 0.8%, stalls 292 → 4 ms); `scripts/test-browser-engine.sh` 32/32; `PerformanceBudgetTests` 6/6. The Xcode build succeeds.
 - **Not covered:** the element-scroll fallback only runs when a wheel is ignored, and the test page doesn't ignore it.
 
+### Prompt 12H FIX 6: the Roblox session as a regression test (2026-12-02)
+
+- **Files:**
+  - `tests/e2e/SessionKit.swift`: a throwaway Chrome for Testing with the real extension, the real manager with a scripted brain, a throwaway chat database and no audio;
+  - `tests/e2e/session_roblox.swift`: the five steps against `scripts/browser-engine-e2e/fixtures/article.html`, a fake article with an autoplaying clip;
+  - `tests/e2e/sessions_more.swift`: five more sessions;
+  - `scripts/test-sessions.sh` to run them.
+- **Bugs found and fixed while building it:**
+  - rules and the redo request were filed under no chat when said first;
+  - "close that video tab" could fall through to the foreground planner;
+  - a new question didn't close an unpinned diagram;
+  - typed "again" and "slower" didn't reach teaching commands.
+- **Tests:** 22/22 session steps. All 12H suites and harnesses pass again (see the 12H summary).
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

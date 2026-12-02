@@ -120,7 +120,9 @@ final class CompanionManager: ObservableObject {
 
     /// `brainProviders` replaces the saved provider order (tests and harnesses).
     init(codexProvider: CodexProvider = CodexProvider(), sentRequests: SentRequestLog = SentRequestLog(),
-         brainProviders: [any LLMProvider]? = nil, agents: AgentCenter? = nil, routines: RoutineStore? = nil) {
+         brainProviders: [any LLMProvider]? = nil, agents: AgentCenter? = nil, routines: RoutineStore? = nil,
+         browserBridge: BrowserBridge = BrowserBridge()) {
+        self.browserBridge = browserBridge
         self.sentRequests = sentRequests
         self.agents = agents ?? AgentCenter()
         self.routines = routines
@@ -274,7 +276,8 @@ final class CompanionManager: ObservableObject {
     private var agentSpeechQueue: Task<Void, Never>?
     /// Composio apps for agents, Chrome control and scheduled routines.
     private(set) var connections: AppConnections!
-    let browserBridge = BrowserBridge()
+    /// Chrome through the extension (harnesses pass one on a temporary socket).
+    let browserBridge: BrowserBridge
     /// CPU, memory and browser action times against the budget (the debug panel).
     lazy var performance: PerformanceMonitor = {
         let monitor = PerformanceMonitor()
@@ -789,6 +792,8 @@ final class CompanionManager: ObservableObject {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { return }
         let route = { (decision: String) in LunoLog.note(LunoLog.router, "router", "typed → \(decision)", detail: question) }
+        // "Again", "slower", "next" typed in the chat work like spoken ones.
+        if attachment == .none, routeTeachingCommand(question, screens: Task { [] }) { route("teaching command"); return }
         if attachment == .none, routeTabRequest(question, source: .typed, chatID: chatID) { route("tab policy"); return }
         if attachment == .none, ResponsePlanner.plan(question, screen: ScreenKind.current(), available: capabilities.availableIDs).modalities.contains(.diagram) {
             route("diagram maker")
@@ -1098,6 +1103,8 @@ final class CompanionManager: ObservableObject {
         usageCounter.countQuestion()
         // A new answer draws on a clean screen; walkthrough steps and "next" keep what's there.
         if keepsDrawings { screenDrawings.continueQuestion() } else { screenDrawings.beginQuestion() }
+        // A new question closes an unpinned diagram card.
+        if !keepsDrawings { diagramCards.beginQuestion() }
         // Harnesses observing spoken lines never play audio.
         let speaks = speaks && spokenLineObserver == nil
         currentTurnSource = source

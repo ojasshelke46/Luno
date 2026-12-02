@@ -201,7 +201,9 @@ extension CompanionManager {
     /// the extension, a background agent (with web search) does it.
     func startBrowserTask(_ request: String, source: ChatMessage.Source, chatID: String?, announces: Bool = true) -> Bool {
         let usesAgentTab = TaskScheduler.applying(sessionRules(for: chatID), to: EnginePlan(engine: .browser, appName: "Chrome", kind: .browser), goal: request).onThisPage == false
+        // Also under "no chat yet": this turn's chat may only be created when its answer is recorded.
         lastWebRequestByChat[chatID ?? chatStore?.currentChatID ?? ""] = (request, usesAgentTab)
+        lastWebRequestByChat[""] = (request, usesAgentTab)
         guard browserBridge.isConnected else {
             agents.start(task: request + "\n\nFinish with a short summary of what you found.")
             speakWhenFree("On it. I'll do that in the background.")
