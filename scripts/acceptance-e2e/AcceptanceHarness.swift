@@ -211,15 +211,19 @@ struct AcceptanceHarness {
         started = ContinuousClock.now
         let firstGoal = "send Rahul Sharma 'reaching in 10 mins' on WhatsApp"
         _ = manager.routeIntent(firstGoal, source: .voice)
-        _ = await waitFor(30) { reports[firstGoal] != nil }
+        // Goals are built by the router (MessageIntent.goal: double quotes, plus notes): match on the words.
+        func report(for text: String) -> ComputerTaskRunner.Report? { reports.first { $0.key.contains(text) && $0.key.contains("Rahul Sharma") }?.value }
+        _ = await waitFor(30) { report(for: "reaching in 10 mins") != nil }
         let firstTime = seconds(since: started)
         started = ContinuousClock.now
         _ = manager.routeIntent("send him 'start without me'", source: .voice)
         let secondGoal = "send Rahul Sharma 'start without me' on WhatsApp"
-        _ = await waitFor(30) { reports[secondGoal] != nil }
+        _ = await waitFor(30) { report(for: "start without me") != nil }
         let secondTime = seconds(since: started)
-        let both = reports[firstGoal]?.spoken.hasPrefix("Sent to Rahul Sharma") == true && reports[secondGoal]?.spoken.hasPrefix("Sent to Rahul Sharma") == true
-        check(both, "two sends in a row, the second to \"him\": \"\(reports[firstGoal]?.spoken ?? "-")\" / \"\(reports[secondGoal]?.spoken ?? "-")\"")
+        let first = report(for: "reaching in 10 mins"), second = report(for: "start without me")
+        let both = first?.spoken.hasPrefix("Sent to Rahul Sharma") == true && second?.spoken.hasPrefix("Sent to Rahul Sharma") == true
+        check(both, "two sends in a row, the second to \"him\": \"\(first?.spoken ?? "-")\" / \"\(second?.spoken ?? "-")\"" + (both ? "" : " · goals \(Array(reports.keys))"))
+        _ = (firstGoal, secondGoal)
         record("WhatsApp send, then \"send him …\"", passed: both, seconds: (firstTime + secondTime) / 2, detail: "WhatsApp Web in a background tab, confirm card, tick checked")
 
         // 4. Three at once: WhatsApp, a search and a Finder folder.

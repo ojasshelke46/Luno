@@ -132,18 +132,20 @@ nonisolated enum IntentRouter {
     /// Prompt 12I bug 3: travel and shopping research is a background job with browser tools
     /// ("check cheapest flight on browser", "plan my New York trip", "cheapest PS5 online").
     static let travelWords: Set<String> = ["flight", "flights", "hotel", "hotels", "trip", "itinerary", "vacation", "holiday", "tickets", "airbnb", "hostel", "stay"]
-    static let shoppingWords: Set<String> = ["cheapest", "cheap", "best", "price", "prices", "deal", "deals", "buy", "under", "compare", "latest"]
+    static let shoppingWords: Set<String> = ["cheapest", "cheap", "best", "price", "prices", "deal", "deals", "buy", "compare", "latest"]
     static let researchVerbs: Set<String> = ["plan", "find", "check", "search", "look", "book", "research", "compare", "show", "get", "make", "dhundo", "dhoondo"]
 
     static func isResearch(_ list: [String]) -> Bool {
         let all = Set(list)
         let travel: Bool = !all.isDisjoint(with: travelWords)
-        let shopping: Bool = !all.isDisjoint(with: shoppingWords)
+        // "under" only counts before a price ("under 80k", "under ₹50000"), never in a lyric ("under the city lights").
+        let underPrice: Bool = zip(list, list.dropFirst()).contains { $0 == "under" && $1.contains(where: \.isNumber) }
+        let shopping: Bool = !all.isDisjoint(with: shoppingWords) || underPrice
         let researching: Bool = !all.isDisjoint(with: researchVerbs)
         if travel && (researching || shopping) { return true }
         // "cheapest PS5 I can buy online", "best laptops under 80k", "latest flight prices".
         if all.contains("cheapest") { return true }
-        let buying: Bool = !all.isDisjoint(with: ["online", "buy", "under", "prices", "price"])
+        let buying: Bool = !all.isDisjoint(with: ["online", "buy", "prices", "price"]) || underPrice
         return shopping && buying && list.count >= 4
     }
 
