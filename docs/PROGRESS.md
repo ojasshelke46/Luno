@@ -944,6 +944,12 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `tests/brain_eval.jsonl` (60 cases): 38/60 → 60/60. Real 1–2 Dec requests: 5/14 → 14/14.
   - `AgentRolesTests`.
 
+### 12I follow-up: computer tasks get the situation block (2026-12-02)
+
+- Computer tasks now get the same "what Luno knows right now" block as helper jobs: the window in front of the user, their active Chrome tab, the last 6 turns and what Luno remembers. It's redacted and sent with every planning step, right after the goal. It's gathered the moment the task is asked for (`CompanionManager.computerTaskSituation`), so "this" and "here" mean what the user was looking at, not a window the task opened. The chat's rules stay in the goal, where the scheduler already put them.
+- Custom jobs (the web search route) and the fixed WhatsApp route don't plan, so they don't use it.
+- Checks: `ComputerAgentTests` 89/89 (new `stepInputCarriesTheSituation`); `scripts/test-scheduler.sh` all pass, with a new check that every planning step gets the block and that a card number in it is redacted.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

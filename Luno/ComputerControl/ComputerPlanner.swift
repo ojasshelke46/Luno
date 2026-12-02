@@ -169,8 +169,11 @@ nonisolated enum ComputerPlanner {
 
     /// The text part of one planning request (the screenshots go alongside).
     static func stepInput(goal: String, stepNumber: Int, maximumSteps: Int, history: [ComputerStepRecord],
-                          userAnswers: [String], screen: ScreenSummary?, note: String?, recipes: [AppRecipe] = []) -> String {
+                          userAnswers: [String], screen: ScreenSummary?, note: String?, recipes: [AppRecipe] = [],
+                          situation: String? = nil) -> String {
         var lines = ["Goal: \(goal)", "Step \(stepNumber) of at most \(maximumSteps)."]
+        // What the user was looking at and saying when they asked: it resolves "this", "here" and "him".
+        if let situation, !situation.isEmpty { lines.append(situation) }
         if history.isEmpty {
             lines.append("Nothing done yet.")
         } else {

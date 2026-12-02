@@ -76,6 +76,9 @@ final class ComputerTaskRunner: ObservableObject {
     var choose: ((String, [String]) async -> Int?)?
     /// Built-in flows (WhatsApp) run before the general planner; tests can turn them off.
     var usesBuiltInFlows = true
+    /// What Luno knew when the user asked (front window, their Chrome tab, recent turns, memories),
+    /// gathered while the task was queued and sent with every planning step.
+    var situation: Task<String?, Never>?
     var whatsAppTarget: () -> WhatsAppTarget = { .installed }
 
     /// For built-in flows: the action being carried out.
@@ -265,6 +268,7 @@ final class ComputerTaskRunner: ObservableObject {
         var outcome: Report.Outcome = .stepLimit
         var closing = ""
         var warnedAboutScreenInstructions = false
+        let situationText = await situation?.value.map(SensitiveText.redacted)
         onMark(.computerTaskStarted, "\(lane.rawValue) lane · up to \(maximum) steps · \(session.engine.displayName)")
         if usesKillSwitch { killSwitch.start() }
 
@@ -310,7 +314,7 @@ final class ComputerTaskRunner: ObservableObject {
             var request = LunoBrainRequest(
                 userTranscript: ComputerPlanner.stepInput(goal: goal, stepNumber: history.count + 1, maximumSteps: maximum, history: history,
                                                           userAnswers: answers, screen: screen, note: note,
-                                                          recipes: AppRecipes.recipes(goal: goal, screen: screen)),
+                                                          recipes: AppRecipes.recipes(goal: goal, screen: screen), situation: situationText),
                 screenCaptures: captures, conversationHistory: [])
             request.plannerInstructions = ComputerPlanner.instructions
             // Settings → Brain → Planning (medium by default) for multi-step tasks; quick ones stay fast.

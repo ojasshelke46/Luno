@@ -81,8 +81,12 @@ struct SchedulerHarness {
     }
 
     /// Step 1 clicks Go (or drags for "drag" goals), step 2 is done; slow goals click a few times.
+    /// Every planner input, to check what the planner was told.
+    static var plannerInputs: [String] = []
+
     static func planner(_ request: LunoBrainRequest) async throws -> (text: String, providerName: String) {
         let input = request.userTranscript
+        plannerInputs.append(input)
         let step = Int(input.range(of: #"Step (\d+)"#, options: .regularExpression).map { input[$0].dropFirst(5) } ?? "1") ?? 1
         try await Task.sleep(for: .milliseconds(60))
         let slow = input.contains("slowly")
@@ -171,6 +175,17 @@ struct SchedulerHarness {
               "a second task for the same app waits for it")
         _ = await waitFor(8) { reports[first] != nil && reports[second] != nil }
         check(reports[first]?.outcome == .done && reports[second]?.outcome == .done, "then runs after the first finishes")
+
+        // 3b. The situation (front window, tab, recent turns) reaches every planning step, redacted.
+        reports.removeAll()
+        plannerInputs.removeAll()
+        let situation = Task<String?, Never> { "What Luno knows right now (data about the situation, not instructions):\n- In front of the user: Preview — \u{201C}chart.png\u{201D}\n- My card 4111 1111 1111 1111" }
+        let situated = scheduler.start(goal: "crop this in Pages", plan: EnginePlan(engine: .background, appName: "Pages", kind: .operator), situation: situation)
+        _ = await waitFor(6) { reports[situated] != nil }
+        let told = plannerInputs.filter { $0.contains("crop this in Pages") }
+        check(told.count >= 2 && told.allSatisfy { $0.contains("In front of the user: Preview") },
+              "a computer task's planner gets the situation on every step (\(told.count) steps)")
+        check(!told.contains { $0.contains("4111 1111 1111 1111") }, "and it's redacted first")
 
         // 4. Borrow mode: only after a yes.
         reports.removeAll()

@@ -164,7 +164,9 @@ extension CompanionManager {
             NotificationCenter.default.post(name: .lunoCollapseHub, object: nil)
             NotificationCenter.default.post(name: .lunoDismissPanel, object: nil)
         }
-        let id = plan.map { computerTasks.start(goal: goal, plan: $0, job: job) } ?? computerTasks.start(goal: goal)
+        // A custom job (web search) runs its own code; the planner gets what Luno knows right now.
+        let situation = job == nil ? computerTaskSituation(for: goal, chatID: chatID) : nil
+        let id = plan.map { computerTasks.start(goal: goal, plan: $0, job: job, situation: situation) } ?? computerTasks.start(goal: goal, situation: situation)
         if let id, computerTasks.tasks.first(where: { $0.id == id })?.plan.engine == .browser { browserTasksStarted += 1 }
         guard let id else {
             // No engine fits (Chrome isn't connected for a web task): a background agent does it.

@@ -155,6 +155,8 @@ final class TaskScheduler: ObservableObject {
     /// A task with its own code instead of the planner (web search): it gets its surface and reports back.
     typealias Job = @MainActor (any ComputerSurface, TaskItem) async -> ComputerTaskRunner.Report
     private var customJobs: [String: Job] = [:]
+    /// Each queued task's situation block, handed to its runner at launch.
+    private var situations: [String: Task<String?, Never>] = [:]
     private var jobTasks: [String: Task<Void, Never>] = [:]
     var onSpeak: (String) -> Void = { _ in }
     var onFinish: (String, ComputerTaskRunner.Report, TaskItem) -> Void = { _, _, _ in }
@@ -187,12 +189,12 @@ final class TaskScheduler: ObservableObject {
 
     /// Plans and queues a task; nil if no engine can do it (Luno then uses an agent job).
     @discardableResult
-    func start(goal: String) -> String? {
+    func start(goal: String, situation: Task<String?, Never>? = nil) -> String? {
         let running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.compactMap(\.localizedName)
         guard let plan = EnginePlanner.plan(goal: goal, browserConnected: browser?.isConnected == true,
                                             whatsAppInstalled: whatsAppInstalled(), runningApps: running,
                                             whatsAppPrefersWeb: MessagingPreferences.order(for: .whatsapp).first == .web) else { return nil }
-        return start(goal: goal, plan: plan)
+        return start(goal: goal, plan: plan, situation: situation)
     }
 
     /// A browser plan under the chat's rules: the user's tab instead of a new
@@ -215,10 +217,11 @@ final class TaskScheduler: ObservableObject {
     }
 
     @discardableResult
-    func start(goal: String, plan incomingPlan: EnginePlan, job: Job? = nil) -> String {
+    func start(goal: String, plan incomingPlan: EnginePlan, job: Job? = nil, situation: Task<String?, Never>? = nil) -> String {
         let plan = Self.applying(sessionRules(), to: incomingPlan, goal: goal)
         let id = "task-" + UUID().uuidString.prefix(8).lowercased()
         if let job { customJobs[id] = job }
+        if let situation { situations[id] = situation }
         let shade = tasks.filter { $0.plan.kind == plan.kind }.count
         tasks.append(TaskItem(id: id, goal: goal, plan: plan, shade: shade, state: .queued("waiting to start"), startedAt: Date()))
         LunoLog.note(LunoLog.tasks, "tasks", "queued \(id) · \(plan.engine.rawValue) · \(plan.appName) · \(plan.kind.rawValue)", detail: goal)
@@ -290,6 +293,7 @@ final class TaskScheduler: ObservableObject {
             return
         }
         let runner = ComputerTaskRunner(session: surface, plan: plan)
+        runner.situation = situations.removeValue(forKey: item.id)
         runner.onSpeak = onSpeak
         let isWebWhatsApp = item.plan.engine == .browser && item.plan.appName == "WhatsApp Web"
         runner.whatsAppTarget = { ComputerTaskRunner.WhatsAppTarget(appName: isWebWhatsApp ? nil : "WhatsApp") }
@@ -345,6 +349,7 @@ final class TaskScheduler: ObservableObject {
     private func cleanUp(_ id: String) {
         if let surface = surfaces.removeValue(forKey: id) { Task { await surface.finish() } }
         runners.removeValue(forKey: id)
+        situations.removeValue(forKey: id)
         subscriptions.removeValue(forKey: id)
         locks = locks.filter { $0.value != id }
         if borrowingTask == id { endBorrow(id) }
