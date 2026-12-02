@@ -100,6 +100,8 @@ inputs, selects, text areas, ARIA widgets, content-editable regions) and tags
 each one with a ref (`data-luno-ref="e12"`). Refs keep working until the page
 navigates, and later reads keep the numbering going rather than reusing refs.
 
+Since extension 1.3.0, reading also covers **open shadow roots and same-site iframes**: their elements get refs like any other (with `inside: "shadow"` or `"frame"`), clicks land at the right point, and their text follows the page's. `agent.snapshot` also adds the text of other sites' iframes (read only). On pages Chrome keeps extensions out of (its own pages, the Chrome Web Store), opening, reading and acting fail with `unsupported_page` and a plain message, never Chrome's raw error.
+
 ```json
 { "ref": "e4", "role": "textbox", "label": "Email", "value": "ada@example.com", "required": true }
 { "ref": "e5", "role": "textbox", "label": "Password", "type": "password", "secret": true }

@@ -283,6 +283,8 @@ final class CompanionManager: ObservableObject {
     private(set) var connections: AppConnections!
     /// Chrome through the extension (harnesses pass one on a temporary socket).
     let browserBridge: BrowserBridge
+    /// Settings → Browser → "Run self test" (12G part 6); kept so results stay while Settings is open.
+    private(set) lazy var browserSelfTest = BrowserSelfTest(bridge: browserBridge)
     /// CPU, memory and browser action times against the budget (the debug panel).
     lazy var performance: PerformanceMonitor = {
         let monitor = PerformanceMonitor()

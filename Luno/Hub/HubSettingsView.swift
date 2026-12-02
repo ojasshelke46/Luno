@@ -15,7 +15,7 @@ import SwiftUI
 enum HubSettingsSection: String, CaseIterable, Identifiable {
     case account, usage, general, language, invite
     case voice, microphone, dictation, shortcuts, cursor, apps, computer, brain, memory, privacy
-    case integrations, routines, lessons
+    case integrations, browser, routines, lessons
 
     var id: String { rawValue }
 
@@ -37,6 +37,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .memory: "Memory"
         case .privacy: "Privacy"
         case .integrations: "Integrations"
+        case .browser: "Browser"
         case .routines: "Routines"
         case .lessons: "Lessons"
         }
@@ -60,6 +61,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
         case .memory: "brain.head.profile"
         case .privacy: "eye.slash"
         case .integrations: "link"
+        case .browser: "globe"
         case .routines: "alarm"
         case .lessons: "graduationcap"
         }
@@ -68,7 +70,7 @@ enum HubSettingsSection: String, CaseIterable, Identifiable {
     static let groups: [(String, [HubSettingsSection])] = [
         ("Account", [.account, .usage, .general, .language, .invite]),
         ("Luno", [.voice, .microphone, .dictation, .shortcuts, .cursor, .apps, .computer, .brain, .memory, .privacy]),
-        ("Work", [.integrations, .routines, .lessons]),
+        ("Work", [.integrations, .browser, .routines, .lessons]),
     ]
 
     /// SettingsTab (old window, luno:// links) → hub section.
@@ -171,6 +173,7 @@ struct HubSettingsView: View {
             if let memories = manager.memoryStore { MemorySettingsView(memories: memories, chats: manager.chatStore) }
         case .privacy: PrivacySettingsPage(manager: manager)
         case .integrations: ConnectionsSettingsView(connections: manager.connections, browser: manager.browserBridge, browserSetup: manager.browserSetup)
+        case .browser: BrowserSettingsPage(bridge: manager.browserBridge, setup: manager.browserSetup, selfTest: manager.browserSelfTest)
         case .routines: RoutinesSettingsView(manager: manager, routines: manager.routines).frame(minHeight: 420)
         case .lessons: LessonsSettingsPage(manager: manager, library: manager.lessonLibrary)
         }

@@ -6,7 +6,7 @@ enum BrowserExtensionFiles {
   "manifest_version": 3,
   "name": "Luno",
   "description": "Lets Luno's agents work in background tabs: open pages, read, click and type without touching your tab. Passwords are always left to you.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8CNj9XZUHRSrbmDOABXuCg1hkPwPzBlrTlkMRDW96C1CTr8wSDj4tldKC5i217BZcjYCNIcmrIG7V2e6U+u+llIgk7fmQeBwU4cZkMyVLXkCMMbmwYKqGNe7/MBpqzfYB3LLTJuWVqXlB3EuUCAxXiaed5HyHTg6wa3KR7OKg8IkOo5vrRaM6Z+hHo5ADO2uWms/+RjtwnA8Suoq5QZtbnnZDlq+IUqBbUxAkg5WlUlHQ3OrHcmHjbB4SUu1TRe1mgIFAG0hUo7Lzb+pIkEzaNLKJp2o6qeAt9TNRpI38hjjzkAeWEXd3bJF0yC/vWIEigtGjFE5d9Pa4ealvtS0sQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -252,6 +252,9 @@ connect();
 // Passwords are always left to the user: typing into a password, one-time
 // code or card security field returns error "password_field", and page text
 // never includes what such a field contains.
+//
+// Open shadow roots and same-site iframes are read too: their elements get
+// refs like any other, and their text is added after the page's.
 
 export function lunoPage(action, args) {
   args = args || {};
@@ -265,9 +268,30 @@ export function lunoPage(action, args) {
   const SECRET_HINT = /pass(word|code|phrase)?|pwd|passwd|\bpin\b|otp|one.?time|verification.?code|cvv|cvc|csc|security.?code/i;
 
   const clean = (value, limit = 120) => (value || "").replace(/\s+/g, " ").trim().slice(0, limit);
+  // Elements in an iframe come from another realm: compare tag names, not classes.
+  const tagIs = (element, ...tags) => !!element && tags.includes(element.tagName);
+
+  /** The document, then every open shadow root and same-site iframe document inside it. */
+  function roots() {
+    const found = [];
+    const visit = (root, depth) => {
+      if (!root || depth > 6) return;
+      found.push(root);
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) visit(element.shadowRoot, depth + 1);
+        if (tagIs(element, "IFRAME", "FRAME")) {
+          let inner = null;
+          try { inner = element.contentDocument; } catch { inner = null; }  // another site's frame
+          if (inner && inner.documentElement) visit(inner, depth + 1);
+        }
+      }
+    };
+    visit(document, 0);
+    return found;
+  }
 
   function isSecret(element) {
-    if (!(element instanceof HTMLInputElement)) return false;
+    if (!tagIs(element, "INPUT")) return false;
     const type = (element.type || "text").toLowerCase();
     if (type === "password") return true;
     if (/password|one-time-code|cc-csc/i.test(element.autocomplete || "")) return true;
@@ -279,7 +303,8 @@ export function lunoPage(action, args) {
   function labelFor(element) {
     const labelled = element.getAttribute("aria-labelledby");
     if (labelled) {
-      const text = labelled.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ");
+      const scope = element.getRootNode && element.getRootNode().getElementById ? element.getRootNode() : element.ownerDocument;
+      const text = labelled.split(/\s+/).map((id) => scope.getElementById(id)?.innerText || "").join(" ");
       if (clean(text)) return clean(text);
     }
     if (element.getAttribute("aria-label")) return clean(element.getAttribute("aria-label"));
@@ -308,12 +333,17 @@ export function lunoPage(action, args) {
   function visible(element) {
     const rect = element.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
-    const style = getComputedStyle(element);
+    const style = (element.ownerDocument.defaultView || window).getComputedStyle(element);
     return style.visibility !== "hidden" && style.display !== "none" && !element.closest("[aria-hidden=true]");
   }
 
   function find(ref) {
-    return typeof ref === "string" && /^e\d+$/.test(ref) ? document.querySelector(`[data-luno-ref="${ref}"]`) : null;
+    if (typeof ref !== "string" || !/^e\d+$/.test(ref)) return null;
+    for (const root of roots()) {
+      const element = root.querySelector(`[data-luno-ref="${ref}"]`);
+      if (element) return element;
+    }
+    return null;
   }
 
   function missing(ref) {
@@ -326,20 +356,20 @@ export function lunoPage(action, args) {
 
   function describe(element) {
     const item = { ref: element.dataset.lunoRef, role: roleOf(element), label: labelFor(element) };
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
+    if (tagIs(element, "INPUT", "TEXTAREA", "SELECT")) {
       if (element.type && !["text", "textarea", "select-one"].includes(element.type)) item.type = element.type;
       if (isSecret(element)) item.secret = true;
       else if (element.type === "checkbox" || element.type === "radio") item.checked = element.checked;
       else if (element.value) item.value = clean(element.value, 200);
       if (element.required) item.required = true;
       if (element.disabled) item.disabled = true;
-      if (element instanceof HTMLSelectElement) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
+      if (tagIs(element, "SELECT")) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
     }
     if (element.isContentEditable) {
       const typed = clean(element.innerText, 400);
       if (typed) item.value = typed;
     }
-    if (element instanceof HTMLAnchorElement && element.href) item.href = element.href.slice(0, 300);
+    if (tagIs(element, "A") && element.href) item.href = element.href.slice(0, 300);
     return item;
   }
 
@@ -348,34 +378,50 @@ export function lunoPage(action, args) {
     element.focus();
     if (element.isContentEditable) {
       if (clear) element.textContent = "";
-      document.execCommand("insertText", false, text);
+      element.ownerDocument.execCommand("insertText", false, text);
       return;
     }
-    if (element instanceof HTMLSelectElement) {
+    if (tagIs(element, "SELECT")) {
       const option = Array.from(element.options).find((candidate) => clean(candidate.text).toLowerCase() === clean(text).toLowerCase() || candidate.value === text);
       if (option) element.value = option.value;
     } else {
-      const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      // The element's own realm's setter (an iframe has its own HTMLInputElement).
+      const view = element.ownerDocument.defaultView || window;
+      const prototype = tagIs(element, "TEXTAREA") ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
       setter.call(element, (clear === false ? element.value : "") + text);
     }
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   }
 
   if (action === "read") {
     let counter = Number(document.documentElement.dataset.lunoRefCounter || 0);
     const elements = [];
-    for (const element of document.querySelectorAll(INTERACTIVE)) {
-      if (!visible(element)) continue;
-      if (!element.dataset.lunoRef) element.dataset.lunoRef = `e${++counter}`;
-      elements.push(describe(element));
-      if (elements.length >= 400) break;
+    const allRoots = roots();
+    collect: for (const root of allRoots) {
+      for (const element of root.querySelectorAll(INTERACTIVE)) {
+        if (!visible(element)) continue;
+        if (!element.dataset.lunoRef) element.dataset.lunoRef = `e${++counter}`;
+        const item = describe(element);
+        if (root !== document) item.inside = root.host ? "shadow" : "frame";
+        elements.push(item);
+        if (elements.length >= 400) break collect;
+      }
     }
     document.documentElement.dataset.lunoRefCounter = String(counter);
     const maxChars = Math.min(Math.max(Number(args.maxChars) || 20000, 1000), 60000);
     // innerText never contains what's typed into inputs, so passwords can't leak through it.
-    const text = (document.body ? document.body.innerText : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    let text = (document.body ? document.body.innerText : "");
+    for (const root of allRoots) {
+      if (root === document) continue;
+      // A frame's body, or a shadow root's top-level elements (innerText per element: never input values).
+      const parts = root.body ? [root.body.innerText]
+        : Array.from(root.children || []).filter((child) => !tagIs(child, "STYLE", "SCRIPT", "TEMPLATE", "LINK")).map((child) => child.innerText || "");
+      const extra = parts.join("\n").trim();
+      if (extra && !text.includes(extra)) text += "\n" + extra;
+    }
+    text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     return { url: location.href, title: document.title, text: text.slice(0, maxChars), truncated: text.length > maxChars, elements };
   }
 
@@ -398,7 +444,7 @@ export function lunoPage(action, args) {
     const filled = [];
     for (const field of fields) {
       const element = find(field.ref);
-      if (element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio")) {
+      if (tagIs(element, "INPUT") && (element.type === "checkbox" || element.type === "radio")) {
         const wanted = field.value === true || /^(true|yes|on|checked)$/i.test(String(field.value));
         if (element.checked !== wanted) element.click();
       } else {
@@ -439,7 +485,8 @@ export function lunoPage(action, args) {
     if (isSecret(element)) return secretRefusal(element);
     setValue(element, String(args.text ?? ""), args.clear !== false);
     if (args.submit) {
-      element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      const view = element.ownerDocument.defaultView || window;
+      element.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, composed: true }));
       if (element.form) element.form.requestSubmit ? element.form.requestSubmit() : element.form.submit();
     }
     return { typed: labelFor(element) };
@@ -476,6 +523,20 @@ let workspaceWindowId = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const failure = (code, message) => Object.assign(new Error(message), { code });
+// Chrome keeps extensions off its own pages and the Web Store; its errors say so in its own words.
+const OFF_LIMITS = /cannot be scripted|extensions gallery|cannot access (a |contents of )?(chrome|edge|about|devtools|chrome-extension)|cannot attach to this target|chrome:\/\/|chromewebstore|webstore/i;
+const OFF_LIMITS_MESSAGE = "Chrome doesn't let extensions work on this page (Chrome's own pages and the Chrome Web Store are off limits). Open another page, or do this step yourself.";
+function friendly(error) {
+  return OFF_LIMITS.test(String(error?.message ?? error)) ? failure("unsupported_page", OFF_LIMITS_MESSAGE) : error;
+}
+/** Navigates through DevTools; Chrome answers "Not allowed" for the Web Store and its own pages. */
+async function navigateTab(tabId, href) {
+  try {
+    await cdp(tabId, "Page.navigate", { url: href });
+  } catch (error) {
+    throw /not allowed/i.test(String(error?.message ?? error)) ? failure("unsupported_page", OFF_LIMITS_MESSAGE) : friendly(error);
+  }
+}
 
 async function cdp(tabId, method, params = {}) {
   return chrome.debugger.sendCommand({ tabId }, method, params);
@@ -498,7 +559,9 @@ async function attach(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
   } catch (error) {
-    if (!String(error.message).includes("Already attached")) throw failure("debugger", error.message);
+    if (String(error.message).includes("Already attached")) { /* ours or DevTools': carry on */ }
+    else if (OFF_LIMITS.test(String(error.message))) throw friendly(error);
+    else throw failure("debugger", error.message);
   }
   attached.add(tabId);
   await cdp(tabId, "Page.enable").catch(() => {});
@@ -561,7 +624,7 @@ function loaded(tabId, timeoutMs = 20000) {
 }
 
 async function inPage(tabId, func, args = []) {
-  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args }).catch((error) => { throw friendly(error); });
   return result?.result;
 }
 
@@ -591,34 +654,112 @@ function ghostInPage(command, x, y, color, label) {
 
 /** Interactive elements (from page-actions' refs) with their boxes, in CSS pixels of the viewport. */
 function rectsInPage(refs) {
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
   const boxes = {};
   for (const ref of refs) {
-    const element = document.querySelector(`[data-luno-ref="${ref}"]`);
-    if (!element) continue;
+    const found = locate(ref);
+    if (!found) continue;
+    const { element, dx, dy } = found;
     const rect = element.getBoundingClientRect();
-    boxes[ref] = [rect.left, rect.top, rect.width, rect.height, document.activeElement === element || element.contains(document.activeElement)];
+    const active = element.ownerDocument.activeElement;
+    boxes[ref] = [rect.left + dx, rect.top + dy, rect.width, rect.height, active === element || element.contains(active)];
   }
   return { boxes, viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1] };
 }
 
 function revealInPage(ref, focus) {
-  const element = document.querySelector(`[data-luno-ref="${ref}"]`);
-  if (!element) return null;
-  element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  if (focus) element.focus();
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
+  const before = locate(ref);
+  if (!before) return null;
+  before.element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  // An iframe scrolls inside itself: bring the frame into view too.
+  const frame = before.element.ownerDocument.defaultView?.frameElement;
+  if (frame) frame.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (focus) before.element.focus();
+  const { element, dx, dy } = locate(ref);
   const rect = element.getBoundingClientRect();
-  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  return [rect.left + dx + rect.width / 2, rect.top + dy + rect.height / 2];
 }
 
 function selectAllInPage(ref) {
-  const element = ref ? document.querySelector(`[data-luno-ref="${ref}"]`) : document.activeElement;
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
+  const element = ref ? locate(ref)?.element : document.activeElement;
   if (!element) return false;
   element.focus();
   if (element.select) { element.select(); return true; }
   if (element.isContentEditable) {
-    const range = document.createRange();
+    const range = element.ownerDocument.createRange();
     range.selectNodeContents(element);
-    const selection = getSelection();
+    const selection = (element.ownerDocument.defaultView || window).getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
     return true;
@@ -692,7 +833,7 @@ export const agentCommands = {
       await attach(tab.id);
       // The user said to work in their tab (a session rule): searches go there too.
       if (navigate && parsed) {
-        await cdp(tab.id, "Page.navigate", { url: parsed.href });
+        await navigateTab(tab.id, parsed.href);
         await sleep(300);
       }
     } else {
@@ -719,7 +860,7 @@ export const agentCommands = {
         await chrome.tabGroups.update(groupId, { color: GROUP_COLORS[kind] ?? "grey", title: String(title).slice(0, 28), collapsed: false });
       }
       await attach(tab.id);
-      await cdp(tab.id, "Page.navigate", { url: parsed.href });
+      await navigateTab(tab.id, parsed.href);
       await sleep(300);
     }
     await loaded(tab.id);
@@ -794,7 +935,7 @@ export const agentCommands = {
     try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
     if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
     await attach(tabId);
-    await cdp(tabId, "Page.navigate", { url: parsed.href });
+    await navigateTab(tabId, parsed.href);
     await sleep(300);
     await loaded(tabId);
     const tab = await chrome.tabs.get(tabId);
@@ -805,9 +946,17 @@ export const agentCommands = {
   async "agent.snapshot"({ taskId, tabId, screenshot = false, maxChars = 12000 }) {
     const tab = await ownedTab(tabId, taskId);
     await attach(tabId);
-    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["read", { maxChars }] });
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["read", { maxChars }] })
+      .catch((error) => { throw friendly(error); });
     const page = injection?.result ?? {};
     if (page.error) throw failure(page.error.code, page.error.message);
+    // Another site's iframe can't be read from the page itself: each frame reads its own text.
+    const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (document.body ? document.body.innerText : "").slice(0, 4000) })
+      .catch(() => []);
+    for (const frame of frames) {
+      const frameText = String(frame?.result ?? "").trim();
+      if (frame?.frameId !== 0 && frameText && !String(page.text ?? "").includes(frameText)) page.text = `${page.text ?? ""}\n${frameText}`;
+    }
     const layout = await inPage(tabId, rectsInPage, [(page.elements ?? []).map((element) => element.ref)]);
     const elements = (page.elements ?? []).map((element) => {
       const box = layout?.boxes?.[element.ref];

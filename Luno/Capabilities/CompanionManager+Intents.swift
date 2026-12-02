@@ -20,7 +20,8 @@ extension CompanionManager {
             guard browser != nil else { return }
             Task { await self?.tabRegistry.refresh() }
         }.store(in: &settingsCancellables)
-        capabilities.sources.browserName = { [weak self] in self?.browserBridge.browserDisplayName }
+        // A real, answering connection (12G part 6): an open socket to a frozen Chrome doesn't count.
+        capabilities.sources.browserName = { [weak self] in self?.browserBridge.isAlive == true ? self?.browserBridge.browserDisplayName : nil }
         capabilities.sources.tabCount = { [weak self] in
             self?.refreshTabCountIfStale()
             return self?.cachedTabCount

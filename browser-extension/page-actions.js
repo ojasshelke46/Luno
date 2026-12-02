@@ -13,6 +13,9 @@
 // Passwords are always left to the user: typing into a password, one-time
 // code or card security field returns error "password_field", and page text
 // never includes what such a field contains.
+//
+// Open shadow roots and same-site iframes are read too: their elements get
+// refs like any other, and their text is added after the page's.
 
 export function lunoPage(action, args) {
   args = args || {};
@@ -26,9 +29,30 @@ export function lunoPage(action, args) {
   const SECRET_HINT = /pass(word|code|phrase)?|pwd|passwd|\bpin\b|otp|one.?time|verification.?code|cvv|cvc|csc|security.?code/i;
 
   const clean = (value, limit = 120) => (value || "").replace(/\s+/g, " ").trim().slice(0, limit);
+  // Elements in an iframe come from another realm: compare tag names, not classes.
+  const tagIs = (element, ...tags) => !!element && tags.includes(element.tagName);
+
+  /** The document, then every open shadow root and same-site iframe document inside it. */
+  function roots() {
+    const found = [];
+    const visit = (root, depth) => {
+      if (!root || depth > 6) return;
+      found.push(root);
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) visit(element.shadowRoot, depth + 1);
+        if (tagIs(element, "IFRAME", "FRAME")) {
+          let inner = null;
+          try { inner = element.contentDocument; } catch { inner = null; }  // another site's frame
+          if (inner && inner.documentElement) visit(inner, depth + 1);
+        }
+      }
+    };
+    visit(document, 0);
+    return found;
+  }
 
   function isSecret(element) {
-    if (!(element instanceof HTMLInputElement)) return false;
+    if (!tagIs(element, "INPUT")) return false;
     const type = (element.type || "text").toLowerCase();
     if (type === "password") return true;
     if (/password|one-time-code|cc-csc/i.test(element.autocomplete || "")) return true;
@@ -40,7 +64,8 @@ export function lunoPage(action, args) {
   function labelFor(element) {
     const labelled = element.getAttribute("aria-labelledby");
     if (labelled) {
-      const text = labelled.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ");
+      const scope = element.getRootNode && element.getRootNode().getElementById ? element.getRootNode() : element.ownerDocument;
+      const text = labelled.split(/\s+/).map((id) => scope.getElementById(id)?.innerText || "").join(" ");
       if (clean(text)) return clean(text);
     }
     if (element.getAttribute("aria-label")) return clean(element.getAttribute("aria-label"));
@@ -69,12 +94,17 @@ export function lunoPage(action, args) {
   function visible(element) {
     const rect = element.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return false;
-    const style = getComputedStyle(element);
+    const style = (element.ownerDocument.defaultView || window).getComputedStyle(element);
     return style.visibility !== "hidden" && style.display !== "none" && !element.closest("[aria-hidden=true]");
   }
 
   function find(ref) {
-    return typeof ref === "string" && /^e\d+$/.test(ref) ? document.querySelector(`[data-luno-ref="${ref}"]`) : null;
+    if (typeof ref !== "string" || !/^e\d+$/.test(ref)) return null;
+    for (const root of roots()) {
+      const element = root.querySelector(`[data-luno-ref="${ref}"]`);
+      if (element) return element;
+    }
+    return null;
   }
 
   function missing(ref) {
@@ -87,20 +117,20 @@ export function lunoPage(action, args) {
 
   function describe(element) {
     const item = { ref: element.dataset.lunoRef, role: roleOf(element), label: labelFor(element) };
-    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) {
+    if (tagIs(element, "INPUT", "TEXTAREA", "SELECT")) {
       if (element.type && !["text", "textarea", "select-one"].includes(element.type)) item.type = element.type;
       if (isSecret(element)) item.secret = true;
       else if (element.type === "checkbox" || element.type === "radio") item.checked = element.checked;
       else if (element.value) item.value = clean(element.value, 200);
       if (element.required) item.required = true;
       if (element.disabled) item.disabled = true;
-      if (element instanceof HTMLSelectElement) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
+      if (tagIs(element, "SELECT")) item.options = Array.from(element.options).slice(0, 30).map((option) => clean(option.text, 60));
     }
     if (element.isContentEditable) {
       const typed = clean(element.innerText, 400);
       if (typed) item.value = typed;
     }
-    if (element instanceof HTMLAnchorElement && element.href) item.href = element.href.slice(0, 300);
+    if (tagIs(element, "A") && element.href) item.href = element.href.slice(0, 300);
     return item;
   }
 
@@ -109,34 +139,50 @@ export function lunoPage(action, args) {
     element.focus();
     if (element.isContentEditable) {
       if (clear) element.textContent = "";
-      document.execCommand("insertText", false, text);
+      element.ownerDocument.execCommand("insertText", false, text);
       return;
     }
-    if (element instanceof HTMLSelectElement) {
+    if (tagIs(element, "SELECT")) {
       const option = Array.from(element.options).find((candidate) => clean(candidate.text).toLowerCase() === clean(text).toLowerCase() || candidate.value === text);
       if (option) element.value = option.value;
     } else {
-      const prototype = element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      // The element's own realm's setter (an iframe has its own HTMLInputElement).
+      const view = element.ownerDocument.defaultView || window;
+      const prototype = tagIs(element, "TEXTAREA") ? view.HTMLTextAreaElement.prototype : view.HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(prototype, "value").set;
       setter.call(element, (clear === false ? element.value : "") + text);
     }
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
+    element.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
   }
 
   if (action === "read") {
     let counter = Number(document.documentElement.dataset.lunoRefCounter || 0);
     const elements = [];
-    for (const element of document.querySelectorAll(INTERACTIVE)) {
-      if (!visible(element)) continue;
-      if (!element.dataset.lunoRef) element.dataset.lunoRef = `e${++counter}`;
-      elements.push(describe(element));
-      if (elements.length >= 400) break;
+    const allRoots = roots();
+    collect: for (const root of allRoots) {
+      for (const element of root.querySelectorAll(INTERACTIVE)) {
+        if (!visible(element)) continue;
+        if (!element.dataset.lunoRef) element.dataset.lunoRef = `e${++counter}`;
+        const item = describe(element);
+        if (root !== document) item.inside = root.host ? "shadow" : "frame";
+        elements.push(item);
+        if (elements.length >= 400) break collect;
+      }
     }
     document.documentElement.dataset.lunoRefCounter = String(counter);
     const maxChars = Math.min(Math.max(Number(args.maxChars) || 20000, 1000), 60000);
     // innerText never contains what's typed into inputs, so passwords can't leak through it.
-    const text = (document.body ? document.body.innerText : "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    let text = (document.body ? document.body.innerText : "");
+    for (const root of allRoots) {
+      if (root === document) continue;
+      // A frame's body, or a shadow root's top-level elements (innerText per element: never input values).
+      const parts = root.body ? [root.body.innerText]
+        : Array.from(root.children || []).filter((child) => !tagIs(child, "STYLE", "SCRIPT", "TEMPLATE", "LINK")).map((child) => child.innerText || "");
+      const extra = parts.join("\n").trim();
+      if (extra && !text.includes(extra)) text += "\n" + extra;
+    }
+    text = text.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     return { url: location.href, title: document.title, text: text.slice(0, maxChars), truncated: text.length > maxChars, elements };
   }
 
@@ -159,7 +205,7 @@ export function lunoPage(action, args) {
     const filled = [];
     for (const field of fields) {
       const element = find(field.ref);
-      if (element instanceof HTMLInputElement && (element.type === "checkbox" || element.type === "radio")) {
+      if (tagIs(element, "INPUT") && (element.type === "checkbox" || element.type === "radio")) {
         const wanted = field.value === true || /^(true|yes|on|checked)$/i.test(String(field.value));
         if (element.checked !== wanted) element.click();
       } else {
@@ -200,7 +246,8 @@ export function lunoPage(action, args) {
     if (isSecret(element)) return secretRefusal(element);
     setValue(element, String(args.text ?? ""), args.clear !== false);
     if (args.submit) {
-      element.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true }));
+      const view = element.ownerDocument.defaultView || window;
+      element.dispatchEvent(new view.KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, bubbles: true, composed: true }));
       if (element.form) element.form.requestSubmit ? element.form.requestSubmit() : element.form.submit();
     }
     return { typed: labelFor(element) };

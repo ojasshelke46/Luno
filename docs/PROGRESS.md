@@ -968,6 +968,25 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - `OverlayTests` 90/90, with new tests for levels, placement, docking, the card limit and the front gate.
   - `scripts/test-overlays.sh` 17/17.
 
+### Prompt 12G part 6: Settings → Browser and the self test (2026-12-03)
+
+- **Settings → Browser** (`Luno/Hub/BrowserSettingsPage.swift`) shows, live every 5 s while open:
+  - the extension version;
+  - the connection;
+  - the last real ping;
+  - Luno's agent tabs;
+  - how often Chrome came back by itself.
+- **"Run self test"** (`Luno/BrowserSelfTest.swift`) runs the browser matrix in the user's Chrome through the same `BrowserTabSurface` that tasks use, on Luno's own pages served on 127.0.0.1. It sends nothing: the form is Luno's own, WhatsApp Web is only checked (never a second tab next to the user's), and every tab it opens is closed.
+- **Fixed what the matrix found** (extension 1.3.0):
+  - **Shadow DOM and same-site iframes** are now read and clicked: refs, boxes offset by the frame, each realm's value setter. Other sites' iframes add their text.
+  - **The Chrome Web Store** returned Chrome's raw `{"code":-32000,"message":"Not allowed"}`; it and Chrome's own pages now get a plain `unsupported_page` message.
+  - **A frozen Chrome** (socket open, port dead) counted as connected. A quiet connection now gets a real 2 s ping, two misses make `BrowserBridge.isAlive` false, and the capability registry uses `isAlive`.
+- **Checks:**
+  - `scripts/test-browser-selftest.sh`: a throwaway headless Chrome for Testing; all 10 matrix rows pass, tabs are closed, a Chrome restart is seen reconnecting (0.5 s), and a frozen Chrome is flagged and recovers.
+  - `test-browser.sh` and `test-browser-engine.sh` still pass.
+  - With `LUNO_SELFTEST_INTERNET=1`, Google shows headless Chrome a CAPTCHA, so that row needs the user's Chrome.
+- **Not simulated:** Mac sleep/wake and a 5-minute idle extension. Settings → Browser records each reconnect when it happens.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

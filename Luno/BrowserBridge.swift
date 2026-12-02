@@ -32,9 +32,26 @@ final class BrowserBridge: ObservableObject {
     @Published private(set) var extensionVersion: String?
 
     var isConnected: Bool { connectedBrowser != nil }
+    /// False after two real pings went unanswered on a connection that went quiet (Chrome
+    /// frozen, the port dead behind a live socket). Anything from the extension sets it back.
+    @Published private(set) var isResponsive = true
+    /// Connected and answering: what "Chrome is available" means to the rest of Luno.
+    var isAlive: Bool { isConnected && isResponsive }
+    /// A connection quiet this long gets a ping (the extension's heartbeat is every 20 s).
+    var livenessSilence: TimeInterval = 30
+    var livenessInterval: Duration = .seconds(15)
+    private var livenessTask: Task<Void, Never>?
+    private var missedPings = 0
     /// When the extension last answered a ping or sent its heartbeat.
     @Published private(set) var lastHeard: Date?
     @Published private(set) var lastPingMilliseconds: Int?
+    /// When the current connection began.
+    @Published private(set) var connectedSince: Date?
+    /// Times the extension came back by itself after a drop (Chrome restarted, the Mac slept,
+    /// the service worker was idle), with how long it was gone. Settings → Browser shows them.
+    struct Reconnect: Equatable, Sendable { let at: Date; let secondsAway: Double }
+    @Published private(set) var reconnects: [Reconnect] = []
+    private var droppedAt: Date?
     /// The last 60 commands and how long each took (ms), for the performance budget (< 800 ms each).
     private(set) var recentCommandTimes: [(command: String, milliseconds: Int)] = []
 
@@ -89,9 +106,38 @@ final class BrowserBridge: ObservableObject {
             },
             onDisconnect: { [weak self] in MainActor.assumeIsolated { self?.disconnected() } }
         )
+        livenessTask?.cancel()
+        livenessTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let interval = self?.livenessInterval else { return }
+                try? await Task.sleep(for: interval)
+                await self?.checkLiveness()
+            }
+        }
+    }
+
+    /// 12G part 6: "connected" must mean a live port, so a quiet connection gets a real 2 s ping.
+    private func checkLiveness() async {
+        guard isConnected, let lastHeard, Date().timeIntervalSince(lastHeard) > livenessSilence else { return }
+        if await ping() { return }
+        missedPings += 1
+        if missedPings >= 2, isResponsive {
+            isResponsive = false
+            LunoLog.note(LunoLog.browser, "browser", "Chrome's port is open but the extension isn't answering (2 pings missed)")
+        }
+    }
+
+    private func heardFromExtension() {
+        lastHeard = Date()
+        missedPings = 0
+        if !isResponsive {
+            isResponsive = true
+            LunoLog.note(LunoLog.browser, "browser", "the extension is answering again")
+        }
     }
 
     func stop() {
+        livenessTask?.cancel()
         server.stop()
         disconnected()
     }
@@ -107,7 +153,7 @@ final class BrowserBridge: ObservableObject {
         guard isConnected, (try? await send("ping", timeout: timeout, waitsForReconnect: false)) != nil else { return false }
         let elapsed = ContinuousClock.now - started
         lastPingMilliseconds = Int(elapsed.components.seconds * 1000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
-        lastHeard = Date()
+        heardFromExtension()
         return true
     }
 
@@ -170,13 +216,20 @@ final class BrowserBridge: ObservableObject {
         case "hello":
             connectedBrowser = message["browser"] as? String ?? "Chrome"
             extensionVersion = message["version"] as? String
-            lastHeard = Date()
+            heardFromExtension()
+            connectedSince = Date()
+            if let droppedAt {
+                reconnects.append(Reconnect(at: Date(), secondsAway: Date().timeIntervalSince(droppedAt)))
+                if reconnects.count > 20 { reconnects.removeFirst(reconnects.count - 20) }
+                self.droppedAt = nil
+            }
             Self.logger.info("🌐 browser connected · extension \(self.extensionVersion ?? "?", privacy: .public)")
             LunoLog.note(LunoLog.browser, "browser", "extension connected · \(connectedBrowser ?? "?") \(extensionVersion ?? "?")")
         case "heartbeat":
-            lastHeard = Date()
+            heardFromExtension()
         case "response":
             guard let id = message["id"] as? Int else { return }
+            heardFromExtension()
             if message["ok"] as? Bool == true {
                 resolve(id, .success(Reply(object: message["result"] as? [String: Any] ?? [:])))
             } else {
@@ -197,8 +250,12 @@ final class BrowserBridge: ObservableObject {
             Self.logger.info("🌐 browser disconnected")
             LunoLog.note(LunoLog.browser, "browser", "extension disconnected")
         }
+        if connectedBrowser != nil { droppedAt = Date() }
         connectedBrowser = nil
         extensionVersion = nil
+        connectedSince = nil
+        missedPings = 0
+        isResponsive = true
         for id in Array(pending.keys) {
             resolve(id, .failure(BrowserError(code: "disconnected", message: "Chrome disconnected from Luno.")))
         }

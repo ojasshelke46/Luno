@@ -552,7 +552,10 @@ applies the migrations to a throwaway local Postgres and runs
 | `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you pulse, notice, Focus dot, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
-| `Luno/BrowserBridge.swift` | ~185 | App-side socket server and `send(command, params)` with ids and timeouts. |
+| `Luno/BrowserBridge.swift` | ~330 | App-side socket server and `send(command, params)` with ids and timeouts. A quiet connection gets a real 2 s ping; two misses make `isAlive` false until the extension speaks (12G part 6). Records reconnects. |
+| `Luno/BrowserSelfTest.swift` | ~330 | 12G part 6: Settings → Browser → "Run self test": the browser matrix in the user's Chrome through `BrowserTabSurface`, on Luno's own pages served on 127.0.0.1 (`SelfTestPageServer`). It sends nothing and closes its tabs. |
+| `Luno/Hub/BrowserSettingsPage.swift` | ~150 | Settings → Browser: extension version, connection, live ping, Luno's agent tabs, reconnects, and the self test's pass/fail rows. |
+| `scripts/test-browser-selftest.sh` (`scripts/browser-engine-e2e/SelfTestHarness.swift`) | | The self test in a throwaway headless Chrome for Testing (never the user's Chrome), a Chrome restart, and a frozen Chrome flagged as not answering. `LUNO_SELFTEST_INTERNET=1` adds Google, WhatsApp Web and the Web Store. |
 | `Luno/BrowserExtensionSetup.swift` | ~85 | Writes the bundled extension and the Chrome/Chromium host manifests. |
 | `Luno/BrowserExtensionFiles.swift` | generated | The extension's files, embedded by `scripts/embed-browser-extension.py` (`--check` verifies). |
 | `browser-extension/` | ~350 | MV3 extension: `background.js` (commands), `page-actions.js` (read/click/type/fill, password refusal), `test/`. |

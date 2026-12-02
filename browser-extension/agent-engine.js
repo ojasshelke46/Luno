@@ -25,6 +25,20 @@ let workspaceWindowId = null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const failure = (code, message) => Object.assign(new Error(message), { code });
+// Chrome keeps extensions off its own pages and the Web Store; its errors say so in its own words.
+const OFF_LIMITS = /cannot be scripted|extensions gallery|cannot access (a |contents of )?(chrome|edge|about|devtools|chrome-extension)|cannot attach to this target|chrome:\/\/|chromewebstore|webstore/i;
+const OFF_LIMITS_MESSAGE = "Chrome doesn't let extensions work on this page (Chrome's own pages and the Chrome Web Store are off limits). Open another page, or do this step yourself.";
+function friendly(error) {
+  return OFF_LIMITS.test(String(error?.message ?? error)) ? failure("unsupported_page", OFF_LIMITS_MESSAGE) : error;
+}
+/** Navigates through DevTools; Chrome answers "Not allowed" for the Web Store and its own pages. */
+async function navigateTab(tabId, href) {
+  try {
+    await cdp(tabId, "Page.navigate", { url: href });
+  } catch (error) {
+    throw /not allowed/i.test(String(error?.message ?? error)) ? failure("unsupported_page", OFF_LIMITS_MESSAGE) : friendly(error);
+  }
+}
 
 async function cdp(tabId, method, params = {}) {
   return chrome.debugger.sendCommand({ tabId }, method, params);
@@ -47,7 +61,9 @@ async function attach(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, "1.3");
   } catch (error) {
-    if (!String(error.message).includes("Already attached")) throw failure("debugger", error.message);
+    if (String(error.message).includes("Already attached")) { /* ours or DevTools': carry on */ }
+    else if (OFF_LIMITS.test(String(error.message))) throw friendly(error);
+    else throw failure("debugger", error.message);
   }
   attached.add(tabId);
   await cdp(tabId, "Page.enable").catch(() => {});
@@ -110,7 +126,7 @@ function loaded(tabId, timeoutMs = 20000) {
 }
 
 async function inPage(tabId, func, args = []) {
-  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args });
+  const [result] = await chrome.scripting.executeScript({ target: { tabId }, func, args }).catch((error) => { throw friendly(error); });
   return result?.result;
 }
 
@@ -140,34 +156,112 @@ function ghostInPage(command, x, y, color, label) {
 
 /** Interactive elements (from page-actions' refs) with their boxes, in CSS pixels of the viewport. */
 function rectsInPage(refs) {
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
   const boxes = {};
   for (const ref of refs) {
-    const element = document.querySelector(`[data-luno-ref="${ref}"]`);
-    if (!element) continue;
+    const found = locate(ref);
+    if (!found) continue;
+    const { element, dx, dy } = found;
     const rect = element.getBoundingClientRect();
-    boxes[ref] = [rect.left, rect.top, rect.width, rect.height, document.activeElement === element || element.contains(document.activeElement)];
+    const active = element.ownerDocument.activeElement;
+    boxes[ref] = [rect.left + dx, rect.top + dy, rect.width, rect.height, active === element || element.contains(active)];
   }
   return { boxes, viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio || 1] };
 }
 
 function revealInPage(ref, focus) {
-  const element = document.querySelector(`[data-luno-ref="${ref}"]`);
-  if (!element) return null;
-  element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-  if (focus) element.focus();
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
+  const before = locate(ref);
+  if (!before) return null;
+  before.element.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  // An iframe scrolls inside itself: bring the frame into view too.
+  const frame = before.element.ownerDocument.defaultView?.frameElement;
+  if (frame) frame.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  if (focus) before.element.focus();
+  const { element, dx, dy } = locate(ref);
   const rect = element.getBoundingClientRect();
-  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+  return [rect.left + dx + rect.width / 2, rect.top + dy + rect.height / 2];
 }
 
 function selectAllInPage(ref) {
-  const element = ref ? document.querySelector(`[data-luno-ref="${ref}"]`) : document.activeElement;
+  // Self-contained (Chrome serializes this function): the ref anywhere in the page, its open
+  // shadow roots or same-site iframes, and the offset of the frames it's in.
+  const locate = (wanted) => {
+    const search = (root, depth) => {
+      const hit = root.querySelector(`[data-luno-ref="${wanted}"]`);
+      if (hit) return hit;
+      if (depth > 6) return null;
+      for (const element of root.querySelectorAll("*")) {
+        let inner = element.shadowRoot;
+        if (!inner && (element.tagName === "IFRAME" || element.tagName === "FRAME")) { try { inner = element.contentDocument; } catch { inner = null; } }
+        const found = inner ? search(inner, depth + 1) : null;
+        if (found) return found;
+      }
+      return null;
+    };
+    const element = search(document, 0);
+    if (!element) return null;
+    let dx = 0, dy = 0;
+    for (let frame = element.ownerDocument.defaultView?.frameElement; frame; frame = frame.ownerDocument.defaultView?.frameElement) {
+      const box = frame.getBoundingClientRect();
+      dx += box.left + frame.clientLeft; dy += box.top + frame.clientTop;
+    }
+    return { element, dx, dy };
+  };
+  const element = ref ? locate(ref)?.element : document.activeElement;
   if (!element) return false;
   element.focus();
   if (element.select) { element.select(); return true; }
   if (element.isContentEditable) {
-    const range = document.createRange();
+    const range = element.ownerDocument.createRange();
     range.selectNodeContents(element);
-    const selection = getSelection();
+    const selection = (element.ownerDocument.defaultView || window).getSelection();
     selection.removeAllRanges();
     selection.addRange(range);
     return true;
@@ -241,7 +335,7 @@ export const agentCommands = {
       await attach(tab.id);
       // The user said to work in their tab (a session rule): searches go there too.
       if (navigate && parsed) {
-        await cdp(tab.id, "Page.navigate", { url: parsed.href });
+        await navigateTab(tab.id, parsed.href);
         await sleep(300);
       }
     } else {
@@ -268,7 +362,7 @@ export const agentCommands = {
         await chrome.tabGroups.update(groupId, { color: GROUP_COLORS[kind] ?? "grey", title: String(title).slice(0, 28), collapsed: false });
       }
       await attach(tab.id);
-      await cdp(tab.id, "Page.navigate", { url: parsed.href });
+      await navigateTab(tab.id, parsed.href);
       await sleep(300);
     }
     await loaded(tab.id);
@@ -343,7 +437,7 @@ export const agentCommands = {
     try { parsed = new URL(url); } catch { throw failure("invalid_url", "Not a valid URL"); }
     if (!["http:", "https:"].includes(parsed.protocol)) throw failure("invalid_url", "Only http and https pages can be opened.");
     await attach(tabId);
-    await cdp(tabId, "Page.navigate", { url: parsed.href });
+    await navigateTab(tabId, parsed.href);
     await sleep(300);
     await loaded(tabId);
     const tab = await chrome.tabs.get(tabId);
@@ -354,9 +448,17 @@ export const agentCommands = {
   async "agent.snapshot"({ taskId, tabId, screenshot = false, maxChars = 12000 }) {
     const tab = await ownedTab(tabId, taskId);
     await attach(tabId);
-    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["read", { maxChars }] });
+    const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: lunoPage, args: ["read", { maxChars }] })
+      .catch((error) => { throw friendly(error); });
     const page = injection?.result ?? {};
     if (page.error) throw failure(page.error.code, page.error.message);
+    // Another site's iframe can't be read from the page itself: each frame reads its own text.
+    const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (document.body ? document.body.innerText : "").slice(0, 4000) })
+      .catch(() => []);
+    for (const frame of frames) {
+      const frameText = String(frame?.result ?? "").trim();
+      if (frame?.frameId !== 0 && frameText && !String(page.text ?? "").includes(frameText)) page.text = `${page.text ?? ""}\n${frameText}`;
+    }
     const layout = await inPage(tabId, rectsInPage, [(page.elements ?? []).map((element) => element.ref)]);
     const elements = (page.elements ?? []).map((element) => {
       const box = layout?.boxes?.[element.ref];

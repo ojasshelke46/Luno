@@ -365,3 +365,28 @@ Sources:
 - `LunoTests/OverlayTests.swift` (90/90; 5 new layout tests);
 - `scripts/test-overlays.sh` (17/17).
 
+## Prompt 12G part 6: the browser test matrix and Settings → Browser (3 Dec 2026)
+
+Run with `scripts/test-browser-selftest.sh` in a throwaway headless Chrome for Testing. "Before" marks either what the self test caught on the old code (measured) or what the old code did (from reading the code).
+
+| Matrix item | Before | After |
+|---|---|---|
+| Open a URL in a background agent tab | Pass (12E engine test) | Pass; your tab stays in front |
+| Read a page | Pass | Pass (7 elements and the text) |
+| Read the current tab ("summarise this page") | Pass | Pass; on Chrome's own pages, a plain refusal |
+| Click a link and a button by description | Pass | Pass |
+| Fill and submit a form, asking first | Pass (12E) | Pass; the submit needs the confirm card |
+| Two agent tabs at once | Pass | Pass |
+| iframes and shadow DOM | **Fail** (from code: no shadow root or iframe traversal; their buttons were invisible to agents) | Pass: read and clicked inside both |
+| Pages Chrome keeps extensions out of | **Fail** (measured: the Web Store gave Chrome's raw `{"code":-32000,"message":"Not allowed"}`) | Pass: a plain message for chrome:// and the Web Store |
+| After a Chrome restart | Reconnected, but nothing showed it | Pass: reconnected by itself in 0.5 s, shown in Settings |
+| A frozen Chrome (port dead behind an open socket) | **Reported connected** (from code: the capability check only looked at the socket) | Flagged as not answering after 2 missed 2 s pings; recovers by itself |
+| Google search and read the results | Not tested | Headless Chrome gets a CAPTCHA from Google, so this needs the user's Chrome |
+| WhatsApp Web | Pass (12E engine test, local copy) | Checked without sending; never opens a second WhatsApp tab next to yours |
+| Mac sleep/wake; the extension idle for 5 min | Heartbeat and reconnect since 12H | Not run in the test (can't be simulated); Settings shows each reconnect when it happens |
+| Settings → Browser with live status and a self test | None | Version, connection, last ping, agent tabs, reconnects; "Run self test" with pass/fail rows |
+
+Sources:
+- `scripts/test-browser-selftest.sh`: all 17 checks pass (10 matrix rows, tabs closed, a Chrome restart, a frozen Chrome);
+- `scripts/test-browser.sh` and `scripts/test-browser-engine.sh`: still pass.
+
