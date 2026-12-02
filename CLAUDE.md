@@ -293,8 +293,22 @@ These rules apply to every change, by every agent, in every session.
     the filled box nearest the button) and shows the recipient's name and
     number. The notch `.confirm` card resolves through
     `ComputerTaskRunner.decide`, and a spoken "yes" works too.
-  - **trusted contacts** skip the card only for plain messages, only when
-    both name and number match, and only with the toggle on (off by default).
+  - **trusted contacts** skip the card only for the user's own dictated
+    words, exactly as they are in the box (never words Luno wrote or changed),
+    only when both name and number match, and only with the toggle on (off by
+    default).
+  - **drafts never send** (12I): "draft", "write", "type", "prepare", "don't
+    send" and "abhi mat bhejna" make a draft (`MessageIntent.mode`). The
+    WhatsApp route stops after typing, and in the planner path any step whose
+    verdict is `.send` ends the task.
+  - **spoken approval** is `SpokenApproval.decide`: at most 7 words, all of
+    them yes or filler words. Any no, not, why or told declines; anything else
+    asks again. Never go back to word-bag matching: on 1 Dec a complaint
+    approved a send.
+  - **message text is verbatim**: quotes and text after "send him:" are taken
+    first and never parsed. Placeholder text ("him the message") is never
+    sent. `MessageReadBack` checks the box right before Send, and the planner
+    can't send words that differ from the dictated ones.
   - **injection**: `InjectionGuard` drops instruction-like AX and OCR text
     from what the planner sees, then refuses typing, links or clicks taken
     from that text unless the user's goal names them. Luno warns the user
@@ -583,8 +597,9 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
-| `Luno/Apps/` | | `AppResolver` (installed apps and aliases; app names never become web searches), `MessageSlots` (app, contact and text from speech), `MessagingPreferences` (app → web → ask, Settings → Apps), `ContactMatcher` (Devanagari and fuzzy matching, Contacts). |
-| `scripts/test-messaging.sh` (`scripts/apps-e2e/`) | | 20 message phrasings through the real router, the "Which Rahul?" picker, app opening. |
+| `Luno/Apps/` | | `AppResolver` (installed apps and aliases; app names never become web searches), `MessageSlots` (app, contact, text, draft/send and whose words, from speech), `MessageIntent` (draft vs send, placeholders, "Luno wrote this", `SpokenApproval`, `MessageReadBack`, `SentMessage` for Undo), `MessagingPreferences` (app → web → ask, Settings → Apps), `ContactMatcher` (Devanagari and fuzzy matching, Contacts). |
+| `scripts/test-messaging.sh` (`scripts/apps-e2e/`) | | 20 message phrasings through the real router, the "Which Rahul?" picker, app opening; 12I: 15 drafts, 16 sends, the 1 Dec replay, "Luno wrote this". Phrasings in `LunoTests/MessagePhrasings.swift`. |
+| `scripts/test-message-safety.sh` (`scripts/computer-e2e/MessageSafetyHarness.swift`) | | Fake WhatsApp, real runner and input: drafts never send, cards show exact words, complaints never approve, read-back, planner can't send drafts or changed words. Waits for an idle Mac. |
 | `Luno/Planner/ResponsePlanner.swift` | ~210 | Picks each answer's modalities (voice, draw, point, walkthrough, card, action, agent) from the words, the screen type and the CapabilityRegistry; "no drawing" / "just tell me" / "draw it" override it; shown in the debug panel. |
 | `scripts/test-planner.sh` (`scripts/planner-e2e/`, `tests/planner_eval.json`) | | Planner accuracy on 60 labelled requests; `--baseline` replays the pre-planner choice. |
 | `Luno/BuddyAutoHide.swift` | ~100 | The cursor buddy tucks away after idle seconds or while typing, pops back on mouse movement, never while Luno is busy. |

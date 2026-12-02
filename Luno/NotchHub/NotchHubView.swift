@@ -655,6 +655,10 @@ private struct NotchConfirmContent: View {
                     }
                 }
             }
+            if card.writtenByLuno {
+                // The user asked Luno to write it: say so, so these words are never mistaken for theirs.
+                LunoChip(title: "Luno wrote this", systemImage: "pencil", fill: LunoDS.Colors.lunoYellow)
+            }
             ScrollView {
                 Text(card.text ?? card.detail)
                     .lunoText(.callout).foregroundStyle(palette.text).textSelection(.enabled)

@@ -87,8 +87,15 @@ extension CompanionManager {
             pendingMessageRecipient = nil
             let intent = IntentRouter.classify(transcript)
             if intent == .answer || intent == .message {
-                let text = transcript.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'“”"))
-                return startComputerTask("send \(contact.handle ?? contact.name) \"\(text)\" on \(contact.app)", source: source, chatID: chatID)
+                // The answer is the message, word for word; "…, don't send it" makes it a draft.
+                let (text, held) = MessageIntent.strippingTrailingHold(transcript.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'“”")))
+                guard !MessageIntent.isPlaceholder(text) else {
+                    pendingMessageRecipient = contact
+                    speakWhenFree("Tell me the exact words and I'll type them.")
+                    return true
+                }
+                return startComputerTask(MessageIntent.goal(contact: contact.handle ?? contact.name, text: text, service: contact.app,
+                                                            mode: held ? .draft : .send, source: .dictated), source: source, chatID: chatID)
             }
         }
         let referents = referents(for: chatID)

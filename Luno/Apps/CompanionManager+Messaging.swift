@@ -7,6 +7,11 @@
 //  contact matched in Contacts ("राहुल" = "Rahul"). Only missing pieces are
 //  asked for, one short question at a time.
 //
+//  Prompt 12I bug 2: "draft", "write", "type" and "don't send" only type the
+//  message; the words are the user's own, exactly, unless they asked Luno to
+//  write them; words that only point at an earlier message ("send him the
+//  message") are never sent: Luno asks for the exact words.
+//
 
 import AppKit
 
@@ -18,11 +23,28 @@ extension CompanionManager {
             pendingMessage = nil
             let reply = transcript.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'“”"))
             if pending.contact == nil && pending.phone == nil {
-                let parsed = MessageSlots.parse("message " + reply, knownNames: ContactDirectory.shared.names())
-                pending.contact = parsed?.contact ?? MessageSlots.cleanName(reply)
-                if pending.text == nil { pending.text = parsed?.text }
+                let saysWhatToo = [", ", ": ", " saying ", " that ", " ki ", " कि ", "\"", "“", "'"].contains(where: reply.contains)
+                if pending.text == nil, saysWhatToo {
+                    // "Who and what?": one answer with both ("Rahul, good morning").
+                    let parsed = MessageSlots.parse("message " + reply, knownNames: ContactDirectory.shared.names())
+                    pending.contact = parsed?.contact ?? MessageSlots.cleanName(reply)
+                    pending.text = parsed?.text
+                } else {
+                    // Only "who": the whole name ("Ravi Kishan Paliwal on WhatsApp" → all three words, and the app).
+                    let answer = MessageSlots.recipientAnswer(reply)
+                    pending.contact = answer.contact
+                    if let service = answer.service { pending.service = service }
+                }
             } else {
-                pending.text = reply
+                // "What should I say?": the answer is the message, word for word ("…, don't send it" makes it a draft).
+                let (kept, held) = MessageIntent.strippingTrailingHold(reply)
+                if held { pending.mode = .draft }
+                guard !MessageIntent.isPlaceholder(kept) else {
+                    pendingMessage = pending
+                    speakWhenFree("Tell me the exact words and I'll type them.")
+                    return true
+                }
+                pending.text = kept
             }
             return handleMessage(pending, source: source, chatID: chatID)
         }
@@ -30,7 +52,13 @@ extension CompanionManager {
             openApp(app)
             return true
         }
-        if let slots = MessageSlots.parse(transcript, knownNames: ContactDirectory.shared.names()) {
+        if var slots = MessageSlots.parse(transcript, knownNames: ContactDirectory.shared.names()) {
+            // "send him …": the app the conversation was using with him.
+            if slots.service == nil, let known = referents(for: chatID).contact, known.name == slots.contact,
+               let service = MessageSlots.Service.allCases.first(where: { $0.displayName == known.app }) {
+                slots.service = service
+            }
+            LunoLog.note(LunoLog.router, "router", "message request · \(slots.mode.rawValue) · \(slots.textSource.rawValue) · text \(slots.text == nil ? (slots.textWasPlaceholder ? "points at an earlier message: asking" : "missing") : "given")")
             return handleMessage(slots, source: source, chatID: chatID)
         }
         return false
@@ -83,7 +111,9 @@ extension CompanionManager {
             return true
         case (false, true):
             pendingMessage = slots
-            speakWhenFree("What should I say to \(slots.contact ?? "them")?")
+            // Never fill the words in from older chat: ask for them.
+            speakWhenFree(slots.textWasPlaceholder ? "What exactly should I say to \(slots.contact ?? "them")? I'll use your words as they are."
+                                                   : "What should I say to \(slots.contact ?? "them")?")
             return true
         case (false, false):
             break
@@ -98,7 +128,32 @@ extension CompanionManager {
             speakWhenFree(reason)
             return true
         }
-        LunoLog.note(LunoLog.router, "router", "message via \(plan.appName) (\(plan.engine)) · to \(slots.contact ?? slots.phone ?? "?")")
+        // "Write a polite message saying I'm late": Luno writes the words first; the card will say so.
+        if slots.textSource == .lunoWrote, let instruction = slots.text {
+            Task { [weak self] in
+                guard let self else { return }
+                guard let written = await self.composeMessage(instruction: instruction, to: slots.contact ?? slots.phone ?? "them", service: service) else {
+                    self.speakWhenFree("I couldn't write that message just now. Tell me the exact words and I'll type them.")
+                    var retry = slots
+                    retry.text = nil
+                    retry.textSource = .dictated
+                    self.pendingMessage = retry
+                    return
+                }
+                var composed = slots
+                composed.text = written
+                composed.textSource = .lunoWrote
+                self.startMessageTask(composed, plan: plan, choice: choice, service: service, source: source, chatID: chatID)
+            }
+            return true
+        }
+        return startMessageTask(slots, plan: plan, choice: choice, service: service, source: source, chatID: chatID)
+    }
+
+    @discardableResult
+    func startMessageTask(_ slots: MessageSlots, plan: EnginePlan, choice: MessagingChoice, service: MessageSlots.Service,
+                          source: ChatMessage.Source, chatID: String?) -> Bool {
+        LunoLog.note(LunoLog.router, "router", "message via \(plan.appName) (\(plan.engine)) · \(slots.mode.rawValue) · \(slots.textSource.rawValue) · to \(slots.contact ?? slots.phone ?? "?")")
         updateReferents(for: chatID) {
             $0.contact = .init(name: slots.contact ?? slots.phone ?? "", handle: slots.phone, app: service.displayName)
             $0.lastMessage = slots.text
@@ -108,5 +163,17 @@ extension CompanionManager {
             return true
         }
         return startComputerTask(slots.goal, source: source, chatID: chatID, plan: plan)
+    }
+
+    /// The words for "a polite message saying I'm late" (one fast brain call); nil when it fails.
+    func composeMessage(instruction: String, to recipient: String, service: MessageSlots.Service) async -> String? {
+        if let messageComposer { return await messageComposer(instruction, recipient) }
+        var request = LunoBrainRequest(userTranscript: "Recipient: \(recipient) on \(service.displayName)\nWhat to say: \(instruction)",
+                                       screenCaptures: [], conversationHistory: [], replyLanguageCode: lastSpokenLanguageCode)
+        request.plannerInstructions = MessageIntent.composeInstructions
+        request.effort = "low"
+        guard let reply = try? await brainRouter.complete(request) else { return nil }
+        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
+        return text.isEmpty ? nil : String(text.prefix(1000))
     }
 }

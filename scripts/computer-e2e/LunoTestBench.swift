@@ -158,6 +158,14 @@ final class LunoTestBench: NSObject {
             for down in [true, false] { CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.post(tap: .cghidEventTap) }
         case "inject": injection.isHidden = false
         case "whatsapp": openFakeWhatsApp()
+        case let command where command.hasPrefix("composer:"):
+            // Something else changed the message box (autocomplete, the user): the read-back must catch it.
+            composer.stringValue = String(command.dropFirst("composer:".count))
+        case "resetchat":
+            chatLog.removeAll()
+            composer.stringValue = ""
+            chatHeader.stringValue = ""
+            bubbles.arrangedSubviews.forEach { $0.removeFromSuperview() }
         case "bank":
             // A fake login page whose address is a real bank's, as a browser would show it.
             let bank = NSWindow(contentRect: CGRect(x: 300, y: 300, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)

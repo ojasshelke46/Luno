@@ -9,10 +9,11 @@
 //      is searched; the result's name must match, and several matches ask
 //      "Which one?" with a small picker.
 //   3. The message is typed (any script) and read back from the box.
-//   4. The confirm card shows name, number and the exact text, unless it's
-//      a trusted contact and that's switched on.
-//   5. Enter sends; Luno checks the message is in the chat with its tick:
-//      "Sent to Rahul ✓".
+//   4. A draft stops here: typed, never sent (Prompt 12I bug 2). Otherwise
+//      the confirm card shows name, number and the exact text, unless it's
+//      the user's own dictated words to a trusted contact and that's on.
+//   5. The box is read back right before Enter; Luno checks the message is
+//      in the chat with its tick: "Sent to Rahul ✓", with Undo for 5 s.
 //  Anything unexpected hands over to the general planner with the WhatsApp
 //  recipe, so the task still finishes.
 //
@@ -49,12 +50,15 @@ nonisolated struct WhatsAppRequest: Equatable, Sendable {
         "open", "and", "send", "a", "an", "the", "message", "msg", "text", "to", "on", "in", "via", "over", "using", "whatsapp", "app",
         "tell", "ping", "please", "ko", "pe", "par", "per", "bolo", "bol", "bhejo", "bhej", "do", "karo", "kar", "hey", "luno", "can",
         "you", "could", "would", "quickly", "my", "just", "then", "write", "reply", "dm", "whatsapps", "मैसेज", "भेजो", "को",
+        "draft", "type", "prepare", "compose",
     ]
 
     static func parse(_ goal: String) -> WhatsAppRequest? {
         let lower = goal.lowercased()
         guard lower.contains("whatsapp") || lower.contains("whats app") || lower.contains("व्हाट्सएप") || lower.contains("वॉट्सऐप") else { return nil }
-        var head = goal.replacingOccurrences(of: "whats app", with: "whatsapp", options: .caseInsensitive)
+        // The draft and "Luno wrote this" notes are for the runner, not part of the name or message.
+        var head = goal.replacingOccurrences(of: MessageIntent.draftNote, with: " ").replacingOccurrences(of: MessageIntent.lunoWroteNote, with: " ")
+            .replacingOccurrences(of: "whats app", with: "whatsapp", options: .caseInsensitive)
         var message: String?
         if let quoted = quotedText(head) {
             message = quoted.text
@@ -323,14 +327,26 @@ extension ComputerTaskRunner {
         }
         guard !Task.isCancelled else { return (.finished(.failed, ""), steps) }
 
-        // 4. The card (or a trusted contact, if that's switched on).
-        let verdict = ComputerSafety.messageVerdict(recipientName: chatName, handle: handle, hasPlainText: true, policy: safetyPolicy())
+        // 4. A draft stops here: typed and read back, never sent.
+        if MessageIntent.mode(ofGoal: goal) == .draft {
+            LunoLog.note(LunoLog.controller, "controller", "whatsapp: draft typed, not sent")
+            return (.finished(.done, "It's typed in \(chatName)'s chat on \(appLabel). I didn't send it."), steps)
+        }
+        // The card, unless it's the user's own words to a trusted contact and that's switched on.
+        let source = MessageIntent.source(ofGoal: goal)
+        let verdict = ComputerSafety.messageVerdict(recipientName: chatName, handle: handle, isVerbatimDictation: source == .dictated, policy: safetyPolicy())
         if case .confirm = verdict {
             let card = ConfirmationCard(kind: .send, appName: appLabel, recipientName: chatName, recipientHandle: handle, text: request.message,
-                                        detail: "Luno will press Enter in \(appLabel).")
+                                        detail: "Luno will press Enter in \(appLabel).", writtenByLuno: source == .lunoWrote)
             let approved = await approve(card, goal: goal, action: .key("enter"), activity: "sending the message", screen: screen)
             guard !Task.isCancelled else { return (.finished(.failed, ""), steps) }
             guard approved else { return (.finished(.declined, "Okay, I didn't send it. The message is still in the box."), steps) }
+            // Read back right before Enter: the box must still hold exactly what was approved.
+            guard let now = await look() else { return (.finished(.failed, "I couldn't read the message box again, so I didn't send it."), steps) }
+            if let difference = MessageReadBack.mismatch(approved: request.message, inBox: boxText(now)) {
+                return (.finished(.failed, difference), steps)
+            }
+            screen = now
         }
 
         // 5. Send, then find the message and its tick in the chat.
@@ -354,6 +370,7 @@ extension ComputerTaskRunner {
         }
         let ticked = delivered.elements.contains { $0.label.range(of: WhatsAppScreen.statusPattern, options: [.regularExpression, .caseInsensitive]) != nil }
             || delivered.recognizedText.contains { $0.contains(snippet) && ($0.contains("✓") || $0.range(of: WhatsAppScreen.statusPattern, options: [.regularExpression, .caseInsensitive]) != nil) }
+        sentMessage = SentMessage(app: appLabel, recipient: chatName, text: request.message)
         return (.finished(.done, ticked ? "Sent to \(chatName) ✓" : "Sent to \(chatName). I can't see the tick yet."), steps)
     }
 

@@ -270,16 +270,24 @@ nonisolated struct ConversationReferents: Equatable, Sendable {
         return resolved
     }
 
-    /// "send another to him saying ok" → "send Rahul on WhatsApp saying ok".
+    /// Words that make a sentence a message request, so a pronoun in it can mean the last contact.
+    static let messageCue = #"(?i)\b(send|message|msg|text|tell|ping|reply|dm|whatsapp|bolo|bol do|batao|bata do|bhejo|bhej|likh|draft|write)\b|(भेजो|बोलो|बताओ)"#
+
+    /// "send another to him saying ok" → "send another Rahul on WhatsApp saying ok".
+    /// Only in message requests: on 1 Dec "And use browser control and find me a hotel" became a message
+    /// to Ravi, because the English word "use" was taken for the Hindi "use" (him/her).
     func resolve(_ transcript: String) -> String {
-        guard let contact else { return transcript }
+        guard let contact, transcript.range(of: Self.messageCue, options: .regularExpression) != nil else { return transcript }
+        // Hindi "use" only before a verb ("use bolo ki…"), never the English word.
+        let pattern = #"(?i)\b(to\s+)?(him|her|them|usko|unko|uske)\b|\buse(?=\s+(bolo|bol|batao|bata|bhejo|bhej|message|msg|likh|likho)\b)|(उसको|उसे|उन्हें)"#
+        guard let first = transcript.range(of: pattern, options: .regularExpression) else { return transcript }
+        // The app goes right after the name, never after the message ("send him: call me" keeps "call me" exact).
+        // Only the instruction counts: the message after ":" or in quotes may name the app itself.
+        let instruction = transcript.components(separatedBy: ": ").first?.split(whereSeparator: { "\"“'‘".contains($0) }).first.map(String.init) ?? transcript
+        let carriesApp = !instruction.lowercased().contains(contact.app.lowercased())
         var text = transcript
-        let pattern = #"(?i)\b(to\s+)?(him|her|them|usko|unko|uske|use)\b|(उसको|उसे|उन्हें)"#
-        guard text.range(of: pattern, options: .regularExpression) != nil else { return transcript }
-        text = text.replacingOccurrences(of: pattern, with: contact.name, options: .regularExpression)
-        // "send another to him" → "send Rahul another"; the app carries over.
-        if !text.lowercased().contains(contact.app.lowercased()) { text += " on \(contact.app)" }
-        return text
+        text.replaceSubrange(first, with: contact.name + (carriesApp ? " on \(contact.app)" : ""))
+        return text.replacingOccurrences(of: pattern, with: contact.name, options: .regularExpression)
     }
 
     /// The message in a follow-up without one ("send another to him" → nil).

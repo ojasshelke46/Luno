@@ -326,6 +326,8 @@ final class CompanionManager: ObservableObject {
     /// Test harnesses: see message plans and app opens instead of running them.
     var messagePlanObserver: ((MessageSlots, EnginePlan, MessagingChoice) -> Void)?
     var appOpenObserver: ((InstalledApp) -> Void)?
+    /// Test hook: writes "a polite message saying…" without the brain.
+    var messageComposer: ((String, String) async -> String?)?
     /// Files without any app's GUI (PDF, Word, PowerPoint, Excel, CSV, charts, Markdown).
     lazy var fileMaker = FileMaker { [weak self] request in
         guard let self else { throw CancellationError() }
@@ -1873,6 +1875,14 @@ extension CompanionManager {
                 }
                 referents.lastMessage = request.message
             }
+        }
+        // "Sent ✓, Undo (5s)": Undo deletes it for everyone, as its own small task.
+        if let sent = report.sentMessage {
+            toasts.show(.success, "Sent to \(sent.recipient) ✓", detail: "\u{201C}\(sent.text.prefix(80))\u{201D}",
+                        action: .init(title: "Undo", seconds: 5) { [weak self] in
+                            LunoLog.note(LunoLog.controller, "controller", "undo: deleting the sent message for everyone")
+                            _ = self?.startComputerTask(sent.undoGoal, source: origin?.source ?? .voice, chatID: origin?.chatID)
+                        })
         }
         switch report.outcome {
         case .done: break

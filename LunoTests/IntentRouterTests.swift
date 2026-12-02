@@ -63,7 +63,12 @@ struct IntentRouterTests {
         #expect(referents.resolve("send another to him") == "send another to him")
         referents.contact = .init(name: "Rahul", handle: nil, app: "WhatsApp")
         #expect(referents.resolve("send another to him") == "send another Rahul on WhatsApp")
-        #expect(referents.resolve("send him 'see you soon'") == "send Rahul 'see you soon' on WhatsApp")
+        #expect(referents.resolve("send him 'see you soon'") == "send Rahul on WhatsApp 'see you soon'")
+        // 1 Dec: the English "use" isn't the Hindi pronoun, and only message requests are resolved.
+        #expect(referents.resolve("And use browser control and see and find me the best hotel in New York also.") == "And use browser control and see and find me the best hotel in New York also.")
+        #expect(referents.resolve("what did you tell him earlier about it") == "what did you tell Rahul on WhatsApp earlier about it")
+        #expect(referents.resolve("use bolo ki main aa raha hoon") == "Rahul on WhatsApp bolo ki main aa raha hoon")
+        #expect(referents.resolve("send him: call me on WhatsApp") == "send Rahul on WhatsApp: call me on WhatsApp")
         #expect(WhatsAppRequest.parse(referents.resolve("send him 'see you soon'")) == .init(recipient: .name("Rahul"), message: "see you soon"))
         #expect(referents.resolve("usko bolo ki main late hoon on WhatsApp") == "Rahul bolo ki main late hoon on WhatsApp")
         #expect(referents.resolve("what time is it") == "what time is it")

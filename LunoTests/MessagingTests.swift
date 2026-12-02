@@ -6,8 +6,11 @@
 //  messages split into app, contact and text from natural speech (20
 //  phrasings, English, Hinglish and Devanagari); contacts matched across
 //  scripts and spellings; the per-service app → web → ask order.
+//  Prompt 12I bug 2: drafts never send, sends keep the user's exact words,
+//  only a short plain yes approves, and the box is read back before Send.
 //
 
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Luno
@@ -67,6 +70,85 @@ struct MessagingTests {
         #expect(MessageSlots.parse("tell Rahul on WhatsApp that I'm late")?.text == "I'm late")
         #expect(MessageSlots.parse("Rahul ko WhatsApp pe good night bolo")?.service == .whatsapp)
         #expect(MessageSlots.parse("WhatsApp Rahul good morning")?.goal == "send Rahul \"good morning\" on WhatsApp")
+    }
+
+    // MARK: Prompt 12I bug 2
+
+    @Test func fifteenDraftsNeverSend() {
+        for (request, contact, text) in MessagePhrasings.drafts {
+            let slots = MessageSlots.parse(request, knownNames: ["Rahul Sharma", "Mom"])
+            #expect(slots?.mode == .draft, "\(request) → \(String(describing: slots?.mode))")
+            #expect(slots?.contact == contact && slots?.text == text, "\(request) → \(slots?.contact ?? "-") · \(slots?.text ?? "-")")
+            #expect(slots.map { MessageIntent.mode(ofGoal: $0.goal) } == .draft && slots?.goal.contains(MessageIntent.draftNote) == true)
+            #expect(slots.flatMap { WhatsAppRequest.parse($0.goal) } == .init(recipient: .name(contact), message: text), "\(request): the WhatsApp route reads the goal")
+        }
+    }
+
+    @Test func fifteenSendsKeepTheExactWords() {
+        for (request, contact, text) in MessagePhrasings.sends {
+            let slots = MessageSlots.parse(request, knownNames: ["Rahul Sharma", "Mom"])
+            #expect(slots?.mode == .send && slots?.textSource == .dictated, "\(request) → \(String(describing: slots?.mode))")
+            #expect(slots?.contact == contact && slots?.text == text, "\(request) → \(slots?.contact ?? "-") · \(slots?.text ?? "-")")
+            #expect(slots.map { MessageIntent.mode(ofGoal: $0.goal) } == .send)
+            #expect(slots.flatMap { WhatsAppRequest.parse($0.goal) } == .init(recipient: .name(contact), message: text), "\(request): the WhatsApp route reads the goal")
+        }
+        let (request, contact, text) = MessagePhrasings.hinglish
+        let hinglish = MessageSlots.parse(request, knownNames: ["Rahul Sharma"])
+        #expect(hinglish?.contact == contact && hinglish?.text == text && hinglish?.mode == .send, "Hinglish stays word for word: \(hinglish?.text ?? "-")")
+    }
+
+    @Test func wordsThatPointAtAnEarlierMessageAreNeverSent() {
+        // 1 Dec: "Send him the message" sent the words "him the message".
+        let slots = MessageSlots.parse("Send him the message")
+        #expect(slots?.text == nil && slots?.textWasPlaceholder == true)
+        #expect(MessageSlots.parse("send Rahul the message on WhatsApp")?.text == nil)
+        #expect(MessageSlots.parse("send it to Rahul on WhatsApp")?.text == nil)
+        #expect(MessageIntent.isPlaceholder("him the message") && MessageIntent.isPlaceholder("the same message") && !MessageIntent.isPlaceholder("call him"))
+        // "Who should I send it to?" → the whole name, and the app.
+        #expect(MessageSlots.recipientAnswer("Ravi Kishan Paliwal on WhatsApp") == ("Ravi Kishan Paliwal", .whatsapp))
+        #expect(MessageSlots.recipientAnswer("to Mom").contact == "Mom")
+    }
+
+    @Test func lunoWritesOnlyWhenAsked() {
+        let polite = MessageSlots.parse("send Rahul a polite message on WhatsApp saying I'll be late")
+        #expect(polite?.textSource == .lunoWrote && polite?.mode == .send && polite?.text == "I'll be late")
+        #expect(polite.map { MessageIntent.source(ofGoal: $0.goal) } == .lunoWrote)
+        #expect(MessageSlots.parse("write a nice birthday message to Mom on WhatsApp")?.mode == .draft)
+        #expect(MessageSlots.parse("WhatsApp Mom good morning")?.textSource == .dictated)
+        // The trusted-contact shortcut never covers Luno's words.
+        var policy = SafetyPolicy()
+        policy.skipConfirmForTrustedTexts = true
+        policy.trustedContacts = [TrustedContact(name: "Mom", handle: "+91 98200 12345")]
+        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", isVerbatimDictation: true, policy: policy) == .instant)
+        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", isVerbatimDictation: false, policy: policy) == .confirm(.send))
+    }
+
+    @Test func onlyAShortPlainYesApproves() {
+        for yes in ["yes", "Yes, send it.", "ok go ahead", "haan bhej do", "yeah go ahead and send it", "send it", "हाँ भेजो", "okay send it now please"] {
+            #expect(SpokenApproval.decide(yes) == .approve, "\(yes)")
+        }
+        for no in ["no", "don't send it", "no wait", "cancel", "nahi mat bhejo", "wrong person", MessagePhrasings.complaint,
+                   "Hey, listen, I told you to draft the message. It was already past its deadline. I told you."] {
+            #expect(SpokenApproval.decide(no) == .decline, "\(no)")
+        }
+        // Long or unrelated: never a yes; Luno asks again.
+        for unclear in ["hmm", "what does it say", "send it to the whole group and also open my email and find the invoice from last week", ""] {
+            #expect(SpokenApproval.decide(unclear) == .unclear, "\(unclear)")
+        }
+        #expect(!ComputerTaskRunner.isYes(MessagePhrasings.complaint))
+    }
+
+    @Test func theBoxIsReadBackBeforeSending() {
+        #expect(MessageReadBack.mismatch(approved: "good morning", inBox: " good morning\u{FFFC} ") == nil)
+        #expect(MessageReadBack.mismatch(approved: "good morning", inBox: "good morning!")?.contains("not \u{201C}good morning\u{201D}") == true)
+        #expect(MessageReadBack.mismatch(approved: "good morning", inBox: "") == "The message box is empty, so I didn't send anything.")
+        // The text in the box is what the card shows and what's compared.
+        let box = ScreenElement(id: "e1", role: "AXTextArea", label: "Type a message", value: "hello", frame: CGRect(x: 0, y: 0, width: 100, height: 20),
+                                isEnabled: true, isFocused: true, isSecure: false, actions: [])
+        let screen = ScreenSummary(appName: "WhatsApp", bundleID: "net.whatsapp.WhatsApp", windowTitle: "Mom", windowFrame: nil, elements: [box], focusedText: "hello")
+        #expect(ComputerSafety.messageBoxText(on: screen, for: .key("enter")) == "hello")
+        #expect(ComputerSafety.messageBoxText(on: screen, for: .typeText(" there\n", into: nil)) == "hello there")
+        #expect(ComputerSafety.sendsMessage(.key("enter"), screen: screen) && !ComputerSafety.sendsMessage(.key("shift+enter"), screen: screen))
     }
 
     @Test func matchesContactsAcrossScriptsAndSpellings() {

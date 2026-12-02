@@ -56,6 +56,12 @@ nonisolated struct MessageSlots: Equatable, Sendable {
     var contact: String?
     var text: String?
     var phone: String?
+    /// Draft (type it and stop) or send (after the card). Prompt 12I bug 2.
+    var mode: MessageMode = .send
+    /// The user's own words, or words Luno writes from their instruction ("a polite message saying…").
+    var textSource: MessageTextSource = .dictated
+    /// The words only pointed at an earlier message ("send him the message"): Luno asks for the exact words.
+    var textWasPlaceholder = false
 
     var missing: [String] {
         var gaps: [String] = []
@@ -66,8 +72,9 @@ nonisolated struct MessageSlots: Equatable, Sendable {
 
     // Words that are part of asking, not the contact or the message.
     static let leadFillers: Set<String> = ["hey", "hi", "ok", "okay", "luno", "luna", "please", "can", "could", "would", "you", "just", "quickly", "zara", "pls", "plz"]
-    static let verbs: Set<String> = ["send", "message", "msg", "text", "ping", "tell", "write", "drop", "dm", "whatsapp", "imessage", "telegram"]
-    static let connectors: Set<String> = ["a", "an", "the", "to", "on", "via", "through", "using", "in", "with", "over", "from", "my", "me"]
+    static let verbs: Set<String> = ["send", "message", "msg", "text", "ping", "tell", "write", "drop", "dm", "whatsapp", "imessage", "telegram",
+                                     "draft", "type", "prepare", "compose"]
+    static let connectors: Set<String> = ["a", "an", "the", "to", "on", "via", "through", "using", "in", "with", "over", "from", "my", "me", "for"]
     static let hindiTrailingVerbs = ["message karo", "message kar do", "msg karo", "send karo", "send kar do", "bhej do", "bhejo", "bhejna", "bhej",
                                      "bol do", "bolo", "bata do", "batao", "likh do", "likho", "kar do", "karo", "भेज दो", "भेजो", "बोलो", "बता दो", "बताओ", "करो"]
     static let markers = [" saying ", " that says ", " which says ", " telling them ", " telling ", " to say ", " that ", " ki ", " कि ", ": ", ", ", " - ", " — "]
@@ -77,9 +84,34 @@ nonisolated struct MessageSlots: Equatable, Sendable {
                                                "explain", "read", "check", "show", "draw", "summarise", "summarize", "find", "search", "open", "close", "describe", "translate", "kaise", "कैसे"]
 
     /// nil when the sentence isn't a message request at all.
+    /// "Hey Luno, …": the greeting isn't part of the request (its comma isn't a message marker).
+    static let greeting = #"(?i)^\s*((hey|hi|hello|ok|okay)\s+)?(luno|luna|lumo|lumos|loona)\b\s*[,.!:]?\s*"#
+
     static func parse(_ transcript: String, knownNames: [String] = []) -> MessageSlots? {
-        var sentence = " " + transcript.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".!?")) + " "
+        var request = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = request.range(of: greeting, options: .regularExpression) { request.removeSubrange(range) }
+        // Only the full stop speech adds is dropped: "are you coming?" keeps its question mark.
+        var sentence = " " + request.trimmingCharacters(in: CharacterSet(charactersIn: ".")) + " "
         var slots = MessageSlots()
+        // Quoted words, or everything after "send him:", are the message exactly as said: taken out
+        // before anything else so no word in them (an app name, "don't send") is read as an instruction.
+        if let quoted = WhatsAppRequest.quotedText(sentence) {
+            slots.text = quoted.text
+            sentence.replaceSubrange(quoted.range, with: " ")
+        } else if let colon = sentence.range(of: ": ") {
+            let after = String(sentence[colon.upperBound...]).trimmingCharacters(in: .whitespaces)
+            if !after.isEmpty {
+                slots.text = after
+                sentence = String(sentence[..<colon.lowerBound]) + " "
+            }
+        }
+        let verbatim = slots.text != nil
+        // "…, abhi mat bhejna" / "…, but don't send it": an instruction at the end, not the message.
+        var heldBack = false
+        if !verbatim {
+            let (kept, held) = MessageIntent.strippingTrailingHold(sentence.trimmingCharacters(in: .whitespaces))
+            if held { sentence = " " + kept + " "; heldBack = true }
+        }
 
         // The app, and the words that tie it to the sentence ("on WhatsApp", "WhatsApp pe").
         for (spoken, service) in Service.spoken {
@@ -102,12 +134,15 @@ nonisolated struct MessageSlots: Equatable, Sendable {
         let sendWords: Set<String> = verbs.union(["bhejo", "bhej", "bhejna", "भेजो", "भेज", "karo", "करो", "bolo", "बोलो", "batao", "बताओ", "likho", "reply"])
         let asksSomethingElse = content.first.map(Self.notSendingLeads.contains) ?? false
         let firstIsSendOrTell = content.first.map { ["tell", "send"].contains($0) } ?? false
+        // "draft a message to Rahul…", "type a reply to Mom…", "write Priya a WhatsApp…" (12I: drafts are message requests too).
+        let draftFirst = content.first.map(MessageIntent.draftVerbs.contains) ?? false
+        let holdsBack = MessageIntent.mode(of: sentence) == .draft
         let asksToMessage = !asksSomethingElse && (
-            (slots.service != nil && words.contains(where: sendWords.contains))
+            (slots.service != nil && (words.contains(where: sendWords.contains) || words.contains(where: MessageIntent.draftVerbs.contains)))
             || verbFirst || hindiSend
             || (firstIsSendOrTell && lowered.contains(" ko "))
             // "send a message to Rahul saying hi", "send Rahul a text": no app named.
-            || (firstIsSendOrTell && words.contains(where: { ["message", "msg", "text", "dm"].contains($0) })))
+            || ((firstIsSendOrTell || draftFirst || holdsBack) && words.contains(where: { ["message", "msg", "text", "dm", "reply", "note"].contains($0) })))
         guard asksToMessage else { return nil }
         // "Open WhatsApp" is opening an app, not a message.
         if slots.service != nil, words.count <= 3, words.contains(where: AppResolver.openVerbs.contains) { return nil }
@@ -119,11 +154,10 @@ nonisolated struct MessageSlots: Equatable, Sendable {
             if (11...15).contains(digits.count) { slots.phone = String(digits); sentence.replaceSubrange(range, with: " ") }
         }
 
-        // The message: quoted, or after a marker.
+        // The message: quoted or after "send him:" (taken above), or after a marker.
         var head = sentence
-        if let quoted = WhatsAppRequest.quotedText(sentence) {
-            slots.text = quoted.text
-            head.removeSubrange(quoted.range)
+        if slots.text != nil {
+            // Already taken, word for word.
         } else if let marker = markers.compactMap({ marker -> Range<String.Index>? in head.range(of: marker, options: .caseInsensitive) })
                     .min(by: { $0.lowerBound < $1.lowerBound }) {
             slots.text = String(head[marker.upperBound...])
@@ -155,7 +189,7 @@ nonisolated struct MessageSlots: Equatable, Sendable {
                 if slots.text == nil, !before.isEmpty { slots.text = before.joined(separator: " ") }
             } else if hasMessageVerb {
                 var rest = Array(tokens.dropFirst())
-                while let first = rest.first, connectors.contains(first.lowercased()) || ["message", "msg"].contains(first.lowercased()) { rest.removeFirst() }
+                while let first = rest.first, connectors.contains(first.lowercased()) || ["message", "msg", "reply", "note"].contains(first.lowercased()) { rest.removeFirst() }
                 // "send Rahul a message saying …"
                 if let article = rest.firstIndex(where: { ["a", "an"].contains($0.lowercased()) }), article > 0,
                    rest.dropFirst(article + 1).first.map({ ["message", "msg", "text", "note", "whatsapp", "imessage"].contains($0.lowercased()) }) == true {
@@ -176,10 +210,46 @@ nonisolated struct MessageSlots: Equatable, Sendable {
                 }
             }
         }
-        slots.text = slots.text.map { stripHindiVerbs($0).trimmingCharacters(in: CharacterSet(charactersIn: " ,.:\"'“”‘’")) }.flatMap { $0.isEmpty ? nil : $0 }
+        if verbatim {
+            // Exactly as said: only surrounding spaces go.
+            slots.text = slots.text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        } else {
+            slots.text = slots.text.map { text -> String in
+                // "…, but don't send it yet" is an instruction, not part of the message.
+                let (kept, held) = MessageIntent.strippingTrailingHold(text)
+                if held { heldBack = true }
+                return stripHindiVerbs(kept).trimmingCharacters(in: CharacterSet(charactersIn: " ,.:\"'“”‘’"))
+            }.flatMap { $0.isEmpty ? nil : $0 }
+        }
         slots.contact = slots.contact.flatMap { $0.isEmpty ? nil : $0 }
         if slots.phone != nil, slots.contact.map({ $0.allSatisfy { $0.isNumber || $0 == " " || $0 == "+" } }) == true { slots.contact = nil }
+        // Draft or send, and whose words: read from the instruction only, never from the message.
+        let instruction = MessageIntent.instruction(" " + request + " ", removing: slots.text)
+        slots.mode = heldBack ? .draft : MessageIntent.mode(of: instruction)
+        slots.textSource = MessageIntent.asksLunoToWrite(instruction) ? .lunoWrote : .dictated
+        // "Send him the message": the words point at an earlier message. Never send them, never guess it.
+        if let text = slots.text, !verbatim, MessageIntent.isPlaceholder(text) {
+            slots.text = nil
+            slots.textWasPlaceholder = true
+        }
         return slots
+    }
+
+    /// The answer to "Who should I send it to?": the whole name ("Ravi Kishan Paliwal on WhatsApp"
+    /// lost "Paliwal" on 1 Dec when it was parsed as a new message), plus an app if one is named.
+    static func recipientAnswer(_ reply: String) -> (contact: String?, service: Service?) {
+        var sentence = " " + reply.trimmingCharacters(in: CharacterSet(charactersIn: " .!?\"'“”")) + " "
+        var service: Service?
+        for (spoken, candidate) in Service.spoken {
+            let pattern = #"(?i)(\s(on|via|through|in|using|over|pe|par))?\s+"# + NSRegularExpression.escapedPattern(for: spoken) + #"(\s+(pe|par|par se|se|पर|पे|से))?(?=[\s,.:!?])"#
+            guard let range = sentence.range(of: pattern, options: .regularExpression) else { continue }
+            service = candidate
+            sentence.replaceSubrange(range, with: " ")
+            break
+        }
+        var words = sentence.split(separator: " ").map(String.init)
+        while let first = words.first, leadFillers.contains(first.lowercased()) || ["to", "send", "it", "message", "him", "her"].contains(first.lowercased()) { words.removeFirst() }
+        return (cleanName(words.joined(separator: " ")), service)
     }
 
     /// The contact's words from the front of `tokens`: a known name if one fits (longest first), else one word.
@@ -227,6 +297,6 @@ nonisolated struct MessageSlots: Equatable, Sendable {
     /// The goal a task runs: the form the WhatsApp flow and the app agents understand.
     var goal: String {
         let who = phone.map { "+" + $0 } ?? contact ?? ""
-        return "send \(who) \"\(text ?? "")\" on \((service ?? .whatsapp).displayName)"
+        return MessageIntent.goal(contact: who, text: text ?? "", service: (service ?? .whatsapp).displayName, mode: mode, source: textSource)
     }
 }

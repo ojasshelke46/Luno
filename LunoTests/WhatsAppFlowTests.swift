@@ -78,10 +78,10 @@ struct WhatsAppFlowTests {
 
     @Test func trustedContactsForTheFlow() {
         var policy = SafetyPolicy(trustedContacts: [TrustedContact(name: "Mom", handle: "9820012345")], skipConfirmForTrustedTexts: true)
-        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", hasPlainText: true, policy: policy) == .instant)
-        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: nil, hasPlainText: true, policy: policy) == .confirm(.send))
+        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", isVerbatimDictation: true, policy: policy) == .instant)
+        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: nil, isVerbatimDictation: true, policy: policy) == .confirm(.send))
         policy.skipConfirmForTrustedTexts = false
-        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", hasPlainText: true, policy: policy) == .confirm(.send))
+        #expect(ComputerSafety.messageVerdict(recipientName: "Mom", handle: "+91 98200 12345", isVerbatimDictation: true, policy: policy) == .confirm(.send))
     }
 
     @Test func recipes() {

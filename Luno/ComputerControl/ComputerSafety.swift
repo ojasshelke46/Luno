@@ -236,8 +236,10 @@ nonisolated enum ComputerSafety {
         }
     }
 
+    /// `verbatimText`: the user's own dictated words when the task is sending them; only then may a
+    /// trusted contact skip the card, and only when the box holds exactly those words.
     static func review(_ action: ComputerAction, plannerRisk: PlannerRisk, screen: ScreenSummary?, goal: String, policy: SafetyPolicy,
-                       recipient: (name: String?, handle: String?) = (nil, nil)) -> SafetyVerdict {
+                       recipient: (name: String?, handle: String?) = (nil, nil), verbatimText: String? = nil) -> SafetyVerdict {
         // Never: money, security prompts, credentials, CAPTCHAs, security features.
         switch action {
         case .openApp(let name), .focusApp(let name):
@@ -304,20 +306,49 @@ nonisolated enum ComputerSafety {
         }
         guard let kind else { return .instant }
 
-        // Trusted contacts: plain text messages may skip the card (off by default).
+        // Trusted contacts: the user's own dictated words may skip the card (off by default); never words Luno wrote or changed.
         if kind == .send, messaging {
-            let hasText = !(screen?.focusedText ?? "").isEmpty || { if case .typeText = action { return true } else { return false } }()
-            return messageVerdict(recipientName: recipient.name, handle: recipient.handle, hasPlainText: hasText, policy: policy)
+            let exact = verbatimText.map { MessageReadBack.mismatch(approved: $0, inBox: messageBoxText(on: screen, for: action)) == nil } ?? false
+            return messageVerdict(recipientName: recipient.name, handle: recipient.handle, isVerbatimDictation: exact, policy: policy)
         }
         return .confirm(kind)
     }
 
-    /// A message to one person: a card, unless it's plain text to a trusted
-    /// contact whose name and number both match and that's switched on.
-    static func messageVerdict(recipientName: String?, handle: String?, hasPlainText: Bool, policy: SafetyPolicy) -> SafetyVerdict {
-        if policy.skipConfirmForTrustedTexts, hasPlainText,
+    /// A message to one person: a card, unless it's the user's dictated words, word for word, to a
+    /// trusted contact whose name and number both match, and that's switched on (Prompt 12I bug 2).
+    static func messageVerdict(recipientName: String?, handle: String?, isVerbatimDictation: Bool, policy: SafetyPolicy) -> SafetyVerdict {
+        if policy.skipConfirmForTrustedTexts, isVerbatimDictation,
            policy.trustedContacts.contains(where: { $0.matches(name: recipientName, handle: handle) }) { return .instant }
         return .confirm(.send)
+    }
+
+    /// Would this action send a message (Enter in a chat box, a click on Send, typed text ending in a newline)?
+    static func sendsMessage(_ action: ComputerAction, screen: ScreenSummary?) -> Bool {
+        guard SafetyContext.isMessaging(screen) else { return false }
+        switch action {
+        case .key(let combo):
+            let key = combo.lowercased().split(separator: "+").last.map(String.init) ?? ""
+            return (key == "enter" || key == "return") && !combo.lowercased().contains("shift")
+        case .typeText(let text, _): return text.contains("\n") || text.contains("\r")
+        case .click, .doubleClick: return matches(target(of: action, on: screen)?.label ?? "", sendWords)
+        default: return false
+        }
+    }
+
+    /// The text in the message box an action sends: the focused box (plus what's being typed), else
+    /// the filled text box closest to the clicked button.
+    static func messageBoxText(on screen: ScreenSummary?, for action: ComputerAction) -> String? {
+        let focused = screen?.focusedText ?? screen?.elements.first(where: { $0.isFocused && ["AXTextArea", "AXTextField", "AXComboBox"].contains($0.role) })?.value
+        if case .typeText(let typed, _) = action {
+            return (focused ?? "") + typed.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
+        }
+        if let focused, !focused.trimmingCharacters(in: .whitespaces).isEmpty { return focused }
+        let boxes = (screen?.elements ?? []).filter {
+            ["AXTextArea", "AXTextField", "AXComboBox"].contains($0.role) && !($0.value ?? "").isEmpty && !$0.isSecure && !$0.label.lowercased().contains("search")
+        }
+        let anchor = target(of: action, on: screen).map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let closest = anchor.flatMap { point in boxes.min { hypot($0.frame.midX - point.x, $0.frame.midY - point.y) < hypot($1.frame.midX - point.x, $1.frame.midY - point.y) } }
+        return (closest ?? boxes.last)?.value
     }
 }
 
@@ -333,6 +364,8 @@ nonisolated struct ConfirmationCard: Equatable, Sendable {
     let text: String?
     /// "Luno will click “Send” in WhatsApp."
     let detail: String
+    /// The words are Luno's (the user asked it to write them): the card says "Luno wrote this".
+    var writtenByLuno = false
 
     var title: String {
         switch kind {
@@ -364,7 +397,7 @@ nonisolated struct ConfirmationCard: Equatable, Sendable {
     }
 
     static func make(kind: ConfirmKind, action: ComputerAction, screen: ScreenSummary?, plannerRecipient: (name: String?, handle: String?),
-                     plannerText: String?, activity: String) -> ConfirmationCard {
+                     plannerText: String?, activity: String, writtenByLuno: Bool = false) -> ConfirmationCard {
         let appName = screen?.appName ?? "the app"
         let target = ComputerSafety.target(of: action, on: screen)
         var text: String?
@@ -399,7 +432,8 @@ nonisolated struct ConfirmationCard: Equatable, Sendable {
         case .key(let combo): detail = "Luno will press \(combo) in \(appName)."
         default: detail = "Next: \(activity)."
         }
-        return ConfirmationCard(kind: kind, appName: appName, recipientName: name, recipientHandle: handle, text: text, detail: detail)
+        return ConfirmationCard(kind: kind, appName: appName, recipientName: name, recipientHandle: handle, text: text, detail: detail,
+                                writtenByLuno: writtenByLuno && kind == .send)
     }
 }
 

@@ -28,8 +28,8 @@ struct ComputerSafetyTests {
     }
 
     func review(_ action: ComputerAction, risk: PlannerRisk = .none, on screen: ScreenSummary?, goal: String = "do it",
-                policy: SafetyPolicy = SafetyPolicy(), recipient: (String?, String?) = (nil, nil)) -> SafetyVerdict {
-        ComputerSafety.review(action, plannerRisk: risk, screen: screen, goal: goal, policy: policy, recipient: recipient)
+                policy: SafetyPolicy = SafetyPolicy(), recipient: (String?, String?) = (nil, nil), verbatimText: String? = nil) -> SafetyVerdict {
+        ComputerSafety.review(action, plannerRisk: risk, screen: screen, goal: goal, policy: policy, recipient: recipient, verbatimText: verbatimText)
     }
 
     var whatsApp: ScreenSummary {
@@ -130,7 +130,10 @@ struct ComputerSafetyTests {
         var policy = SafetyPolicy(trustedContacts: [mom])
         #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "9820012345")) == .confirm(.send))  // toggle off
         policy.skipConfirmForTrustedTexts = true
-        #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "9820012345")) == .instant)
+        // Prompt 12I: only the user's own dictated words, exactly as they're in the box.
+        #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "9820012345"), verbatimText: "reaching in 10 mins") == .instant)
+        #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "9820012345")) == .confirm(.send))            // Luno's words, or unknown
+        #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "9820012345"), verbatimText: "reaching in 5 mins") == .confirm(.send))
         #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", nil)) == .confirm(.send))           // no number seen
         #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Mom", "+91 99999 00000")) == .confirm(.send))
         #expect(review(.key("enter"), on: whatsApp, policy: policy, recipient: ("Rahul", "9820012345")) == .confirm(.send))

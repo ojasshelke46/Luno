@@ -16,10 +16,22 @@ import SwiftUI
 
 struct LunoToastMessage: Identifiable, Equatable {
     enum Kind { case success, error, info }
+    /// One button on the toast ("Undo"), offered for `seconds` (the toast's whole life).
+    struct Action {
+        let title: String
+        let seconds: Int
+        let run: @MainActor () -> Void
+    }
     let id = UUID()
     let kind: Kind
     let title: String
     var detail: String?
+    var action: Action?
+    let shownAt = Date()
+
+    static func == (first: Self, second: Self) -> Bool {
+        first.id == second.id && first.title == second.title && first.detail == second.detail
+    }
 
     var fill: Color {
         switch kind {
@@ -58,9 +70,19 @@ final class LunoToastCenter: ObservableObject {
         if isHovered { hovered.insert(id) } else { hovered.remove(id); scheduleDismiss(id) }
     }
 
+    /// Runs a toast's action once and closes it.
+    func runAction(_ id: UUID) {
+        guard let toast = toasts.first(where: { $0.id == id }), let action = toast.action else { return }
+        dismiss(id)
+        action.run()
+    }
+
     private func scheduleDismiss(_ id: UUID) {
+        // A toast with a button stays exactly as long as the button is offered ("Undo (5s)"), hovered or not.
+        let actionSeconds = toasts.first(where: { $0.id == id })?.action.map { Double($0.seconds) }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(self?.visibleSeconds ?? 4))
+            try? await Task.sleep(for: .seconds(actionSeconds ?? self?.visibleSeconds ?? 4))
+            if actionSeconds != nil { self?.dismiss(id); return }
             guard let self, !self.hovered.contains(id) else { return }
             self.dismiss(id)
         }
@@ -71,6 +93,7 @@ struct LunoToastView: View {
     @Environment(\.lunoPalette) private var palette
     let toast: LunoToastMessage
     var onDismiss: () -> Void = {}
+    var onAction: () -> Void = {}
 
     var body: some View {
         HStack(alignment: .top, spacing: LunoDS.Spacing.sm) {
@@ -87,6 +110,13 @@ struct LunoToastView: View {
                 }
             }
             Spacer(minLength: 0)
+            if let action = toast.action {
+                // "Undo (5s)", counting down.
+                TimelineView(.periodic(from: toast.shownAt, by: 1)) { context in
+                    let left = max(0, action.seconds - Int(context.date.timeIntervalSince(toast.shownAt)))
+                    LunoButton(title: "\(action.title) (\(left)s)", size: .small, action: onAction)
+                }
+            }
             Button(action: onDismiss) { Image(systemName: "xmark").font(LunoDS.bodyFont(size: 11, weight: .bold)) }
                 .buttonStyle(.plain)
                 .foregroundStyle(palette.secondaryText)
@@ -107,7 +137,8 @@ struct LunoToastStack: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: LunoDS.Spacing.sm) {
             ForEach(center.toasts) { toast in
-                LunoToastView(toast: toast) { withAnimation(LunoDS.Motion.popOut) { center.dismiss(toast.id) } }
+                LunoToastView(toast: toast, onDismiss: { withAnimation(LunoDS.Motion.popOut) { center.dismiss(toast.id) } },
+                              onAction: { center.runAction(toast.id) })
                     .onHover { center.setHovered(toast.id, $0) }
                     .transition(reduceMotion ? .opacity
                                 : .asymmetric(insertion: .move(edge: .top).combined(with: .lunoPop(anchor: .topTrailing)),
@@ -199,8 +230,8 @@ final class LunoToastPresenter {
         cancellable = center.$toasts.sink { [weak self] toasts in self?.update(visible: !toasts.isEmpty) }
     }
 
-    func show(_ kind: LunoToastMessage.Kind, _ title: String, detail: String? = nil) {
-        center.show(LunoToastMessage(kind: kind, title: title, detail: detail))
+    func show(_ kind: LunoToastMessage.Kind, _ title: String, detail: String? = nil, action: LunoToastMessage.Action? = nil) {
+        center.show(LunoToastMessage(kind: kind, title: title, detail: detail, action: action))
     }
 
     private func update(visible: Bool) {

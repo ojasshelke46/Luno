@@ -865,6 +865,30 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - typed "again" and "slower" didn't reach teaching commands.
 - **Tests:** 22/22 session steps. All 12H suites and harnesses pass again (see the 12H summary).
 
+### Prompt 12I bug 2: WhatsApp sent a message the user only asked to draft (2026-12-02)
+
+- **Diagnosis:** [docs/bugs/whatsapp-sent-a-draft.md](bugs/whatsapp-sent-a-draft.md), from Xcode's launch record of 1 Dec 15:42:
+  - the 10.7 s draft request produced no transcript;
+  - "Send him the message" became the text "him the message";
+  - "Ravi Kishan Paliwal" lost "Paliwal";
+  - a 139-character complaint said while the card waited was read as "yes", because `isYes` approved any sentence containing "send" or "okay".
+- **Fix:**
+  - `Luno/Apps/MessageIntent.swift`:
+    - `MessageMode` (draft or send) and `MessageTextSource` (dictated or Luno wrote it);
+    - `SpokenApproval`: only a short, plain yes approves; complaints decline; anything unclear asks again;
+    - `MessageReadBack`, and `SentMessage` for Undo.
+  - Drafts stop before any send. This is enforced in the WhatsApp route and in the planner path, not just asked of the planner.
+  - The text is verbatim: quoted words and text after "send him:" are kept out of parsing. Placeholder text is never sent; Luno asks for the exact words.
+  - The answer to "Who?" keeps the whole name. Trusted contacts skip the card only for the user's own exact words.
+  - The box is read back right before Send. The planner can't send changed words.
+  - "Luno wrote this" chip on the card; "Sent ✓, Undo (5s)" toast.
+  - The English "use" is no longer read as a pronoun.
+- **Tests:**
+  - `MessagingTests`: 224/224, covering 15 drafts, 15 sends plus Hinglish, approvals and read-back.
+  - `scripts/test-messaging.sh`: all pass, including the 1 Dec replay through the real router.
+  - `ComputerSafetyTests` 74/74, `IntentRouterTests` 74/74, `WhatsAppFlowTests` 42/42, `ComputerAgentTests` 86/86, `TaskSchedulerTests` 44/44.
+  - `scripts/test-message-safety.sh` drives the fake WhatsApp with real input. It waits until the Mac has been idle for 20 s.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

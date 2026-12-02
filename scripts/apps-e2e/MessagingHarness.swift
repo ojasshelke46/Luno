@@ -118,6 +118,64 @@ struct MessagingHarness {
         manager.runQuickAction(QuickAction(kind: .search, value: "telegram"))
         check(opened.map(\.name) == ["WhatsApp", "WhatsApp", "WhatsApp", "Telegram"] && toolLanes.isEmpty,
               "\"open WhatsApp\", \"WhatsApp kholo\" and searches for \"WhatsApp\"/\"telegram\" opened the installed apps (\(opened.map(\.name)))")
+        // Prompt 12I bug 2: drafts and sends through the real router, and the 1 Dec replay.
+        contacts = ["Rahul Sharma", "Mom", "Ravi Kishan Paliwal"]
+        var draftsRight = 0
+        for (request, contact, text) in MessagePhrasings.drafts {
+            plans.removeAll()
+            _ = manager.routeIntent(request, source: .voice, chatID: "drafts")
+            if let slots = plans.first?.0, slots.mode == .draft, slots.contact == contact, slots.text == text, slots.goal.contains(MessageIntent.draftNote) {
+                draftsRight += 1
+            } else { print("      draft: \(request) → \(plans.first.map { "\($0.0.mode) · \($0.0.contact ?? "-") · \($0.0.text ?? "-")" } ?? "no plan")") }
+        }
+        check(draftsRight == 15, "\(draftsRight)/15 draft requests were routed as drafts with the exact words (the goal tells the runner never to send)")
+        var sendsRight = 0
+        for (request, contact, text) in MessagePhrasings.sends + [MessagePhrasings.hinglish] {
+            plans.removeAll()
+            _ = manager.routeIntent(request, source: .voice, chatID: "sends")
+            if let slots = plans.first?.0, slots.mode == .send, slots.textSource == .dictated, slots.contact == contact, slots.text == text {
+                sendsRight += 1
+            } else { print("      send: \(request) → \(plans.first.map { "\($0.0.mode) · \($0.0.contact ?? "-") · \($0.0.text ?? "-")" } ?? "no plan")") }
+        }
+        check(sendsRight == 16, "\(sendsRight)/16 send requests (15 + Hinglish) were routed with the user's exact words")
+
+        // 1 Dec, step by step: "Send him the message" → who? → "Ravi Kishan Paliwal on WhatsApp" → nothing was sent; Luno asks for the words.
+        // (A fresh session, as on 1 Dec: nobody messaged yet.)
+        manager.referentsByChat = [:]
+        plans.removeAll(); spoken.removeAll()
+        _ = manager.routeIntent("Send him the message", source: .voice, chatID: "replay")
+        let askedWhoAndWhat = spoken.last ?? ""
+        _ = manager.routeIntent("Ravi Kishan Paliwal on WhatsApp", source: .voice, chatID: "replay")
+        let askedWords = spoken.last ?? ""
+        let nothingYet = plans.isEmpty
+        _ = manager.routeIntent("good morning, reaching by 10", source: .voice, chatID: "replay")
+        let replayed = plans.first?.0
+        check(nothingYet && askedWhoAndWhat.contains("Who should I message") && askedWords == "What exactly should I say to Ravi Kishan Paliwal? I'll use your words as they are."
+              && replayed?.contact == "Ravi Kishan Paliwal" && replayed?.text == "good morning, reaching by 10" && replayed?.mode == .send,
+              "1 Dec replay: \"Send him the message\" sent nothing; the whole name was kept; the words came from the user (\(askedWhoAndWhat) → \(askedWords))")
+        plans.removeAll(); spoken.removeAll()
+        _ = manager.routeIntent("Send him the message", source: .voice, chatID: "replay")
+        check(plans.isEmpty && spoken.last == "What exactly should I say to Ravi Kishan Paliwal? I'll use your words as they are.",
+              "with Ravi known, \"Send him the message\" asks for the exact words instead of sending old or placeholder text (\(spoken.last ?? "-"))")
+        _ = manager.routeIntent("the same message", source: .voice, chatID: "replay")
+        check(plans.isEmpty && spoken.last == "Tell me the exact words and I'll type them.", "\"the same message\" is still not words to send")
+        manager.pendingMessage = nil
+
+        // The English "use" isn't the Hindi pronoun: a hotel request stays a hotel request.
+        plans.removeAll(); toolLanes.removeAll()
+        _ = manager.routeIntent("And use browser control and see and find me the best hotel in New York also.", source: .voice, chatID: "replay")
+        check(plans.isEmpty && !toolLanes.contains(.message), "\"And use browser control … hotel\" didn't become a message to Ravi (\(toolLanes.map(\.name)))")
+
+        // "A polite message saying…": Luno writes it and the plan says so.
+        manager.messageComposer = { _, _ in "Hi Mom, I'm running a little late. Sorry!" }
+        plans.removeAll()
+        _ = manager.routeIntent("send Mom a polite message on WhatsApp saying I'll be late", source: .voice, chatID: "written")
+        let composeDeadline = ContinuousClock.now + .seconds(2)
+        while plans.isEmpty && ContinuousClock.now < composeDeadline { try? await Task.sleep(for: .milliseconds(20)) }
+        let written = plans.first?.0
+        check(written?.textSource == .lunoWrote && written?.text == "Hi Mom, I'm running a little late. Sorry!" && written.map { MessageIntent.source(ofGoal: $0.goal) } == .lunoWrote,
+              "\"a polite message saying I'll be late\": Luno wrote it, and the goal marks it as Luno's words (\(written?.text ?? "-"))")
+
         print(failures == 0 ? "All messaging checks passed" : "\(failures) messaging check(s) failed")
         exit(failures == 0 ? 0 : 1)
     }
