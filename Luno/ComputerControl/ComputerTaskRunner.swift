@@ -313,7 +313,8 @@ final class ComputerTaskRunner: ObservableObject {
                                                           recipes: AppRecipes.recipes(goal: goal, screen: screen)),
                 screenCaptures: captures, conversationHistory: [])
             request.plannerInstructions = ComputerPlanner.instructions
-            request.effort = lane == .slow ? "medium" : "low"
+            // Settings → Brain → Planning (medium by default) for multi-step tasks; quick ones stay fast.
+            request.effort = lane == .slow ? BrainRole.planning.effort() : "low"
             request.workerLane = lane == .slow ? nil : "voice"
 
             let reply: PlannerReply

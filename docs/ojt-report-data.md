@@ -324,3 +324,25 @@ Sources:
 | Overlays kept off the field being typed in | None | Helpers, answer cards, toasts, previews |
 
 Sources: `LunoTests/OverlayTests.swift` (56/56); `scripts/test-overlays.sh` (17/17).
+
+### Bug 3: the brain's decisions
+
+| Measure | Before | After |
+|---|---|---|
+| `tests/brain_eval.jsonl` (60 cases: intent, helper, allowed tools, message mode and text, tabs, diagram, stop) | 38/60 (63%) | 60/60 (100%)* |
+| Research jobs (flights, hotels, trips, shopping) | 1/15 | 15/15 |
+| Answers that shouldn't start a task ("Hello WhatsApp", "You paste it…") | 8/12 | 12/12 |
+| App tasks | 3/5 | 5/5 |
+| Files | 0/2 (every helper had the shell) | 2/2 |
+| Helpers with Codex's shell | all six | the Coder only (switched off in the thread config; any other tool call is refused and logged) |
+| The 14 real requests from the 1 and 2 Dec logs | 5/14 routed right | 14/14 |
+| Results that show where their numbers came from | none (no rule, no place on the card) | Browser and Research helpers must cite URLs; the card lists the sources, or flags figures with no source |
+
+*The eval was written and the router tuned against it in the same session, so 100% overstates real-world accuracy. A fresh set of requests from the next test session is the honest check.
+
+The "before" is the code after bugs 1, 2 and 4, so message cases already passed (8/8). By intent before and after: answer 8→12/12, app 3→5/5, file 0→2/2, job 1→15/15, message 8/8, point 4/4, browser 4/4, system 4/4, tab 4/4, stop 1/1, Circle 1/1.
+
+Sources:
+- `scripts/test-brain-eval.sh`;
+- `LunoTests/AgentRolesTests.swift`;
+- [docs/bugs/weak-decisions.md](bugs/weak-decisions.md).

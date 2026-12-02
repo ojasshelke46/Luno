@@ -927,6 +927,23 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - Audit: [docs/overlays.md](overlays.md).
 - **Tests:** `OverlayTests` 56/56; `scripts/test-overlays.sh` 17/17.
 
+### Prompt 12I bug 3: the brain made bad decisions (2026-12-02)
+
+- **Diagnosis:** [docs/bugs/weak-decisions.md](bugs/weak-decisions.md).
+  - Every Codex helper thread had Codex's built-in shell; that's the "Running /bin/zsh" on the Browser card.
+  - Travel and shopping research had no routing rule (flights became a voice answer, "plan my trip" an app task).
+  - "Hello WhatsApp" and "You paste it" started computer tasks.
+- **Fix:**
+  - `Luno/Planner/AgentRoles.swift`: `AgentToolPolicy`, enforced in code. Only the Coder keeps the shell (`features.shell_tool` / `unified_exec` off otherwise); dynamic tools are filtered; any other call is refused and logged. Plus `BrainRole`.
+  - Settings → Brain → Reasoning per role: spoken answers low; planning and helpers medium.
+  - `IntentRouter` fixes.
+  - Helpers get a situation block (front app and window, active tab, last 6 turns, chat rules, memories, the planner's choice).
+  - Plan first, shown as "2/4 · step" in the pill.
+  - Sources are required and shown on the result card, or flagged when missing.
+- **Tests:**
+  - `tests/brain_eval.jsonl` (60 cases): 38/60 → 60/60. Real 1–2 Dec requests: 5/14 → 14/14.
+  - `AgentRolesTests`.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

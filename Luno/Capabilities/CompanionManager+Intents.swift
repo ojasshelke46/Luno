@@ -139,7 +139,12 @@ extension CompanionManager {
         case .browserTask:
             return startBrowserTask(resolved, source: source, chatID: chatID)
         case .job:
-            agents.start(task: resolved)
+            // With what Luno knows right now: the front app, the user's tab, recent turns, rules and memories.
+            Task { [weak self] in
+                guard let self else { return }
+                let situation = await self.situation(for: resolved, chatID: chatID)
+                self.agents.start(task: resolved, situation: situation)
+            }
             speakWhenFree("On it. I'll work on that in the background.")
             return true
         case .answer, .point, .systemSetting, .circleQuery:

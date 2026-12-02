@@ -280,7 +280,7 @@ final class AgentHUDController {
         return panel
     }
 
-    static let pillSize = CGSize(width: 168, height: 30)
+    static let pillSize = CGSize(width: 240, height: 30)
 
     /// Just below the menu bar, to the right of the notch (or the top centre).
     static func pillFrame(size: CGSize) -> CGRect {
@@ -331,6 +331,13 @@ private struct HelpersPill: View {
 
     private var running: [AgentCenter.Job] { center.jobs.filter { !$0.isQuiet && $0.isRunning } }
 
+    /// "2/4 · Set BLR → NYC": the first helper's current plan step, ticked off as it goes.
+    private var step: String? {
+        guard let job = running.first, !job.plan.isEmpty else { return nil }
+        let index = job.plan.firstIndex { $0.status != .completed } ?? job.plan.count - 1
+        return "\(index + 1)/\(job.plan.count) · \(job.plan[index].text)"
+    }
+
     var body: some View {
         Button(action: actions.onExpand) {
             HStack(spacing: LunoDS.Spacing.xxs) {
@@ -339,7 +346,8 @@ private struct HelpersPill: View {
                         SubagentMascotView(kind: job.helper, phase: job.helperPhase, size: 18).frame(width: 20, height: 20)
                     }
                 }
-                Text("\(running.count + tasks.tasks.count) working").lunoText(.caption).fontWeight(.semibold).foregroundStyle(palette.text)
+                Text(step ?? "\(running.count + tasks.tasks.count) working").lunoText(.caption).fontWeight(.semibold).foregroundStyle(palette.text)
+                    .lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down").font(LunoDS.bodyFont(size: 9, weight: .bold)).foregroundStyle(palette.secondaryText)
             }
@@ -583,6 +591,20 @@ private struct AgentJobCard: View {
             Text(failure).lunoText(.callout).foregroundStyle(palette.text).fixedSize(horizontal: false, vertical: true)
         } else if !job.summary.isEmpty {
             Text(job.summary).lunoText(.callout).foregroundStyle(palette.text).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+        }
+        // Where the numbers came from (Prompt 12I bug 3).
+        if !job.sources.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Sources").lunoText(.caption).fontWeight(.semibold).foregroundStyle(palette.secondaryText)
+                ForEach(job.sources.prefix(5), id: \.self) { url in
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Text(url.host ?? url.absoluteString).lunoText(.caption).underline().foregroundStyle(palette.text).lineLimit(1)
+                    }
+                    .buttonStyle(.plain).lunoPointerCursor().help(url.absoluteString)
+                }
+            }
+        } else if job.failure == nil, AgentToolPolicy.needsSources(job.summary, kind: job.toolRole) {
+            LunoChip(title: "No sources given: check these numbers", systemImage: "exclamationmark", fill: LunoDS.Colors.lunoYellow)
         }
         ForEach(job.outputs, id: \.self) { file in
             HStack(spacing: LunoDS.Spacing.xs) {

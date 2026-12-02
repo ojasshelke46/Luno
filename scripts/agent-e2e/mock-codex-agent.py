@@ -49,16 +49,17 @@ def laptops_script(thread):
         <table border=1 cellpadding=6><tr><th>Laptop</th><th>Price</th><th>CPU</th></tr>
         <tr><td>Alpha 14</td><td>₹74,990</td><td>Ryzen 7</td></tr><tr><td>Beta 15</td><td>₹78,500</td><td>Core i5</td></tr>
         <tr><td>Gamma Air</td><td>₹79,900</td><td>M-series</td></tr></table><p>Sources: fixture data.</p></body></html>""")
-    note(thread, "item/started", turnId=threads[thread]["turn"], item={"type": "commandExecution", "id": "c1", "command": "ls tmp"})
-    # Inside the job folder and harmless: Luno answers at once, nobody is asked.
+    # Prompt 12I bug 3: a Research helper has no shell. Its thread config switches Codex's shell off, and any
+    # shell request that still arrives is declined at once (here, inside its own folder and harmless).
+    assert threads[thread]["config"].get("features", {}).get("shell_tool") is False, threads[thread]["config"]
     reply = yield ask(thread, "item/commandExecution/requestApproval",
                       {"itemId": "c1b", "kind": "command", "startedAtMs": 0, "environmentId": None,
                        "command": "python3 make_chart.py", "cwd": cwd, "reason": "Run a local script"})
-    assert reply["decision"] == "accept", reply
+    assert reply["decision"] == "decline", reply
     reply = yield ask(thread, "item/commandExecution/requestApproval",
                       {"itemId": "c2", "kind": "command", "startedAtMs": 0, "environmentId": None,
                        "command": "curl -s https://example.com/prices.json", "reason": "Fetch a price list (needs network)"})
-    assert reply["decision"] in ("accept", "decline"), reply
+    assert reply["decision"] == "decline", reply
     reply = yield ask(thread, "item/tool/call", {"callId": "p1", "namespace": None, "tool": "render_pdf",
                       "arguments": {"html_path": "tmp/laptops.html", "pdf_path": "output/Laptops under 80k.pdf", "one_page": True}})
     assert reply["success"] is True, reply
@@ -70,6 +71,22 @@ def laptops_script(thread):
         report.write("# Report\n\nCompared three laptops under ₹80,000. Sources: fixture data.\n")
     plan(thread, 4)
     finish(thread, "I made a one-page PDF comparing three laptops under ₹80,000. It's in output/Laptops under 80k.pdf.")
+
+def coder_script(thread):
+    # The Coder keeps Codex's shell (sandboxed to its folder): a safe command there is approved at once,
+    # one that needs the network asks the user.
+    cwd = threads[thread]["cwd"]
+    assert "shell_tool" not in threads[thread]["config"].get("features", {}), threads[thread]["config"]
+    plan(thread, 0)
+    reply = yield ask(thread, "item/commandExecution/requestApproval",
+                      {"itemId": "k1", "kind": "command", "startedAtMs": 0, "environmentId": None,
+                       "command": "python3 make_chart.py", "cwd": cwd, "reason": "Run a local script"})
+    assert reply["decision"] == "accept", reply
+    reply = yield ask(thread, "item/commandExecution/requestApproval",
+                      {"itemId": "k2", "kind": "command", "startedAtMs": 0, "environmentId": None,
+                       "command": "curl -s https://example.com/prices.json", "reason": "Fetch a price list (needs network)"})
+    assert reply["decision"] in ("accept", "decline"), reply
+    finish(thread, "I ran the script in the job folder.")
 
 def delete_script(thread):
     plan(thread, 0)
@@ -179,6 +196,7 @@ for line in sys.stdin:
         assert {os.path.basename(root) for root in roots[1:]} == {"Desktop", "Documents", "Downloads"}, roots
         task = params["input"][0]["text"].lower()
         script = (gmail_script if "gmail" in task else browser_script if "browser" in task else laptops_script if "laptop" in task
+                  else coder_script if "python" in task
                   else delete_script if "delete" in task else unattended_script if "unattended" in task else slow_script)
         threads[thread]["script"] = script(thread)
         send({"id": message["id"], "result": {"turn": {"id": threads[thread]["turn"], "status": "inProgress", "items": []}}})

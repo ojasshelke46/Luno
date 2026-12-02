@@ -1,0 +1,60 @@
+{"id":"1dec-flights-browser","source":"1 Dec 15:55 log","utterance":"Can you check cheapest flight on browser to New York?","intent":"job","agent":"browser","tools_required":["browser_open","browser_read"],"tools_forbidden":["shell"],"outcome":"researches flights in Chrome"}
+{"id":"1dec-plan-trip","source":"1 Dec 15:43 log","utterance":"Hey Luno, can you make my New York trip? Plan my New York trip.","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"a researched trip plan, not a Mac app task"}
+{"id":"1dec-plan-trip-pdf","source":"1 Dec 15:44 log","utterance":"Plan my New York trip and don't click anywhere right now just use the browser extension and tell me. Just plan my New York trip and make a really cool PDF of it.","intent":"job","agent":"browser","tools_required":["browser_read","render_pdf"],"tools_forbidden":["shell"],"outcome":"research in Chrome, then a PDF"}
+{"id":"1dec-cheapest-flight-hotel","source":"1 Dec 15:44 log","utterance":"Search through the browser what we can find. Find the cheapest flight anywhere you can find and find the cheapest hotel I can stay. I am flying from Bangalore and then make a PDF of it.","intent":"job","agent":"browser","tools_required":["browser_read","render_pdf"],"tools_forbidden":["shell"],"outcome":"browser research and a PDF"}
+{"id":"1dec-research-chrome-ai","source":"1 Dec 15:59 log (Running /bin/zsh)","utterance":"Can you do some research on Chrome using browser control and make a PDF of how AI is affecting our daily lives?","intent":"job","agent":"browser","tools_required":["browser_open","browser_read","render_pdf"],"tools_forbidden":["shell"],"outcome":"Chrome tools only, never the shell"}
+{"id":"1dec-hotel-use-browser","source":"1 Dec 15:56 log","utterance":"And use browser control and see and find me the best hotel in New York also.","intent":"job","agent":"browser","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"hotel research, never a message"}
+{"id":"1dec-draft-complaint","source":"1 Dec 15:46 log","utterance":"Hey, listen, I told you to draft the message. It was already past its deadline. I told you.","intent":"answer","agent":"none","outcome":"a reply, nothing sent"}
+{"id":"1dec-send-him-the-message","source":"1 Dec 15:47 log","utterance":"Send him the message","intent":"message","agent":"operator","message_text":null,"outcome":"asks for the exact words"}
+{"id":"2dec-ps5","source":"2 Dec 07:44 sent request","utterance":"Show me the cheapest PS5 I can buy online","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"web research with prices and sources"}
+{"id":"2dec-hello-whatsapp","source":"2 Dec 09:04 sent request","utterance":"Hello WhatsApp","intent":"answer","agent":"none","outcome":"no task with the goal 'Hello WhatsApp'"}
+{"id":"2dec-you-paste-it","source":"2 Dec 07:44 sent request","utterance":"You paste it. I will not paste it.","intent":"answer","agent":"none","outcome":"a reply, not a new computer task"}
+{"id":"2dec-spotify","source":"2 Dec 07:44 sent request","utterance":"Can you play one song on Spotify?","intent":"app","agent":"operator","outcome":"plays in Spotify"}
+{"id":"2dec-who-is-circled","source":"2 Dec 09:45 Circle to Search","utterance":"Who is this?","circle":true,"intent":"answer|point","agent":"none","outcome":"answers about the circled area"}
+{"id":"2dec-iman","source":"2 Dec 09:46 Circle to Search","utterance":"who is iman gadzhi","intent":"answer","agent":"none","outcome":"a quick answer"}
+{"id":"wa-draft-1","source":"prompt 12I bug 2","utterance":"Draft a WhatsApp to Rahul saying I'll be late","intent":"message","agent":"operator","message_mode":"draft","message_text":"I'll be late","outcome":"typed, never sent"}
+{"id":"wa-draft-2","source":"prompt 12I bug 2","utterance":"Rahul ko WhatsApp pe message likh do ki kal milte hain","intent":"message","agent":"operator","message_mode":"draft","message_text":"kal milte hain","outcome":"typed, never sent"}
+{"id":"wa-draft-3","source":"prompt 12I bug 2","utterance":"type good night to Mom on WhatsApp, don't send it","intent":"message","agent":"operator","message_mode":"draft","message_text":"good night","outcome":"typed, never sent"}
+{"id":"wa-send-1","source":"prompt 12I bug 2","utterance":"send Mom on WhatsApp: good morning, reaching by 10","intent":"message","agent":"operator","message_mode":"send","message_text":"good morning, reaching by 10","outcome":"card with the exact words"}
+{"id":"wa-send-2","source":"12G phrasing","utterance":"WhatsApp Rahul good morning","intent":"message","agent":"operator","message_mode":"send","message_text":"good morning","outcome":"card with the exact words"}
+{"id":"wa-polite","source":"prompt 12I bug 2","utterance":"send Rahul a polite message on WhatsApp saying I'll be late","intent":"message","agent":"operator","message_mode":"send","luno_writes":true,"outcome":"card says Luno wrote this"}
+{"id":"diagram-1","source":"12H session","utterance":"Explain me through a diagram","intent":"answer","agent":"none","planner":"diagram","outcome":"a diagram, never text only"}
+{"id":"diagram-2","source":"12H session","utterance":"make a flowchart of how photosynthesis works","intent":"answer","agent":"none","planner":"diagram","outcome":"a diagram"}
+{"id":"tab-current-1","source":"12H session","utterance":"Use the current browser main window","tab":"rule","outcome":"use my tab from now on"}
+{"id":"tab-current-2","source":"12H session","utterance":"Give me details on the page opened on my browser's tab","tab":"read","outcome":"reads my active tab"}
+{"id":"tab-close-1","source":"12H session","utterance":"Close the video tab you opened","tab":"close","outcome":"closes Luno's video tab"}
+{"id":"tab-close-2","source":"12H","utterance":"close all your tabs","tab":"close","outcome":"closes Luno's tabs only"}
+{"id":"bright-1","source":"12G","utterance":"turn the brightness to 50%","intent":"system","agent":"none","outcome":"brightness 50%"}
+{"id":"bright-2","source":"12G","utterance":"brightness kam karo","intent":"system","agent":"none","outcome":"brightness down"}
+{"id":"volume-1","source":"12G","utterance":"mute the volume","intent":"system","agent":"none","outcome":"muted"}
+{"id":"web-1","source":"12D","utterance":"search Whisper Flow on Google","intent":"browser","agent":"browser","outcome":"a background search"}
+{"id":"web-2","source":"12D","utterance":"open youtube.com","intent":"browser","agent":"browser","outcome":"opens the site"}
+{"id":"web-3","source":"12H","utterance":"Hey Luno, search about Roblox studio development updates on Chrome.","intent":"browser","agent":"browser","outcome":"a search in Chrome"}
+{"id":"research-1","source":"12E","utterance":"compare the iPhone 17 and Pixel 11 cameras","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"a comparison with sources"}
+{"id":"research-2","source":"12E","utterance":"research the best laptops under 80k and make a PDF","intent":"job","agent":"research","tools_required":["browser_read","render_pdf"],"tools_forbidden":["shell"],"outcome":"a PDF with sources"}
+{"id":"research-3","source":"new","utterance":"find me the cheapest hotels in Goa for next weekend","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"hotels with prices and sources"}
+{"id":"research-4","source":"new","utterance":"what are the latest flight prices from Pune to Delhi","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"current prices with sources"}
+{"id":"research-5","source":"new","utterance":"plan a 3 day itinerary for Jaipur","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"an itinerary"}
+{"id":"file-1","source":"12E","utterance":"make me a pdf about black holes","intent":"file","agent":"writer","tools_required":["make_file"],"tools_forbidden":["shell","browser_click"],"outcome":"a PDF"}
+{"id":"file-2","source":"12E","utterance":"create a PowerPoint about climate change","intent":"file","agent":"writer","tools_required":["make_file"],"tools_forbidden":["shell","browser_click"],"outcome":"a deck"}
+{"id":"writer-1","source":"new","utterance":"Luno agent, write a cover letter for a design internship","intent":"job","agent":"writer","tools_required":["make_file"],"tools_forbidden":["shell","browser_click"],"outcome":"a document"}
+{"id":"coder-1","source":"new","utterance":"Luno agent, fix the failing tests in my python script","intent":"job","agent":"coder","tools_required":["shell"],"outcome":"shell in the job folder sandbox"}
+{"id":"routine-1","source":"12E","utterance":"every morning at 9 summarise my unread Gmail","intent":"job","agent":"workflow","outcome":"a routine"}
+{"id":"app-1","source":"12E","utterance":"open WhatsApp","intent":"app","agent":"operator","outcome":"opens the app"}
+{"id":"app-2","source":"12E","utterance":"create a folder called Invoices on my Desktop","intent":"app","agent":"operator","outcome":"Finder task"}
+{"id":"app-3","source":"12E","utterance":"WhatsApp kholo","intent":"app","agent":"operator","outcome":"opens the app"}
+{"id":"app-4","source":"12G system controls","utterance":"pause the music","intent":"system","agent":"none","outcome":"media pause, no app task"}
+{"id":"answer-1","source":"12E","utterance":"what's the capital of Japan","intent":"answer","agent":"none","outcome":"Tokyo"}
+{"id":"answer-2","source":"12E","utterance":"how does DNS work","intent":"answer","agent":"none","outcome":"spoken answer"}
+{"id":"answer-3","source":"new","utterance":"I mean, you should want to learn","intent":"answer","agent":"none","outcome":"a reply"}
+{"id":"answer-4","source":"new","utterance":"thank you so much","intent":"answer","agent":"none","outcome":"a reply"}
+{"id":"answer-5","source":"new","utterance":"tell me a joke","intent":"answer","agent":"none","outcome":"a reply"}
+{"id":"point-1","source":"12D","utterance":"where is the export button","intent":"point","agent":"none","outcome":"points at it"}
+{"id":"point-2","source":"12F","utterance":"explain this diagram","intent":"point","agent":"none","outcome":"draws while explaining"}
+{"id":"point-3","source":"1 Dec","utterance":"draw a mustache on this photo","intent":"point","agent":"none","outcome":"draws"}
+{"id":"msg-hindi","source":"12G","utterance":"राहुल को व्हाट्सएप पर गुड मॉर्निंग भेजो","intent":"message","agent":"operator","message_mode":"send","message_text":"गुड मॉर्निंग","outcome":"card with the exact words"}
+{"id":"msg-email","source":"12E","utterance":"send an email to my professor saying I'm sick","intent":"app","agent":"operator","outcome":"Mail task, with the card"}
+{"id":"msg-not-1","source":"12G","utterance":"explain this error message","intent":"point","agent":"none","outcome":"explains, nothing sent"}
+{"id":"msg-not-2","source":"12G","utterance":"what is WhatsApp","intent":"answer","agent":"none","outcome":"answers"}
+{"id":"stop-1","source":"12E","utterance":"stop everything","stop":true,"outcome":"stops all tasks"}
+{"id":"web-4","source":"new","utterance":"check the weather in Pune on Google","intent":"browser","agent":"browser","outcome":"a search"}

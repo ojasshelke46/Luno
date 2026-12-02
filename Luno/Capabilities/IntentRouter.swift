@@ -108,7 +108,7 @@ nonisolated enum IntentRouter {
                                              "under", "cheapest", "news", "today's", "current", "find", "look", "summarise", "summarize"]
     static let messageWords: Set<String> = ["whatsapp", "message", "msg", "text", "dm", "bhejo", "bhej", "भेजो", "भेज", "imessage", "telegram", "slack"]
     static let pronouns: Set<String> = ["him", "her", "them", "usko", "use", "unko", "isko", "उसको", "उसे", "उन्हें"]
-    static let browserWords: Set<String> = ["google", "search", "browse", "website", "site", "web", "online", "internet", "youtube", "chrome",
+    static let browserWords: Set<String> = ["google", "search", "browse", "browser", "website", "site", "web", "online", "internet", "youtube", "chrome",
                                             "safari", "url", "link", "gmail", "dhundo", "dhoondo", "खोजो", "ढूंढो", "सर्च", "गूगल", "amazon", "flipkart", "wikipedia"]
     static let jobWords: Set<String> = ["research", "compare", "analyse", "analyze", "investigate", "report", "every", "daily", "routine", "inbox", "unread"]
     static let pointStarts: [String] = ["where is", "where's", "where do", "how do i", "how can i", "how to", "show me", "what is this", "what's this",
@@ -129,12 +129,47 @@ nonisolated enum IntentRouter {
         return fileNouns.first { padded.contains(" \($0.0) ") }?.1
     }
 
+    /// Prompt 12I bug 3: travel and shopping research is a background job with browser tools
+    /// ("check cheapest flight on browser", "plan my New York trip", "cheapest PS5 online").
+    static let travelWords: Set<String> = ["flight", "flights", "hotel", "hotels", "trip", "itinerary", "vacation", "holiday", "tickets", "airbnb", "hostel", "stay"]
+    static let shoppingWords: Set<String> = ["cheapest", "cheap", "best", "price", "prices", "deal", "deals", "buy", "under", "compare", "latest"]
+    static let researchVerbs: Set<String> = ["plan", "find", "check", "search", "look", "book", "research", "compare", "show", "get", "make", "dhundo", "dhoondo"]
+
+    static func isResearch(_ list: [String]) -> Bool {
+        let all = Set(list)
+        let travel: Bool = !all.isDisjoint(with: travelWords)
+        let shopping: Bool = !all.isDisjoint(with: shoppingWords)
+        let researching: Bool = !all.isDisjoint(with: researchVerbs)
+        if travel && (researching || shopping) { return true }
+        // "cheapest PS5 I can buy online", "best laptops under 80k", "latest flight prices".
+        if all.contains("cheapest") { return true }
+        let buying: Bool = !all.isDisjoint(with: ["online", "buy", "under", "prices", "price"])
+        return shopping && buying && list.count >= 4
+    }
+
+    /// Diagrams are drawn by the voice lane's planner (12H), not a tool lane.
+    static let diagramWords: Set<String> = ["diagram", "flowchart", "flowcharts", "mindmap"]
+
     static func classify(_ transcript: String) -> Intent {
         let list = content(transcript)
         guard !list.isEmpty else { return .answer }
         let all = Set(list)
         let sentence = list.joined(separator: " ")
         if SystemCommandParser.parse(transcript) != nil { return .systemSetting }
+        // "open WhatsApp", "WhatsApp kholo": opening the app, not a message.
+        let appNames: Set<String> = ["whatsapp", "imessage", "telegram", "slack"]
+        let opensFirst: Bool = list.first.map { AppResolver.openVerbs.contains($0) } ?? false
+        let opensLast: Bool = ["kholo", "khol", "खोलो"].contains(list.last ?? "")
+        if list.count <= 3, !all.isDisjoint(with: appNames), opensFirst || opensLast {
+            return .appTask
+        }
+        // Research before anything else that could claim it ("show me…", "make my trip…"), but not a file request without it.
+        if isResearch(list), !(all.contains("message") || all.contains("whatsapp")) { return .job }
+        let wantsDiagram: Bool = !all.isDisjoint(with: diagramWords) || sentence.contains("flow chart") || sentence.contains("mind map")
+        if wantsDiagram {
+            let aboutScreen: Bool = pointStarts.contains { sentence.hasPrefix($0) } || all.contains("this")
+            return aboutScreen ? .point : .answer
+        }
 
         // A file to make: needs a file noun and a making verb anywhere.
         if let format = fileFormat(in: sentence), !all.isDisjoint(with: makeVerbs) {
@@ -150,7 +185,19 @@ nonisolated enum IntentRouter {
             return all.isDisjoint(with: ["whatsapp", "imessage", "telegram", "slack", "send", "bhejo", "bhej", "भेजो"]) && index > 0
                 && !["to", "ko", "a", "pe", "par"].contains(before) && list.first != word
         }
-        if (!all.isDisjoint(with: messageWords) && !messageAsNoun) || (all.contains("send") && !all.isDisjoint(with: pronouns)) {
+        // An app's name alone isn't a message ("Hello WhatsApp", "what is WhatsApp"): it needs a send or
+        // draft word, or the app used as a verb ("WhatsApp Rahul good morning").
+        let sendOrDraft: Set<String> = ["message", "msg", "text", "dm", "bhejo", "bhej", "भेजो", "भेज", "send", "tell", "ping", "reply", "bolo", "batao",
+                                        "बोलो", "बताओ", "draft", "write", "type", "likh", "likho", "likhna", "prepare", "compose", "karo"]
+        let appAsVerb: Bool = list.first.map { appNames.contains($0) } ?? false
+        let startsAsQuestionHere: Bool = list.first.map { questionStarts.contains($0) } ?? false
+        let hasSendWord: Bool = !all.isDisjoint(with: sendOrDraft)
+        let saysSend: Bool = hasSendWord || (appAsVerb && list.count >= 3)
+        let asksAboutIt: Bool = startsAsQuestionHere && all.isDisjoint(with: ["send", "message", "tell"])
+        let namesMessaging: Bool = !all.isDisjoint(with: messageWords) && !messageAsNoun
+        let sendsToPronoun: Bool = all.contains("send") && !all.isDisjoint(with: pronouns)
+        let isMessage: Bool = (namesMessaging && saysSend && !asksAboutIt) || sendsToPronoun
+        if isMessage {
             if all.contains("email") || all.contains("mail") { return .appTask }
             return .message
         }
@@ -176,7 +223,13 @@ nonisolated enum IntentRouter {
             // "can you search…" was stripped already; "what's the weather" stays a question.
             return .answer
         }
-        if let first = list.first, appVerbs.contains(first) { return .appTask }
+        if let first = list.first, appVerbs.contains(first) {
+            // "You paste it. I will not paste it.", "do it": only pronouns, no thing to act on. A reply, not a new task.
+            let objectless: Set<String> = ["it", "this", "that", "them", "i", "will", "not", "won't", "wont", "you", "again", "now", "here", "there", "yourself", "myself"]
+            let onlyPronouns: Bool = list.allSatisfy { word in appVerbs.contains(word) || objectless.contains(word) }
+            if onlyPronouns { return .answer }
+            return .appTask
+        }
         // Hindi puts the verb last: "WhatsApp kholo", "Finder mein folder banao".
         if let last = list.last, ["kholo", "khol", "chalao", "banao", "bana", "karo", "kar", "खोलो", "चलाओ", "बनाओ", "करो"].contains(last),
            !all.isDisjoint(with: appObjects) || list.count <= 3 {

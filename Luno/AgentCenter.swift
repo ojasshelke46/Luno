@@ -98,6 +98,12 @@ final class AgentCenter: ObservableObject {
         var isQuiet = false
         /// Which helper mascot runs it (research, browser, writer, coder, workflow).
         var helper: SubagentKind = .research
+        /// The helper whose tools the thread was given at start (Prompt 12I bug 3); fixed for the job.
+        var toolRole: SubagentKind = .research
+        /// URLs the result cites, for its card.
+        var sources: [URL] = []
+        /// Tool calls refused because this helper doesn't have that tool.
+        var blockedTools: [String] = []
 
         var helperPhase: SubagentPhase {
             switch status {
@@ -129,7 +135,8 @@ final class AgentCenter: ObservableObject {
     var onJobFinished: (Job) -> Void = { _ in }
     var onJobStarted: (() -> Void)?
     /// Reasoning effort for agent turns; the slow lane can afford to think.
-    var effort = "medium"
+    /// Settings → Brain → Helpers (medium by default).
+    var effort: String { BrainRole.helpers.effort() }
 
     private let server: CodexAppServer
     private var threadConfig: [String: Any]?
@@ -157,7 +164,7 @@ final class AgentCenter: ObservableObject {
     /// Starts a background job and returns its id. `context` is text the user
     /// was looking at (an answer card); `screenCaptures` are already shielded.
     @discardableResult
-    func start(task: String, context: String? = nil, screenCaptures: [CompanionScreenCapture] = [], routineID: String? = nil, quiet: Bool = false) -> String {
+    func start(task: String, context: String? = nil, situation: String? = nil, screenCaptures: [CompanionScreenCapture] = [], routineID: String? = nil, quiet: Bool = false) -> String {
         let task = task.trimmingCharacters(in: .whitespacesAndNewlines)
         let id = workspace.newJobID(for: task)
         let record = AgentJobRecord(id: id, title: Self.title(for: task), task: task, status: .working,
@@ -166,6 +173,7 @@ final class AgentCenter: ObservableObject {
         var job = Job(id: id, title: record.title, task: task, folder: folder, startedAt: record.startedAt)
         job.routineID = routineID
         job.helper = SubagentKind.classify(task: task, isRoutine: routineID != nil)
+        job.toolRole = job.helper
         job.isQuiet = quiet
         jobs.append(job)
         if !quiet {
@@ -173,11 +181,11 @@ final class AgentCenter: ObservableObject {
             if playsSounds { AgentSound.launch.play() }
         }
         Self.logger.info("🚀 agent job \(id, privacy: .public) · \(task, privacy: .public)")
-        Task { await run(jobID: id, task: task, context: context, screenCaptures: screenCaptures) }
+        Task { await run(jobID: id, task: task, context: context, situation: situation, screenCaptures: screenCaptures) }
         return id
     }
 
-    private func run(jobID: String, task: String, context: String?, screenCaptures: [CompanionScreenCapture]) async {
+    private func run(jobID: String, task: String, context: String?, situation: String? = nil, screenCaptures: [CompanionScreenCapture]) async {
         guard let folder = job(jobID)?.folder else { return }
         do {
             try await server.connect()
@@ -191,22 +199,26 @@ final class AgentCenter: ObservableObject {
                 servers["luno_apps"] = apps
                 config["mcp_servers"] = servers
             }
-            let instructions = AgentInstructions.developerInstructions(jobFolder: folder)
+            let role = job(jobID)?.toolRole ?? .research
+            config = AgentToolPolicy.threadConfig(config, for: role)
+            let instructions = AgentToolPolicy.instructions(for: role) + "\n\n" + AgentInstructions.developerInstructions(jobFolder: folder)
                 + AgentInstructions.capabilities(connectedApps: config["mcp_servers"].flatMap { ($0 as? [String: Any])?["luno_apps"] } == nil ? [] : connectedAppNames(),
                                                  browserConnected: browser?.isConnected == true)
-            let toolNames = (AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : [])).compactMap { $0["name"] as? String }
+            let offered = AgentToolPolicy.dynamicTools(AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : []), for: role)
+            let toolNames = offered.compactMap { $0["name"] as? String } + (AgentToolPolicy.allowsShell(role) ? ["shell (sandboxed)"] : [])
             let roots = AgentApprovalPolicy.safeRoots(jobFolder: folder)
             LunoLog.note(LunoLog.tools, "tools", "agent thread · sandbox workspace-write · approval on-request · network on · roots \(roots.map(\.lastPathComponent)) · tools: \(toolNames.joined(separator: ", "))")
             let started = try await server.request("thread/start", [
                 "modelProvider": "openai", "cwd": folder.path, "sandbox": "workspace-write", "approvalPolicy": "on-request",
                 "developerInstructions": instructions, "ephemeral": true, "config": config,
-                "dynamicTools": AgentTools.specs + (browser?.isConnected == true ? AgentTools.browserSpecs : []),
+                "dynamicTools": offered,
             ], timeout: .seconds(45))
             guard let threadID = (started["thread"] as? [String: Any])?["id"] as? String else { throw BrainFailure("Codex returned no thread") }
             update(jobID) { $0.threadID = threadID; $0.activity = "Planning…" }
 
             var prompt = Self.prompt(task: SensitiveText.redacted(task), context: context.map(SensitiveText.redacted))
             if let abilities = capabilityBlock() { prompt = abilities + "\n\n" + prompt }
+            if let situation, !situation.isEmpty { prompt = SensitiveText.redacted(situation) + "\n\n" + prompt }
             var input: [[String: Any]] = [["type": "text", "text": prompt]]
             for capture in screenCaptures {
                 input.append(["type": "text", "text": capture.label])
@@ -346,7 +358,14 @@ final class AgentCenter: ObservableObject {
             }
             update(jobID) { $0.plan = steps }
         case "item/started":
-            if let item = params["item"] as? [String: Any], let activity = Self.activity(for: item) {
+            if let item = params["item"] as? [String: Any], item["type"] as? String == "commandExecution",
+               let role = job(jobID)?.toolRole, !AgentToolPolicy.allowsShell(role) {
+                // Shouldn't happen (the shell is switched off for this thread); if it does, it's logged and stopped.
+                blockTool(jobID, AgentToolPolicy.shell, role: role, detail: item["command"] as? String)
+                if let threadID = job(jobID)?.threadID, let turnID = job(jobID)?.turnID {
+                    Task { _ = try? await server.request("turn/interrupt", ["threadId": threadID, "turnId": turnID]) }
+                }
+            } else if let item = params["item"] as? [String: Any], let activity = Self.activity(for: item) {
                 update(jobID) { $0.activity = activity }
             }
         case "item/completed":
@@ -393,6 +412,13 @@ final class AgentCenter: ObservableObject {
             server.respond(to: id, errorMessage: "No running Luno job for this request")
             return
         }
+        let role = job(jobID)?.toolRole ?? .research
+        // A shell command from a helper that has no shell: declined, whatever it is (Prompt 12I bug 3).
+        if method == "item/commandExecution/requestApproval", !AgentToolPolicy.allowsShell(role) {
+            blockTool(jobID, AgentToolPolicy.shell, role: role, detail: params["command"] as? String)
+            server.respond(to: id, result: ["decision": "decline"])
+            return
+        }
         if ["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"].contains(method),
            autoApprove(jobID, id, method, params) {
             return
@@ -401,6 +427,12 @@ final class AgentCenter: ObservableObject {
         case "item/tool/call":
             let tool = params["tool"] as? String
             let arguments = params["arguments"] as? [String: Any] ?? [:]
+            // Only this helper's tools: anything else is refused and logged.
+            if let tool, !AgentToolPolicy.allows(tool, for: role) {
+                blockTool(jobID, tool, role: role, detail: nil)
+                toolText(id, "Blocked: Luno's \(role.title) helper can't use \(tool). Use only your own tools.", success: false)
+                return
+            }
             if let tool, tool.hasPrefix("browser_") {
                 runBrowserTool(jobID, requestID: id, tool: tool, arguments: arguments)
             } else if tool == "render_pdf" {
@@ -522,10 +554,22 @@ final class AgentCenter: ObservableObject {
 
     // MARK: - Finishing
 
+    /// A tool this helper doesn't have: refused, logged, shown on its card.
+    func blockTool(_ jobID: String, _ tool: String, role: SubagentKind, detail: String?) {
+        LunoLog.note(LunoLog.tools, "tools", "blocked \(tool) for the \(role.title) helper (job \(jobID))", detail: detail)
+        update(jobID) {
+            $0.blockedTools.append(tool)
+            $0.activity = "Blocked \(tool == AgentToolPolicy.shell ? "a shell command" : tool): not a \(role.title) tool"
+        }
+    }
+
     private func finish(_ jobID: String, status: AgentJobRecord.Status, failure: String?) {
         guard let job = job(jobID), job.isRunning else { return }
         let outputs = workspace.outputs(for: jobID)
+        // Where the numbers came from: the URLs the result cites.
+        let cited = AgentToolPolicy.sources(in: job.summary + "\n" + ((try? String(contentsOf: job.report, encoding: .utf8)) ?? ""))
         update(jobID) {
+            $0.sources = Array(cited.prefix(8))
             $0.status = status
             $0.failure = failure
             $0.needsYou = nil

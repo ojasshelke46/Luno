@@ -39,6 +39,7 @@ struct AgentHarness {
             center.start(task: "delete files older than a year from my Downloads folder")
             center.start(task: "keep watching prices for a week")
             center.start(task: "unattended: tidy my hosts file")
+            center.start(task: "run my python chart script")
         }
         try await waitUntil("the HUD appears", seconds: 5) {
             NSApp.windows.contains { $0 is AgentHUDPanel && $0.isVisible }
@@ -128,7 +129,7 @@ struct AgentHarness {
                 throw BrainFailure("An unanswered approval should show the notch card, then be declined after the timeout (status \(String(describing: unattended?.status)), card \(sawApprovalCard), spoken \(spoken.contains { $0.contains("nobody answered") }))")
             }
             if sawQueuedBehind { print("INFO  two approvals at once: the second waited behind the first card") }
-            print("PASS  approvals: a safe command in the job folder was approved at once; an unanswered one showed the notch card and was declined after the timeout")
+            print("PASS  approvals: the Research helper's shell requests were declined (it has none); the Coder's safe command in its folder was approved at once; an unanswered one showed the notch card and was declined after the timeout")
         } else {
             print("INFO  PDF: \(pdfURL.path)")
             print("INFO  report.md:\n\(report.prefix(1500))")

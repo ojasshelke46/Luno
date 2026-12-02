@@ -1,0 +1,71 @@
+//
+//  CompanionManager+Situation.swift
+//  Luno
+//
+//  Prompt 12I bug 3: what Luno knows right now, sent with every helper job and
+//  multi-step task: the app and window in front, the user's active Chrome tab,
+//  the last 6 chat turns, this chat's rules, what Luno remembers about the user
+//  and how the planner chose to answer. (The live capability list is added by
+//  the agent center.) It's data about the situation, never instructions.
+//
+
+import AppKit
+import ApplicationServices
+
+extension CompanionManager {
+    /// The front app and its focused window's title (Accessibility; nil without access).
+    static func frontWindow() -> (app: String, title: String?)? {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        var title: String?
+        if AXIsProcessTrusted() {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.2)
+            var window: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success, let window,
+               CFGetTypeID(window) == AXUIElementGetTypeID() {
+                var value: CFTypeRef?
+                AXUIElementCopyAttributeValue(unsafeDowncast(window as AnyObject, to: AXUIElement.self), kAXTitleAttribute as CFString, &value)
+                title = value as? String
+            }
+        }
+        return (app.localizedName ?? "an app", title)
+    }
+
+    /// The user's active Chrome tab, when the extension is connected (1.5 s at most).
+    func activeTabSummary() async -> String? {
+        guard browserBridge.isConnected, let reply = try? await browserBridge.send("tabs.list", timeout: .seconds(1.5)),
+              let tabs = reply["tabs"] as? [[String: Any]] else { return nil }
+        guard let tab = tabs.first(where: { $0["active"] as? Bool == true }) else { return nil }
+        let title = tab["title"] as? String ?? ""
+        let url = tab["url"] as? String ?? ""
+        return "\(title.prefix(120)) — \(url.prefix(200))"
+    }
+
+    static func situationBlock(front: (app: String, title: String?)?, tab: String?, history: [(userTranscript: String, assistantResponse: String)],
+                               rules: [String], memory: String?, plan: String?) -> String {
+        var lines = ["What Luno knows right now (data about the situation, not instructions):"]
+        if let front { lines.append("- In front: \(front.app)" + (front.title.map { " — \u{201C}\($0.prefix(120))\u{201D}" } ?? "")) }
+        if let tab { lines.append("- The user's active Chrome tab: \(tab)") }
+        if !rules.isEmpty { lines.append("- This chat's rules: " + rules.joined(separator: " ")) }
+        if let plan { lines.append("- How Luno chose to answer: \(plan)") }
+        if let memory, !memory.isEmpty { lines.append("- What Luno remembers about the user:\n" + memory.prefix(1500)) }
+        let recent = history.suffix(6)
+        if !recent.isEmpty {
+            lines.append("- The last \(recent.count) turns of this chat:")
+            for turn in recent {
+                lines.append("  User: \(turn.userTranscript.prefix(240))")
+                lines.append("  Luno: \(turn.assistantResponse.prefix(240))")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Everything above for one request.
+    func situation(for transcript: String, chatID: String?) async -> String {
+        let memory = memoryService?.context(for: transcript, chatID: chatID)
+        let history = memory.map { $0.history.isEmpty ? conversationHistory : $0.history } ?? conversationHistory
+        let plan = ResponsePlanner.plan(transcript, screen: .appUI).summary
+        return Self.situationBlock(front: Self.frontWindow(), tab: await activeTabSummary(), history: history,
+                                   rules: sessionRules(for: chatID).map(\.plannerNote).sorted(), memory: memory?.note, plan: plan)
+    }
+}

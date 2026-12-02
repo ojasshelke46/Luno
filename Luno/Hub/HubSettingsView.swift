@@ -914,6 +914,15 @@ private struct BrainSettingsPage: View {
     var body: some View {
         SettingsPage(title: "Brain", subtitle: "Luno tries these in order. Voice answers use the fastest model on your ChatGPT plan that can see screenshots, picked automatically.") {
             BrainSettingsView(manager: manager, codex: manager.codexProvider)
+            // Prompt 12I bug 3: how hard the brain thinks, per role.
+            LunoCard {
+                VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                    Text("Reasoning").lunoText(.headline).foregroundStyle(palette.text)
+                    Text("Higher is smarter and slower. Spoken answers stay fast; planning and helpers think harder.")
+                        .lunoText(.caption).foregroundStyle(palette.secondaryText)
+                    ForEach(BrainRole.allCases, id: \.self) { role in BrainEffortRow(role: role) }
+                }
+            }
             LunoCard {
                 HStack {
                     Text("Connection").lunoText(.headline).foregroundStyle(palette.text)
@@ -1027,5 +1036,22 @@ private struct LessonsSettingsPage: View {
         }
         library.reload()
         message = imported == 0 ? "Nothing imported." : "Imported \(imported) pack\(imported == 1 ? "" : "s")."
+    }
+}
+
+/// One role's reasoning setting (Settings → Brain).
+private struct BrainEffortRow: View {
+    let role: BrainRole
+    @AppStorage private var effort: String
+
+    init(role: BrainRole) {
+        self.role = role
+        _effort = AppStorage(wrappedValue: role.defaultEffort, role.key)
+    }
+
+    var body: some View {
+        SettingRow(title: role.title) {
+            LunoTabs(options: BrainRole.efforts.map { ($0, $0.capitalized) }, selection: $effort)
+        }
     }
 }

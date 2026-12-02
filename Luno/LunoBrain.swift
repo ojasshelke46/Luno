@@ -17,8 +17,8 @@ struct LunoBrainRequest {
     /// Replaces the voice instructions (the computer-control planner). The
     /// reply is then plain text: no pointing header, parsed by the caller.
     var plannerInstructions: String?
-    /// Reasoning effort: "low" for voice and quick tasks, "medium" for multi-step ones.
-    var effort = "low"
+    /// Reasoning effort: Settings → Brain → spoken answers ("low" by default) unless a caller sets it.
+    var effort = BrainRole.quickAnswers.effort()
     /// The Worker's fast lane ("voice") or its default, stronger model (nil).
     var workerLane: String? = "voice"
 

@@ -35,7 +35,7 @@ struct IntentRouterTests {
         #expect(IntentRouter.classify("open youtube.com") == .browserTask)
         #expect(IntentRouter.classify("google the weather in Pune") == .browserTask)
         #expect(IntentRouter.classify("create a folder called OJT on the Desktop") == .appTask)
-        #expect(IntentRouter.classify("WhatsApp kholo") == .message)
+        #expect(IntentRouter.classify("WhatsApp kholo") == .appTask)          // 12I: opening the app, not a message
         #expect(IntentRouter.classify("Finder mein naya folder banao") == .appTask)
         #expect(IntentRouter.classify("play my liked songs on Spotify") == .appTask)
         #expect(IntentRouter.classify("send Rahul 'reaching in 10' on WhatsApp") == .message)

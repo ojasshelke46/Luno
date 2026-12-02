@@ -9,7 +9,7 @@
 
 import SwiftUI
 
-enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
     case research, browser, writer, coder, workflow, `operator`
     var id: String { rawValue }
 
@@ -24,7 +24,7 @@ enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var color: Color {
+    @MainActor var color: Color {
         switch self {
         case .research: LunoDS.Colors.researchGreen
         case .browser: LunoDS.Colors.browserPurple
@@ -68,6 +68,10 @@ enum SubagentKind: String, CaseIterable, Identifiable, Sendable {
         let text = " " + task.lowercased() + " "
         func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
         if has([" code", "script", "repo", "bug", " function", "swift", "python", "javascript", " api ", "github", "pull request"]) { return .coder }
+        // Housekeeping on the Mac's files needs the (sandboxed, approval-gated) shell: the Coder's tools (12I bug 3).
+        if has(["delete ", "move ", "rename ", "organise", "organize", "clean up", "tidy"]) && has([" file", "folder", "downloads", "desktop", "documents"]) {
+            return .coder
+        }
         if has(["website", " site", "browser", "chrome", "open the page", "web page", "fill the form", "log in to"]) { return .browser }
         if has(["write", "draft", "email", "essay", "letter", "blog", "post ", "caption", "rewrite", "summary of my notes"]) { return .writer }
         if has(["every ", "routine", "workflow", "automate", "each morning", "schedule"]) { return .workflow }
