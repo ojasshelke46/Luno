@@ -99,6 +99,13 @@ extension CompanionManager {
                                                             mode: held ? .draft : .send, source: .dictated), source: source, chatID: chatID)
             }
         }
+        // "send that to Rahul", "make it shorter", "do the same on …": something Luno made this session (Prompt 12J).
+        if forcedIntent == nil, routeArtifactReference(transcript, source: source, chatID: chatID) {
+            captureTask?.cancel()
+            captureTask = nil
+            voiceState = .idle
+            return true
+        }
         let referents = referents(for: chatID)
         // "Search it on Google" after a Roblox answer searches Roblox, not the word "it".
         let resolved = referents.resolveTopic(referents.resolve(transcript))
@@ -139,6 +146,11 @@ extension CompanionManager {
             return startFileTask(resolved, format: format, source: source, chatID: chatID)
         case .browserTask:
             return startBrowserTask(resolved, source: source, chatID: chatID)
+        case .compare:
+            guard let research = ResearchRequest.parse(resolved) else { return startBrowserTask(resolved, source: source, chatID: chatID) }
+            return startCompare(research, request: resolved, source: source, chatID: chatID)
+        case .insertText:
+            return startInsert(transcript, source: source, chatID: chatID)
         case .job:
             // With what Luno knows right now: the front app, the user's tab, recent turns, rules and memories.
             Task { [weak self] in
@@ -156,7 +168,8 @@ extension CompanionManager {
     /// A computer task in the background (up to three at once), whatever the trigger words.
     @discardableResult
     func startComputerTask(_ goal: String, source: ChatMessage.Source, chatID: String?, plan: EnginePlan? = nil, job: TaskScheduler.Job? = nil) -> Bool {
-        guard AXIsProcessTrusted() || plan?.engine == .browser else {
+        // Browser tabs and code jobs (compare) don't drive the Mac, so they don't need Accessibility.
+        guard AXIsProcessTrusted() || plan?.engine == .browser || plan?.engine == .code else {
             speakWhenFree("To do that I need Accessibility access. Turn on Luno in System Settings, Privacy and Security, Accessibility.")
             return true
         }

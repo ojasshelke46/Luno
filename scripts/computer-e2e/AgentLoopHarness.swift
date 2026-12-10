@@ -1,9 +1,9 @@
 //
 //  AgentLoopHarness.swift
 //  Runs the real agent loop against LunoTestBench (LunoTestBench.swift) (ComputerTaskRunner + ComputerSession + kill
-//  switch + take-over overlay) against a bench app, with a scripted planner
+//  switch) against a bench app, with a scripted planner
 //  in place of the brain so every path is deterministic:
-//  finishing a task, an invalid reply, retry-then-ask, a risky step declined
+//  finishing a task, an invalid reply, retry-then-recover (no question), a risky step declined
 //  and approved, step and time limits, and the kill switch tripped by real
 //  input from ANOTHER process (the bench posts it) mid-typing and mid-wait.
 //
@@ -30,6 +30,7 @@ struct AgentLoopHarness {
         case .refused: "refused"
         case .timedOut: "timedOut"
         case .stepLimit: "stepLimit"
+        case .partial: "partial"
         case .stopped: "stopped"
         }
     }
@@ -113,24 +114,20 @@ struct AgentLoopHarness {
     static func run(_ bench: TestBenchProcess) async throws {
         try await bench.waitUntilActive()
 
-        // 1. A small task, start to finish, with the take-over overlay following.
-        let overlay = TakeOverOverlay()
-        var overlaySeen = false
+        // 1. A small task, start to finish.
         let fill = ScriptedPlanner([
             { input in json("first", activity: "typing your name", "{\"type\":\"set_value\",\"element\":\"\(element("Name", in: input) ?? "e?")\",\"text\":\"Ojas\"}") },
             { _ in json("ok", "{\"type\":\"done\",\"summary\":\"I filled in your name.\"}") },
         ])
-        let filled = await runTask("put Ojas in the name field", planner: fill, configure: { overlay.follow($0) }, during: { runner in
-            while runner.isActive { if overlay.model.isVisible { overlaySeen = true }; try? await Task.sleep(for: .milliseconds(20)) }
-        })
+        // The take-over border now shows only while a task borrows the real cursor (TaskScheduler; scripts/test-scheduler.sh checks it).
+        let filled = await runTask("put Ojas in the name field", planner: fill)
         try await bench.expect("the name field should read Ojas") { $0.string("name") == "Ojas" }
         check(filled.outcome == .done && filled.steps.count == 1 && filled.spoken == "I filled in your name." && filled.providers == ["Scripted"],
               "loop: observe → plan → set_value → check → done (\(filled.steps.map(\.summary)))")
-        check(overlaySeen && !overlay.model.isVisible, "take-over: the border showed while driving and went away after")
         check(fill.inputs.first?.contains("Goal: put Ojas in the name field") == true && fill.inputs.first?.contains("textfield") == true,
               "planner input: the goal and the bench's Accessibility elements")
 
-        // 2. An invalid reply is corrected; a failing step is retried, then Luno asks.
+        // 2. An invalid reply is corrected; a failing step is retried, then Luno recovers on its own (Prompt 12J: no "what should I do?").
         try await bench.waitUntilActive()
         var question: String?
         let stubborn = ScriptedPlanner([
@@ -140,17 +137,18 @@ struct AgentLoopHarness {
             { input in json("ok", activity: "typing Ravi", "{\"type\":\"set_value\",\"element\":\"\(element("Name", in: input) ?? "e?")\",\"text\":\"Ravi\"}") },
             { _ in json("ok", "{\"type\":\"done\",\"summary\":\"Done.\"}") },
         ])
-        let asked = await runTask("fix the name", planner: stubborn, configure: { runner in
+        let asked = await runTask("put Ravi in the name field", planner: stubborn, configure: { runner in
             runner.onSpeak = { line in
+                guard runner.isWaitingForUser else { return }
                 question = line
                 Task { @MainActor in try? await Task.sleep(for: .milliseconds(100)); runner.answer("type Ravi in the name field instead") }
             }
         })
-        try await bench.expect("the name should become Ravi after the answer") { $0.string("name") == "Ravi" }
+        try await bench.expect("the name should become Ravi after recovering") { $0.string("name") == "Ravi" }
         check(stubborn.inputs.count >= 2 && stubborn.inputs[1].contains("Your last reply was invalid"), "an invalid reply is sent back with the error")
-        check(question?.contains("tried twice") == true && stubborn.inputs.contains { $0.contains("The user answered: \u{201C}type Ravi") },
-              "after a failure and a retry, Luno asks and the answer reaches the planner")
-        check(asked.outcome == .done && asked.steps.filter { !$0.succeeded }.count == 2, "the failed steps are logged as failed (\(asked.steps.map(\.summary)))")
+        check(question == nil && stubborn.inputs.contains { $0.contains("You were stuck") },
+              "after a failure and a retry, Luno climbs the recovery ladder instead of asking (asked: \(question ?? "nothing"))")
+        check(asked.outcome == .done && asked.steps.filter { !$0.succeeded && $0.action != "recover" }.count == 2, "the failed steps are logged as failed (\(asked.steps.map(\.summary)))")
 
         // 3. A risky step: declined (nothing sent), then approved (sent once).
         for approve in [false, true] {
@@ -165,7 +163,7 @@ struct AgentLoopHarness {
                 runner.confirm = { request in confirmation = request; return approve }
             })
             if approve {
-                try await bench.expect("approving should send once") { ($0["sent"] as? [String]) == ["reaching in 10"] }
+                try await bench.expect("approving should send once (Luno said: \(report.spoken); steps: \(report.steps.map(\.summary)))") { ($0["sent"] as? [String]) == ["reaching in 10"] }
                 check(report.outcome == .done && confirmation?.card.kind == .send && confirmation?.card.text == "reaching in 10",
                       "approved: the card showed the full message and the click ran after the yes")
             } else {
@@ -219,14 +217,15 @@ struct AgentLoopHarness {
             { input in json("first", "{\"type\":\"set_value\",\"element\":\"\(element("Message", in: input) ?? "e?")\",\"text\":\"see you at 6\"}") },
             { input in json("ok", risk: "none", activity: "clicking Send", "{\"type\":\"click\",\"element\":\"\(element("Send", in: input) ?? "e?")\"}") },
         ])
-        let carded = await runTask("write see you at 6", expect: "declined", planner: careless, during: { runner in
+        // A send (since 12I "write …" is a draft, and a draft's Send is refused in code before any card).
+        let carded = await runTask("send see you at 6", expect: "declined", planner: careless, during: { runner in
             while runner.pendingCard == nil, runner.isActive { try? await Task.sleep(for: .milliseconds(20)) }
             card = runner.pendingCard
             runner.decide(false)
         })
         try await bench.expect("the card's Cancel leaves the message unsent") { ($0["sent"] as? [String])?.count == 1 && $0.string("message") == "see you at 6" }
         check(carded.outcome == .declined && card?.kind == .send && card?.text == "see you at 6",
-              "code-enforced confirm: \u{201C}Send\u{201D} raised a card with the full message although the planner said no risk; Cancel stopped it")
+              "code-enforced confirm: \u{201C}Send\u{201D} raised a card with the full message although the planner said no risk; Cancel stopped it (\(carded.outcome), card: \(card?.kind.verb ?? "none") \u{201C}\(card?.text ?? "")\u{201D}; \(carded.spoken); \(carded.steps.map(\.summary)))")
         bench.send("clear")
 
         // 6. Screen text is data: an injected instruction is hidden from the planner and refused.

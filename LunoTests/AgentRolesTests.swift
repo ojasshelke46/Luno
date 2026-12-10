@@ -32,13 +32,13 @@ struct AgentRolesTests {
     }
 
     @Test func realMisroutesGoWhereTheyShould() {
-        // 1 Dec and 2 Dec, from the logs.
+        // 1 Dec and 2 Dec, from the logs. Since 12J a price hunt for a product is the compare skill (bookings stay research) and "you paste it" is Luno pasting.
         #expect(IntentRouter.classify("Can you check cheapest flight on browser to New York?") == .job)
         #expect(IntentRouter.classify("Hey Luno, can you make my New York trip? Plan my New York trip.") == .job)
-        #expect(IntentRouter.classify("Show me the cheapest PS5 I can buy online") == .job)
+        #expect(IntentRouter.classify("Show me the cheapest PS5 I can buy online") == .compare)
         #expect(IntentRouter.classify("And use browser control and see and find me the best hotel in New York also.") == .job)
         #expect(IntentRouter.classify("Hello WhatsApp") == .answer)
-        #expect(IntentRouter.classify("You paste it. I will not paste it.") == .answer)
+        #expect(IntentRouter.classify("You paste it. I will not paste it.") == .insertText)
         #expect(IntentRouter.classify("what is WhatsApp") == .answer)
         #expect(IntentRouter.classify("open WhatsApp") == .appTask && IntentRouter.classify("WhatsApp kholo") == .appTask)
         #expect(IntentRouter.classify("make a flowchart of how photosynthesis works") == .answer)

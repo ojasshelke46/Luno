@@ -91,7 +91,7 @@ nonisolated enum SafetyBlocklist {
     static let appNameWords: Set<String> = ["bank", "banking", "netbanking", "upi", "paytm", "phonepe", "gpay", "bhim", "paypal", "revolut",
                                             "zerodha", "kite", "groww", "upstox", "5paisa", "robinhood", "coinbase", "binance", "wazirx",
                                             "coindcx", "metamask", "trading", "broker", "brokerage", "wallet"]
-    static let appNamePhrases = ["google pay", "angel one", "amazon pay", "cred app", "wise money"]
+    static let appNamePhrases = KnownSites.paymentAppPhrases
     /// Window titles that only banking and payment pages have.
     static let windowTitlePhrases = ["netbanking", "net banking", "internet banking", "online banking", "retail banking login",
                                      "upi pin", "bhim upi", "corporate banking", "demat login", "trading login"]
@@ -342,13 +342,16 @@ nonisolated enum ComputerSafety {
         if case .typeText(let typed, _) = action {
             return (focused ?? "") + typed.replacingOccurrences(of: "\n", with: "").replacingOccurrences(of: "\r", with: "")
         }
-        if let focused, !focused.trimmingCharacters(in: .whitespaces).isEmpty { return focused }
         let boxes = (screen?.elements ?? []).filter {
             ["AXTextArea", "AXTextField", "AXComboBox"].contains($0.role) && !($0.value ?? "").isEmpty && !$0.isSecure && !$0.label.lowercased().contains("search")
         }
         let anchor = target(of: action, on: screen).map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
         let closest = anchor.flatMap { point in boxes.min { hypot($0.frame.midX - point.x, $0.frame.midY - point.y) < hypot($1.frame.midX - point.x, $1.frame.midY - point.y) } }
-        return (closest ?? boxes.last)?.value
+        // Clicking a Send button sends the box beside it, wherever focus was left (another field may still hold it);
+        // a key press sends the focused box.
+        if let closest { return closest.value }
+        if let focused, !focused.trimmingCharacters(in: .whitespaces).isEmpty { return focused }
+        return boxes.last?.value
     }
 }
 

@@ -246,7 +246,7 @@ final class NotchHubController {
         case .collapsed: frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info)
         case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
         case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
-        case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize, notch: notch, screen: info)
+        case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize(planLines: model.driving?.plan.count ?? 0), notch: notch, screen: info)
         case .confirm: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.confirmSize, notch: notch, screen: info)
         case .picker: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.pickerSize(options: model.picker?.options.count ?? 2), notch: notch, screen: info)
         case .expanded: frame = NotchGeometry.hangingWindowFrame(contentSize: model.hubSize, notch: notch, screen: info)
@@ -386,8 +386,14 @@ final class NotchHubController {
 
     /// Shows or clears the driving chip (the expanded or popped-out hub keeps its place).
     func setDriving(_ driving: NotchHubModel.Driving?) {
+        let planChanged = model.driving?.plan.count != driving?.plan.count
         model.driving = driving
         if driving != nil {
+            // Already driving: only the height can change (plan lines came or went).
+            if model.mode == .driving {
+                if planChanged, !model.isPoppedOut { setWindowFrame(for: .driving) }
+                return
+            }
             if model.mode == .notice { noticeTask?.cancel() }
             guard model.mode == .collapsed || model.mode == .notice || model.mode == .peek, !model.isPoppedOut else { return }
             shrinkTask?.cancel()
@@ -447,12 +453,11 @@ final class NotchHubController {
             .removeDuplicates()
             .sink { [weak self] card in self?.setConfirmation(card) }
             .store(in: &cancellables)
-        companionManager.computerTasks.$status
-            .removeDuplicates()
-            .sink { [weak self] status in
+        Publishers.CombineLatest(companionManager.computerTasks.$status.removeDuplicates(), companionManager.computerTasks.$planLines.removeDuplicates())
+            .sink { [weak self] status, plan in
                 switch status {
                 case .idle: self?.setDriving(nil)
-                case .running(let step, let activity): self?.setDriving(.init(step: step, activity: activity))
+                case .running(let step, let activity): self?.setDriving(.init(step: step, activity: activity, plan: plan))
                 case .confirming(let activity): self?.setDriving(.init(step: 0, activity: "Waiting for your OK: \(activity)", isWaiting: true))
                 case .waitingForAnswer(let question): self?.setDriving(.init(step: 0, activity: question, isWaiting: true))
                 }

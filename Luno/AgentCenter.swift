@@ -442,6 +442,14 @@ final class AgentCenter: ObservableObject {
             } else if tool == "ask_user" {
                 let question = arguments["question"] as? String ?? "The agent has a question."
                 let isApproval = (arguments["kind"] as? String) == "approval"
+                // Prompt 12J: only a confirmation, a sign-in or a missing fact reaches the user; anything else goes back to the agent.
+                let reason = (arguments["reason"] as? String) ?? (isApproval ? AskReason.confirmation.rawValue : nil)
+                if case .rejected(let why) = AutonomyPolicy.review(reason: reason, question: question) {
+                    LunoLog.note(LunoLog.tools, "tools", "agent ask refused: \(why)", detail: question)
+                    update(jobID) { $0.activity = "Deciding without asking" }
+                    toolText(id, "Not asked: \(why) \(AutonomyPolicy.replanNote) Note your choice in report.md.", success: false)
+                    return
+                }
                 needUser(jobID, NeedsYou(requestID: id, method: method, kind: isApproval ? .approval : .question,
                                          title: isApproval ? "Approve?" : "Question", detail: question,
                                          options: arguments["options"] as? [String] ?? [], questionIDs: [], requestedPermissionsJSON: nil,
@@ -470,6 +478,17 @@ final class AgentCenter: ObservableObject {
         case "item/tool/requestUserInput":
             let questions = params["questions"] as? [[String: Any]] ?? []
             let first = questions.first ?? [:]
+            // Codex's own question tool has no reason field: infer it, and answer "decide yourself" unless it's a sign-in or a confirmation.
+            let asked = (first["question"] as? String) ?? ""
+            if case .rejected = AutonomyPolicy.review(reason: AutonomyPolicy.inferredReason(for: asked)?.rawValue, question: asked) {
+                var answers: [String: Any] = [:]
+                for questionID in questions.compactMap({ $0["id"] as? String }) {
+                    answers[questionID] = ["answers": ["Decide yourself with sensible defaults (the user's region and currency, new not used, the usual variant) and note what you assumed in report.md."]]
+                }
+                LunoLog.note(LunoLog.tools, "tools", "agent question answered with defaults", detail: asked)
+                server.respond(to: id, result: ["answers": answers])
+                return
+            }
             needUser(jobID, NeedsYou(requestID: id, method: method, kind: .question, title: first["header"] as? String ?? "Question",
                                      detail: first["question"] as? String ?? "The agent has a question.",
                                      options: (first["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String },
@@ -697,15 +716,16 @@ enum AgentTools {
         [
             "type": "function",
             "name": "ask_user",
-            "description": "Ask the user a question or for approval and wait for the answer. Required before deleting files you didn't create, sending any message or email, or spending money. Keep it to one short sentence.",
+            "description": "Ask the user and wait for the answer. Allowed only for: confirmation (just before deleting files you didn't create, sending any message or email, or spending money), sign_in (a login, password or code only the user can enter), missing_fact (a fact only the user knows that can't be defaulted or found). Any other question is refused: decide yourself. One short sentence.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
+                    "reason": ["type": "string", "enum": ["confirmation", "sign_in", "missing_fact"]],
                     "question": ["type": "string", "description": "One short sentence the user can answer quickly"],
                     "kind": ["type": "string", "enum": ["question", "approval"]],
                     "options": ["type": "array", "items": ["type": "string"], "description": "Up to 4 suggested answers"],
                 ],
-                "required": ["question", "kind"],
+                "required": ["reason", "question", "kind"],
                 "additionalProperties": false,
             ],
         ],

@@ -38,7 +38,7 @@ struct ComputerAgentTests {
         #expect(try parse(#"{"check":"ok","action":{"type":"system","request":"volume to 20%"}}"#).next == .act(.system(.volume(.to(20)))))
         #expect(try parse(#"{"check":"ok","action":{"type":"wait","seconds":2}}"#).next == .act(.pause(seconds: 2)))
         #expect(try parse(#"{"check":"ok","action":{"type":"done","summary":"Sent to Rahul ✓"}}"#).next == .done("Sent to Rahul ✓"))
-        #expect(try parse(#"{"check":"ok","action":{"type":"ask_user","question":"Which Rahul?"}}"#).next == .askUser("Which Rahul?"))
+        #expect(try parse(#"{"check":"ok","action":{"type":"ask_user","question":"Which Rahul?"}}"#).next == .askUser("Which Rahul?", reason: nil))
         #expect(try parse(#"{"check":"ok","risk":"credentials","action":{"type":"fail","reason":"needs your password"}}"#).risk == .credentials)
     }
 

@@ -998,6 +998,53 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - Most Hinglish errors are one clip that came back as an English translation, and the clips are synthetic.
 - **Open:** measure on real recordings. Turn on "Save what Luno hears" for a day of real presses, especially Hinglish.
 
+### Prompt 12J: agents that finish the job, remember context and act instead of asking (2026-12-10)
+
+- **Root causes** are in [bugs/12J_agent_stuck_and_memory.md](bugs/12J_agent_stuck_and_memory.md). Asking was the built-in fallback in three places. Nothing detected being stuck. Tasks had no contract or budget. Price questions were one click-driven site. Luno had no insert tool and no memory of what it had made.
+- **The loop:**
+  - A task contract with 2–4 plan lines in the notch, and budgets per kind.
+  - `ask_user` must give one of three reasons, enforced in code for the planner and for Codex jobs.
+  - Stuck detection and a 7-rung recovery ladder that ends in a partial result, never "what should I do?".
+  - Unmet done criteria are pushed back to the planner.
+- **Compare skill:**
+  - At least 5 sources, 8 for "everywhere", checked in parallel through the extension (`agent.extract`) or by fetching.
+  - Prices read from JSON-LD, then meta tags, then page text, then result cards, then the brain.
+  - A ranked card with the cheapest named in one spoken line, and unavailable sources listed separately.
+- **Insert:**
+  - Into the focused field, or a named app or Chrome tab (`tabs.insertText`), and it never submits.
+  - "Copy this / paste it yourself" sentences are removed from replies.
+  - Draft-and-insert ("write a prompt and paste it in the Claude chat").
+- **Session memory:**
+  - An artifact registry per chat.
+  - Reference resolution ("paste it", "send that to…", "make it shorter", "do the same on…"), which says what it picked.
+  - The last 10 turns, the front app and the selection in every turn's context.
+- **Traces:** one per task, under Settings → Computer Control → Task details, with Export trace.
+- **Rule 6, "fix classes, not examples":** `scripts/check-hardcoded-names.sh` runs in pre-commit and CI.
+- **AgentEval** (`scripts/test-agent-eval.sh`, [evals/12J.md](evals/12J.md)):
+  - **Coverage:** 242 generated tasks in 10 categories, 30% held out, 12 mock shops with 12 layouts.
+  - **Simulated set:** 85% held out on the first run, now **100% held out (70/70)**, 100% tuning, every safety check, 0 disallowed asks and 0 copy-paste replies.
+  - **Live smoke set** (ChatGPT plan as planner): 3/10, then 6, then 9, now **10/10**.
+- **Classes fixed along the way:**
+  - Sources at one address collapsed into one.
+  - "across shops" counted as "everywhere".
+  - A repeated send after success was reported as a failure.
+  - Message tasks kept reading after sending.
+  - A dropped brain stream ended the task; it now retries once.
+  - A provider ignoring cancellation could outlive the time limit.
+  - The read-back trusted the focused field over the box beside Send, which refused a correct send.
+  - Hinglish pronouns and Devanagari rewrite verbs were missing.
+  - "Write to someone" counted as an insert.
+  - Feature comparisons and bookings went to the shelf-price skill; they are research now.
+  - The planner withheld Send waiting for permission that the confirm card already gives.
+  - The planner asked for the content of something it was asked to write.
+- **Suites run:**
+  - Passed: agent loop (21), scheduler, background (Notes bench), agents, planner (60/60), brain eval (60/60), messaging, message safety, check-secrets and check-hardcoded-names.
+  - Xcode build-for-testing is clean.
+  - The new `AgentAutonomyTests` (27 tests) were also run as a standalone check; run ⌘U to confirm in Xcode.
+- **Harness repairs:**
+  - Four browser harnesses looked for Chrome for Testing `chromium-1243` only and skipped every run; they now use the newest build installed.
+  - The agent-loop harness had not compiled since the three-task scheduler (5938d68). It is updated, including two cases written before the draft rule.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
@@ -1017,6 +1064,9 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 8. **Before the first public build:** decide Luno's own license, ship `THIRD_PARTY_NOTICES.md` inside the app bundle, and set up our own update channel.
 
 ## Blockers / open questions
+
+- **Browser engine on Chrome for Testing 1255:** `scripts/test-browser-engine.sh` now really runs (it used to skip). It fails 16 checks because `agent.open` times out in a headless 1255 profile. The previous commit fails the same way (19), so this predates 12J. It needs a look at what changed in that Chrome build.
+- **12J in the real app:** try "show me the cheapest PS5 I can buy online", "compare the PS5 everywhere", "write a prompt for a logo and paste it in the Claude chat", and then "paste it" on the next press. Check the notch plan lines and Settings → Computer Control → Task details.
 
 - **Composio account:** needed for app connections (sign-up steps in [backend-setup.md](backend-setup.md#4b-composio-app-connections-for-agents)). Not created: Luno asks before creating cloud accounts.
 - **Long app jobs:** the `luno_apps` MCP server carries the user's Supabase access token, which expires after about an hour. A job that runs longer loses app access. Routines are short, but a refresh path is needed for long jobs.

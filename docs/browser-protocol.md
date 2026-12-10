@@ -102,6 +102,14 @@ navigates, and later reads keep the numbering going rather than reusing refs.
 
 Since extension 1.3.0, reading also covers **open shadow roots and same-site iframes**: their elements get refs like any other (with `inside: "shadow"` or `"frame"`), clicks land at the right point, and their text follows the page's. `agent.snapshot` also adds the text of other sites' iframes (read only). On pages Chrome keeps extensions out of (its own pages, the Chrome Web Store), opening, reading and acting fail with `unsupported_page` and a plain message, never Chrome's raw error.
 
+### Extension 1.4.0: structured reading and insertion (Prompt 12J)
+
+| Command | Params | Result |
+|---|---|---|
+| `agent.extract` | `taskId`, `tabId`, `maxChars` (default 20,000), `ghost?` | `{ tabId, url, title, heading, jsonld: [any], meta: {key: value}, links: [{ href, text, context }], text }`. `meta` includes microdata `price` and `pricecurrency`. A link's `context` is the text of the nearest enclosing card that shows a price (up to 500 chars). No screenshot and no refs. |
+| `agent.back` | `taskId`, `tabId` | `{ tabId, url, title }`; `no_history` if there's no earlier page. |
+| `tabs.insertText` | `tabId` (any of the user's http(s) tabs), `text` | `{ tabId, inserted, field, url, title }`. Brings the tab forward, focuses the page's main text box (the focused one, else the largest in the lower part of the page), puts the caret at the end and inserts with `Input.insertText`. It **never presses Enter or clicks Send**. `no_input` when the page has no text box. |
+
 ```json
 { "ref": "e4", "role": "textbox", "label": "Email", "value": "ada@example.com", "required": true }
 { "ref": "e5", "role": "textbox", "label": "Password", "type": "password", "secret": true }

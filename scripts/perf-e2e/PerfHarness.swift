@@ -55,8 +55,12 @@ struct PerfHarness {
     }
 
     static func run() async -> Int32 {
-        let chrome = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/ms-playwright/chromium-1243/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+        // The newest Chrome for Testing Playwright installed (chromium-NNNN; the number changes with every Playwright update).
+        let playwrightCache = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/ms-playwright")
+        let newestChromium = ((try? FileManager.default.contentsOfDirectory(atPath: playwrightCache.path)) ?? [])
+            .filter { $0.hasPrefix("chromium-") }
+            .max { (Int($0.dropFirst("chromium-".count)) ?? 0) < (Int($1.dropFirst("chromium-".count)) ?? 0) } ?? "chromium-missing"
+        let chrome = playwrightCache.appendingPathComponent("\(newestChromium)/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
         guard FileManager.default.isExecutableFile(atPath: chrome.path) else { print("SKIP  Chrome for Testing isn't installed"); return 0 }
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-perf-\(UUID().uuidString.prefix(8))")
         let profile = root.appendingPathComponent("profile"), extensionFolder = root.appendingPathComponent("extension")

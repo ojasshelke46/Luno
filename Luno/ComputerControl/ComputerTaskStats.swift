@@ -66,15 +66,7 @@ final class ComputerTaskStats: ObservableObject {
     var summary: ComputerTaskSummary { ComputerTaskSummary(records) }
 
     func record(_ report: ComputerTaskRunner.Report, route: String) {
-        let outcome: String = switch report.outcome {
-        case .done: "done"
-        case .failed: "failed"
-        case .declined: "declined"
-        case .refused: "refused"
-        case .timedOut: "timedOut"
-        case .stepLimit: "stepLimit"
-        case .stopped: "stopped"
-        }
+        let outcome = ComputerTaskRunner.outcomeName(report.outcome)
         let seconds = Double(report.elapsed.components.seconds) + Double(report.elapsed.components.attoseconds) / 1e18
         records.append(ComputerTaskRecord(date: Date(), outcome: outcome, steps: report.steps.count, failedSteps: report.steps.filter { !$0.succeeded }.count,
                                           seconds: (seconds * 10).rounded() / 10, lane: report.lane.rawValue, route: route))

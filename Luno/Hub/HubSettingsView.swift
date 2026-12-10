@@ -805,6 +805,7 @@ private struct ComputerControlSettingsPage: View {
                     }
                 }
             }
+            TaskDetailsCard(store: TraceStore.shared)
             TrustedContactsCard()
             BlocklistCard()
         }

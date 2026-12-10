@@ -140,6 +140,15 @@ final class TaskScheduler: ObservableObject {
     @Published private(set) var borrowing: String?
     /// The task the notch shows (waiting ones first).
     @Published private(set) var status: ComputerTaskRunner.Status = .idle
+    /// The driving task's contract in 2–4 lines (goal, done when, assuming), for the notch.
+    @Published private(set) var planLines: [String] = []
+    /// Plan lines of custom jobs (compare), which have no runner.
+    private var jobPlanLines: [String: [String]] = [:]
+
+    func setPlanLines(_ id: String, _ lines: [String]) {
+        jobPlanLines[id] = lines
+        refreshAggregates()
+    }
 
     var maxParallel: () -> Int = { LunoSettings.shared.maxParallelTasks }
     var plan: (LunoBrainRequest) async throws -> (text: String, providerName: String)
@@ -323,6 +332,7 @@ final class TaskScheduler: ObservableObject {
         runner.$lastAction.sink { [weak self] action in self?.update(id) { $0.lastAction = action } }.store(in: &bag)
         runner.$pendingCard.sink { [weak self] _ in self?.refreshAggregates() }.store(in: &bag)
         runner.$pendingPicker.sink { [weak self] _ in self?.refreshAggregates() }.store(in: &bag)
+        runner.$planLines.sink { [weak self] _ in Task { @MainActor in self?.refreshAggregates() } }.store(in: &bag)
         subscriptions[id] = bag
     }
 
@@ -349,6 +359,7 @@ final class TaskScheduler: ObservableObject {
     private func cleanUp(_ id: String) {
         if let surface = surfaces.removeValue(forKey: id) { Task { await surface.finish() } }
         runners.removeValue(forKey: id)
+        jobPlanLines.removeValue(forKey: id)
         situations.removeValue(forKey: id)
         subscriptions.removeValue(forKey: id)
         locks = locks.filter { $0.value != id }
@@ -557,6 +568,9 @@ final class TaskScheduler: ObservableObject {
             newStatus = .running(step: step, activity: "\(tasks.count) tasks · \(activity)")
         }
         if status != newStatus { status = newStatus }
+        let lines = ordered.first { $0.status != .idle && !$0.planLines.isEmpty }?.planLines
+            ?? tasks.lazy.compactMap { self.jobPlanLines[$0.id] }.first ?? []
+        if planLines != lines { planLines = lines }
     }
 
     private func update(_ id: String, _ change: (inout TaskItem) -> Void) {

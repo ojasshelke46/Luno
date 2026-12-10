@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The agent loop against a bench app with a scripted planner: finishing,
 # invalid replies, retry-then-ask, risky steps declined/approved, limits,
-# take-over overlay, and the kill switch tripped by real input from another
+# and the kill switch tripped by real input from another
 # process. Needs Accessibility for the terminal; don't touch the Mac (~20 s).
 set -euo pipefail
 cd "$(dirname "$0")/.."

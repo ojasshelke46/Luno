@@ -25,6 +25,8 @@ struct BrainEvalHarness {
         case .message: "message"
         case .job: "job"
         case .circleQuery: "circle"
+        case .compare: "compare"
+        case .insertText: "insertText"
         }
     }
 

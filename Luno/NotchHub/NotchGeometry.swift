@@ -47,6 +47,10 @@ nonisolated enum NotchGeometry {
     static let peekSize = CGSize(width: 460, height: 112)
     static let noticeSize = CGSize(width: 460, height: 108)
     static let drivingSize = CGSize(width: 440, height: 84)
+    /// Taller by one caption line per plan line (Prompt 12J), up to four.
+    static func drivingSize(planLines: Int) -> CGSize {
+        CGSize(width: drivingSize.width, height: drivingSize.height + CGFloat(min(max(planLines, 0), 4)) * 16)
+    }
     static let confirmSize = CGSize(width: 480, height: 240)
     static func pickerSize(options: Int) -> CGSize { CGSize(width: 420, height: 108 + CGFloat(min(options, 5)) * 42) }
     /// Room for the hard shadow and the spring's overshoot around the panel.

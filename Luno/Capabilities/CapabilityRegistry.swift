@@ -115,6 +115,8 @@ final class CapabilityRegistry: ObservableObject {
         case .appTask: .computerControl
         case .message: .whatsapp
         case .job: .brain
+        case .compare: nil
+        case .insertText: .computerControl
         }
     }
 

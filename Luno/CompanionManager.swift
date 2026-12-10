@@ -388,6 +388,11 @@ final class CompanionManager: ObservableObject {
     var warnedAboutVoiceOver = false
     /// Web searches whose summary goes into a card other than the usual one (the circle card).
     var webSearchSummaryHandlers: [String: (String) -> Void] = [:]
+    /// Prompt 12J: what Luno made or found in this chat session (drafts, answers, tables, pages, files, prices).
+    var sessionArtifacts = ArtifactRegistry()
+    /// The chat those artifacts belong to; a new chat (or 30 minutes idle) starts a new registry.
+    var artifactChatID: String?
+    lazy var textInserter = TextInserter(bridge: browserBridge)
     /// Test harnesses: receive each lane dispatch and spoken line instead of
     /// starting agents or speaking aloud.
     var toolLaneObserver: ((Intent, String) -> Void)?
@@ -1202,7 +1207,9 @@ final class CompanionManager: ObservableObject {
                     conversationHistory: memoryContext.map { $0.history.isEmpty && chatStore == nil ? conversationHistory : $0.history } ?? conversationHistory,
                     replyLanguageCode: lastSpokenLanguageCode
                 )
-                brainRequest.memoryContext = memoryContext?.note
+                // Prompt 12J: what Luno made this session, the front window and the selection, every turn.
+                let sessionBlock = recordsHistory ? sessionContextBlock() : nil
+                brainRequest.memoryContext = [memoryContext?.note, sessionBlock].compactMap { $0 }.joined(separator: "\n\n").nilIfEmpty
 
                 beginSpeech()
                 // Teaching mode: each sentence's drawings appear when that sentence starts playing.
@@ -1218,6 +1225,9 @@ final class CompanionManager: ObservableObject {
                 // Refusal guard: the opening is checked before it's spoken. A
                 // very short opener ("Sure!") waits for the next sentence.
                 let guardsRefusals = recordsHistory && brainPrompt == nil
+                // "Copy this and paste it yourself": Luno has the tool, so the instruction is never said (Prompt 12J).
+                let guardsDoItYourself = guardsRefusals && DoItYourselfGuard.applies(toRequest: transcript)
+                var heldDoItYourself = false
                 var heldOpening: [String] = []
                 var checkedOpening = !guardsRefusals
                 @MainActor func enqueue(_ incoming: [String], final: Bool = false) {
@@ -1247,6 +1257,11 @@ final class CompanionManager: ObservableObject {
                         return
                     }
                     for sentence in sentences {
+                        if guardsDoItYourself, DoItYourselfGuard.matches(sentence) {
+                            heldDoItYourself = true
+                            LunoLog.note(LunoLog.router, "router", "held back a do-it-yourself line", detail: sentence)
+                            continue
+                        }
                         if !sentFirstSentence {
                             sentFirstSentence = true
                             turnTimer.mark(.firstSentence)
@@ -1260,7 +1275,7 @@ final class CompanionManager: ObservableObject {
                 }
                 var cardMarkdown: String?
                 var hasDrawn = false
-                let (spokenText, answeringProviderName) = try await brainRouter.streamReply(
+                let (rawSpokenText, answeringProviderName) = try await brainRouter.streamReply(
                     for: brainRequest,
                     onFirstToken: { turnTimer.mark(.brainFirstToken, detail: $0) },
                     onPoint: { point in
@@ -1333,6 +1348,7 @@ final class CompanionManager: ObservableObject {
                     }
                 )
                 turnTimer.mark(.brainComplete, detail: answeringProviderName)
+                var spokenText = guardsDoItYourself ? DoItYourselfGuard.strip(rawSpokenText) : rawSpokenText
                 usageCounter.countBrain(answeringProviderName)
                 try Task.checkCancellation()
                 // The last sentence, and the refusal check for a one-line reply,
@@ -1366,6 +1382,13 @@ final class CompanionManager: ObservableObject {
                 }
 
                 if recordsHistory {
+                    recordAnswerArtifact(transcript: transcript, spoken: spokenText, card: cardMarkdown)
+                    // The model told the user to copy and paste: Luno offers to do it instead.
+                    if heldDoItYourself {
+                        let offer = "Say \u{201C}paste it\u{201D} and where, and I'll put it there."
+                        if speaks { speechOutput.enqueue(offer) {} }
+                        spokenText += (spokenText.isEmpty ? "" : " ") + offer
+                    }
                     var chips: [String] = []
                     if let pointed = currentTurnPointedTarget { chips.append("pointed at \(pointed.label)") }
                     if !drawings.isEmpty { chips.append("drew \(drawings.count) mark\(drawings.count == 1 ? "" : "s")") }
@@ -1897,10 +1920,17 @@ extension CompanionManager {
             }
         }()
         // Web searches saved their own turn (with the summary card).
-        let savedItself = item.plan.appName == "Google" && report.outcome == .done
+        let savedItself = (item.plan.appName == "Google" && report.outcome == .done) || item.plan.appName == "Compare"
         if !savedItself {
             chatStore?.recordComputerTask(goal: origin?.goal ?? report.goal, source: origin?.source ?? .voice, answer: report.spoken,
                                           steps: report.steps, thumbnails: report.thumbnails, into: origin?.chatID, isStatus: isStatus)
+        }
+        // "Do the same on …" repeats this task; its result can be pasted or sent.
+        if item.plan.appName != "Compare" {
+            let goal = origin?.goal ?? report.goal
+            addArtifact(.taskResult, summary: TaskContract.short(goal, 60), content: report.spoken, request: goal)
+            conversationHistory.append((userTranscript: goal, assistantResponse: report.spoken))
+            if conversationHistory.count > 10 { conversationHistory.removeFirst(conversationHistory.count - 10) }
         }
         // "Send another to him" knows who "him" is.
         if case .done = report.outcome, let request = WhatsAppRequest.parse(report.goal) {

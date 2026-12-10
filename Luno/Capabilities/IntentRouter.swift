@@ -40,8 +40,12 @@ nonisolated enum Intent: Equatable, Sendable {
     case appTask
     /// Message someone (WhatsApp, Messages, Slack…).
     case message
-    /// Research, comparisons and other multi-step work for a background agent.
+    /// Research and other multi-step work for a background agent.
     case job
+    /// Prices or options across many sources at once (Prompt 12J): a ranked table, the cheapest said aloud.
+    case compare
+    /// Put text into the focused field or a named app or chat ("paste it", "draft … and paste it in …"). Never submits.
+    case insertText
     /// Circle to Search (the gesture sets this, never the words).
     case circleQuery
 
@@ -57,6 +61,8 @@ nonisolated enum Intent: Equatable, Sendable {
         case .appTask: "app task"
         case .message: "message someone"
         case .job: "multi-step job"
+        case .compare: "compare across sources"
+        case .insertText: "insert text"
         case .circleQuery: "circle query"
         }
     }
@@ -108,8 +114,8 @@ nonisolated enum IntentRouter {
                                              "under", "cheapest", "news", "today's", "current", "find", "look", "summarise", "summarize"]
     static let messageWords: Set<String> = ["whatsapp", "message", "msg", "text", "dm", "bhejo", "bhej", "भेजो", "भेज", "imessage", "telegram", "slack"]
     static let pronouns: Set<String> = ["him", "her", "them", "usko", "use", "unko", "isko", "उसको", "उसे", "उन्हें"]
-    static let browserWords: Set<String> = ["google", "search", "browse", "browser", "website", "site", "web", "online", "internet", "youtube", "chrome",
-                                            "safari", "url", "link", "gmail", "dhundo", "dhoondo", "खोजो", "ढूंढो", "सर्च", "गूगल", "amazon", "flipkart", "wikipedia"]
+    static let browserWords: Set<String> = Set<String>(["google", "search", "browse", "browser", "website", "site", "web", "online", "internet", "youtube", "chrome",
+                                            "safari", "url", "link", "gmail", "dhundo", "dhoondo", "खोजो", "ढूंढो", "सर्च", "गूगल"]).union(KnownSites.browserWords)
     static let jobWords: Set<String> = ["research", "compare", "analyse", "analyze", "investigate", "report", "every", "daily", "routine", "inbox", "unread"]
     static let pointStarts: [String] = ["where is", "where's", "where do", "how do i", "how can i", "how to", "show me", "what is this", "what's this",
                                         "explain this", "explain what", "what am i looking at", "walk me through", "teach me", "kahan hai", "ye kya hai", "yeh kya hai"]
@@ -130,7 +136,7 @@ nonisolated enum IntentRouter {
     }
 
     /// Prompt 12I bug 3: travel and shopping research is a background job with browser tools
-    /// ("check cheapest flight on browser", "plan my New York trip", "cheapest PS5 online").
+    /// ("check cheapest flight on browser", "plan my trip to a city", "cheapest <product> online").
     static let travelWords: Set<String> = ["flight", "flights", "hotel", "hotels", "trip", "itinerary", "vacation", "holiday", "tickets", "airbnb", "hostel", "stay"]
     static let shoppingWords: Set<String> = ["cheapest", "cheap", "best", "price", "prices", "deal", "deals", "buy", "compare", "latest"]
     static let researchVerbs: Set<String> = ["plan", "find", "check", "search", "look", "book", "research", "compare", "show", "get", "make", "dhundo", "dhoondo"]
@@ -143,7 +149,7 @@ nonisolated enum IntentRouter {
         let shopping: Bool = !all.isDisjoint(with: shoppingWords) || underPrice
         let researching: Bool = !all.isDisjoint(with: researchVerbs)
         if travel && (researching || shopping) { return true }
-        // "cheapest PS5 I can buy online", "best laptops under 80k", "latest flight prices".
+        // "cheapest <product> I can buy online", "best <category> under 80k", "latest flight prices".
         if all.contains("cheapest") { return true }
         let buying: Bool = !all.isDisjoint(with: ["online", "buy", "prices", "price"]) || underPrice
         return shopping && buying && list.count >= 4
@@ -158,6 +164,16 @@ nonisolated enum IntentRouter {
         let all = Set(list)
         let sentence = list.joined(separator: " ")
         if SystemCommandParser.parse(transcript) != nil { return .systemSetting }
+        // "paste it", "paste it in the <app> chat", "draft … and paste it in …": Luno does it (Prompt 12J).
+        if InsertRequest.parse(transcript) != nil || DraftAndInsertRequest.parse(transcript) != nil, WhatsAppRequest.parse(transcript) == nil { return .insertText }
+        // Prices across many sources: the compare skill, unless a file is wanted too (a background job makes both).
+        if let research = ResearchRequest.parse(transcript), fileFormat(in: list.joined(separator: " ")) == nil {
+            if research.kind == .compare { return .compare }
+            // Fares and stays by date, or two things' features side by side: a research job with the browser.
+            // A question ("which is better, tea or coffee?") is still answered in the voice lane.
+            let startsAsQuestion = list.first.map(questionStarts.contains) ?? false
+            if research.asksToCompare, !startsAsQuestion { return .job }
+        }
         // "open WhatsApp", "WhatsApp kholo": opening the app, not a message.
         let appNames: Set<String> = ["whatsapp", "imessage", "telegram", "slack"]
         let opensFirst: Bool = list.first.map { AppResolver.openVerbs.contains($0) } ?? false
@@ -204,6 +220,12 @@ nonisolated enum IntentRouter {
             return .message
         }
         if all.contains("send"), let toIndex = list.firstIndex(of: "to"), toIndex + 1 < list.count, !all.contains("email") { return .message }
+        // "send Priya 'running late' on <any app>": a send verb, someone, then the words in quotes is a message in whatever app it names.
+        if !all.isDisjoint(with: ["send", "bhejo", "bhej", "भेजो"]), all.isDisjoint(with: ["email", "mail", "file", "files", "pdf", "photo", "photos"]),
+           transcript.range(of: #"(?i)\b(send|bhejo|bhej)\b[^'"“‘]{1,40}['"“‘][^'"”’]{1,300}['"”’]"#, options: .regularExpression) != nil
+            || transcript.range(of: #"['"“‘][^'"”’]{1,300}['"”’][^'"“‘]{0,40}(bhejo|bhej do|भेजो)"#, options: .regularExpression) != nil {
+            return .message
+        }
 
         // Drawing never needs a tool lane: "mark the nitro group" is ink, not a click.
         if DrawingRequest.wantsDrawing(transcript) { return .point }
@@ -226,7 +248,7 @@ nonisolated enum IntentRouter {
             return .answer
         }
         if let first = list.first, appVerbs.contains(first) {
-            // "You paste it. I will not paste it.", "do it": only pronouns, no thing to act on. A reply, not a new task.
+            // "do it", "you do it": only pronouns, no thing to act on. A reply, not a new task. ("paste it" was an insert above.)
             let objectless: Set<String> = ["it", "this", "that", "them", "i", "will", "not", "won't", "wont", "you", "again", "now", "here", "there", "yourself", "myself"]
             let onlyPronouns: Bool = list.allSatisfy { word in appVerbs.contains(word) || objectless.contains(word) }
             if onlyPronouns { return .answer }

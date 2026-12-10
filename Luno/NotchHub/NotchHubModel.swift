@@ -34,6 +34,8 @@ final class NotchHubModel: ObservableObject {
         let activity: String
         /// A risky step or a question waits for the user.
         var isWaiting = false
+        /// The task contract in 2–4 short lines (Prompt 12J): goal, done when, assuming.
+        var plan: [String] = []
     }
 
     /// "Laptop comparison is ready" (or couldn't finish).

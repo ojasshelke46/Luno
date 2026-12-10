@@ -319,6 +319,94 @@ async function moveGhost(tabId, command, x, y, style) {
   await inPage(tabId, ghostInPage, [command, x, y, style?.color ?? "#9B5CF6", style?.label ?? "Luno"]).catch(() => {});
 }
 
+
+/**
+ * Prompt 12J: what a page says about itself, structured data first. Self-contained (Chrome serializes it):
+ * schema.org JSON-LD, meta tags, microdata prices, the main heading, the visible text, and links with the
+ * card around each (a results page's price and stock live in the card, not the link).
+ */
+function extractInPage(maxChars) {
+  const jsonld = [];
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try { jsonld.push(JSON.parse(script.textContent)); } catch { /* a broken block is skipped */ }
+  }
+  const meta = {};
+  for (const tag of document.querySelectorAll("meta[property], meta[name], meta[itemprop]")) {
+    const key = tag.getAttribute("property") || tag.getAttribute("name") || tag.getAttribute("itemprop");
+    const value = tag.getAttribute("content");
+    if (key && value && key.length < 60) meta[key.toLowerCase()] = value.slice(0, 300);
+  }
+  const priceTag = document.querySelector('[itemprop="price"]');
+  if (priceTag && !meta.price) meta.price = (priceTag.getAttribute("content") || priceTag.textContent || "").trim().slice(0, 40);
+  const currencyTag = document.querySelector('[itemprop="priceCurrency"]');
+  if (currencyTag && !meta.pricecurrency) meta.pricecurrency = (currencyTag.getAttribute("content") || currencyTag.textContent || "").trim().slice(0, 8);
+  const heading = (document.querySelector("h1")?.innerText || "").trim().slice(0, 200);
+  const cardOf = (anchor) => {
+    let node = anchor;
+    for (let depth = 0; depth < 6 && node?.parentElement; depth += 1) {
+      node = node.parentElement;
+      const text = (node.innerText || "").trim();
+      if (text.length > 600) break;
+      if (/(₹|rs\.?\s?\d|\$\s?\d|€|£|inr\s?\d)/i.test(text)) return text.slice(0, 500);
+    }
+    return "";
+  };
+  const links = [];
+  for (const anchor of document.querySelectorAll("a[href]")) {
+    if (links.length >= 400) break;
+    const href = anchor.href;
+    if (!/^https?:/.test(href)) continue;
+    const text = (anchor.innerText || anchor.getAttribute("aria-label") || anchor.title || "").trim().replace(/\s+/g, " ").slice(0, 200);
+    if (!text) continue;
+    links.push({ href, text, context: cardOf(anchor) });
+  }
+  const text = (document.body?.innerText || "").slice(0, maxChars);
+  return { url: location.href, title: document.title, heading, jsonld, meta, links, text, readyState: document.readyState };
+}
+
+/** Prompt 12J: the box a chat or editor page types into, best guess first. Self-contained. */
+function focusComposerInPage() {
+  const visible = (element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    return box.width > 40 && box.height > 14 && style.visibility !== "hidden" && style.display !== "none";
+  };
+  const editable = [...document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], input[type="text"], input:not([type])')]
+    .filter((element) => visible(element) && !element.disabled && !element.readOnly && element.type !== "password");
+  if (!editable.length) return null;
+  const active = document.activeElement;
+  // The focused box if it's one of them, else the largest one in the lower half (chat composers sit at the bottom), else the largest.
+  let best = editable.find((element) => element === active || element.contains(active));
+  if (!best) {
+    const score = (element) => {
+      const box = element.getBoundingClientRect();
+      return box.width * Math.min(box.height, 300) * (box.top > window.innerHeight / 3 ? 2 : 1) * (element.tagName === "INPUT" ? 0.5 : 1);
+    };
+    best = editable.sort((first, second) => score(second) - score(first))[0];
+  }
+  best.scrollIntoView({ block: "center", behavior: "instant" });
+  best.focus();
+  // Caret at the end, so text is added, not put over what's there.
+  if (best.isContentEditable) {
+    const range = document.createRange();
+    range.selectNodeContents(best);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  } else if (typeof best.value === "string") {
+    best.selectionStart = best.selectionEnd = best.value.length;
+  }
+  const box = best.getBoundingClientRect();
+  return { tag: best.tagName.toLowerCase(), before: (best.value ?? best.innerText ?? "").length, x: box.left + box.width / 2, y: box.top + box.height / 2 };
+}
+
+function composerTextInPage() {
+  const active = document.activeElement;
+  if (!active) return "";
+  return String(active.value ?? active.innerText ?? "");
+}
+
 export const agentCommands = {
   /** Opens the task's tab in the background, in its own coloured group (or claims the user's tab "on this page"). */
   async "agent.open"({ taskId, url, kind = "browser", title = "Luno", onThisPage = false, workspaceWindow = false, allowMedia = false, navigate = false }) {
@@ -552,6 +640,68 @@ export const agentCommands = {
     const moved = JSON.stringify(after) !== JSON.stringify(before);
     if (!moved) throw failure("not_scrolled", "The page didn't scroll there (it may be at the end already).");
     return { tabId, scrolled: dy, method, before, after };
+  },
+
+
+  /** Prompt 12J: structured data, text and result cards of a task's tab (no screenshot, no refs). */
+  async "agent.extract"({ taskId, tabId, maxChars = 20000, ghost = null }) {
+    const tab = await ownedTab(tabId, taskId);
+    await attach(tabId);
+    await loaded(tabId, 10000);
+    const page = await inPage(tabId, extractInPage, [maxChars]);
+    if (!page) throw failure("unreadable", "The page couldn't be read.");
+    if (ghost) {
+      const point = await inPage(tabId, () => {
+        const target = document.querySelector('[itemprop="price"], h1') || document.body;
+        const box = target.getBoundingClientRect();
+        return [Math.max(20, box.left + 20), Math.max(20, box.top + 12)];
+      }).catch(() => null);
+      if (point) await moveGhost(tabId, "move", point[0], point[1], ghost);
+    }
+    return { tabId, ...page, url: page.url ?? tab.url, title: page.title ?? tab.title };
+  },
+
+  /** Prompt 12J: back one page in the task's own tab. */
+  async "agent.back"({ taskId, tabId }) {
+    await ownedTab(tabId, taskId);
+    await attach(tabId);
+    const history = await cdp(tabId, "Page.getNavigationHistory");
+    if (!history || history.currentIndex <= 0) throw failure("no_history", "There's no page to go back to.");
+    await cdp(tabId, "Page.navigateToHistoryEntry", { entryId: history.entries[history.currentIndex - 1].id });
+    await sleep(300);
+    await loaded(tabId, 10000);
+    const current = await chrome.tabs.get(tabId);
+    return { tabId, url: current.url, title: current.title };
+  },
+
+  /**
+   * Prompt 12J phase 3: puts text into the main box of one of the user's tabs ("paste it in the chat").
+   * Inserting is reversible and the user asked for it; nothing is ever submitted (no Enter, no click).
+   * The tab comes forward so the user sees it; the debugger detaches right after.
+   */
+  async "tabs.insertText"({ tabId, text = "" }) {
+    if (!Number.isInteger(tabId)) throw failure("no_tab", "Which tab?");
+    if (!text) throw failure("no_text", "Nothing to insert.");
+    const tab = await chrome.tabs.get(tabId);
+    if (!/^https?:/.test(tab.url ?? "")) throw failure("unsupported_page", OFF_LIMITS_MESSAGE);
+    await chrome.tabs.update(tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    const wasAttached = attached.has(tabId);
+    await attach(tabId);
+    try {
+      const composer = await inPage(tabId, focusComposerInPage);
+      if (!composer) throw failure("no_input", "That page has no text box to put it in.");
+      await cdp(tabId, "Input.insertText", { text });
+      await sleep(150);
+      const after = await inPage(tabId, composerTextInPage);
+      const inserted = String(after ?? "").includes(text.slice(0, Math.min(40, text.length)).trim());
+      return { tabId, inserted, field: composer.tag, url: tab.url, title: tab.title };
+    } finally {
+      if (!wasAttached && !owners.has(tabId)) {
+        await chrome.debugger.detach({ tabId }).catch(() => {});
+        attached.delete(tabId);
+      }
+    }
   },
 
   /** A small picture of the tab for Luno's preview: no page read, no text recognition. */

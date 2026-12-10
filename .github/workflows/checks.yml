@@ -1,0 +1,14 @@
+name: checks
+# Fast repo checks that need no Mac: secrets and "fix classes, not examples".
+on:
+  push:
+  pull_request:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No keys or tokens in the repo
+        run: scripts/check-secrets.sh
+      - name: No product or site names in agent logic
+        run: scripts/check-hardcoded-names.sh

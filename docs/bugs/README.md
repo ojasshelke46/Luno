@@ -33,3 +33,9 @@ Verbose logging: `LunoLog` (subsystem `in.luno.app`; categories router, lane, to
 ```
 log stream --level debug --predicate 'subsystem == "in.luno.app"'
 ```
+
+## Prompt 12J
+
+| Bug | File |
+|-----|------|
+| Agents stop and ask ("I don't know what to do"), check one site, tell the user to paste, and forget what "it" is | [12J_agent_stuck_and_memory.md](12J_agent_stuck_and_memory.md) |

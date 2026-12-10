@@ -6,9 +6,9 @@
 {"id":"1dec-hotel-use-browser","source":"1 Dec 15:56 log","utterance":"And use browser control and see and find me the best hotel in New York also.","intent":"job","agent":"browser","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"hotel research, never a message"}
 {"id":"1dec-draft-complaint","source":"1 Dec 15:46 log","utterance":"Hey, listen, I told you to draft the message. It was already past its deadline. I told you.","intent":"answer","agent":"none","outcome":"a reply, nothing sent"}
 {"id":"1dec-send-him-the-message","source":"1 Dec 15:47 log","utterance":"Send him the message","intent":"message","agent":"operator","message_text":null,"outcome":"asks for the exact words"}
-{"id":"2dec-ps5","source":"2 Dec 07:44 sent request","utterance":"Show me the cheapest PS5 I can buy online","intent":"job","agent":"research","tools_required":["browser_read"],"tools_forbidden":["shell"],"outcome":"web research with prices and sources"}
+{"id":"2dec-ps5","source":"2 Dec 07:44 sent request","utterance":"Show me the cheapest PS5 I can buy online","intent":"compare","agent":"none","outcome":"the compare skill checks at least 5 sources and names the cheapest"}
 {"id":"2dec-hello-whatsapp","source":"2 Dec 09:04 sent request","utterance":"Hello WhatsApp","intent":"answer","agent":"none","outcome":"no task with the goal 'Hello WhatsApp'"}
-{"id":"2dec-you-paste-it","source":"2 Dec 07:44 sent request","utterance":"You paste it. I will not paste it.","intent":"answer","agent":"none","outcome":"a reply, not a new computer task"}
+{"id":"2dec-you-paste-it","source":"2 Dec 07:44 sent request","utterance":"You paste it. I will not paste it.","intent":"insertText","agent":"none","outcome":"Luno pastes the last draft or answer itself"}
 {"id":"2dec-spotify","source":"2 Dec 07:44 sent request","utterance":"Can you play one song on Spotify?","intent":"app","agent":"operator","outcome":"plays in Spotify"}
 {"id":"2dec-who-is-circled","source":"2 Dec 09:45 Circle to Search","utterance":"Who is this?","circle":true,"intent":"answer|point","agent":"none","outcome":"answers about the circled area"}
 {"id":"2dec-iman","source":"2 Dec 09:46 Circle to Search","utterance":"who is iman gadzhi","intent":"answer","agent":"none","outcome":"a quick answer"}

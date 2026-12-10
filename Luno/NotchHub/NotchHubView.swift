@@ -23,7 +23,7 @@ struct NotchHubRootView: View {
             return CGSize(width: model.notchSize.width + wings, height: model.notchSize.height)
         case .peek: return NotchGeometry.peekSize
         case .notice: return NotchGeometry.noticeSize
-        case .driving: return NotchGeometry.drivingSize
+        case .driving: return NotchGeometry.drivingSize(planLines: model.driving?.plan.count ?? 0)
         case .confirm: return NotchGeometry.confirmSize
         case .picker: return NotchGeometry.pickerSize(options: model.picker?.options.count ?? 2)
         case .expanded: return model.hubSize
@@ -696,6 +696,12 @@ private struct NotchDrivingContent: View {
                     .lunoText(.callout).foregroundStyle(palette.secondaryText).lineLimit(1)
                     .contentTransition(.opacity)
                     .animation(LunoDS.Motion.stateChange, value: driving)
+                // The plan: what Luno is aiming for and what it assumed, so nobody has to ask.
+                if !driving.isWaiting {
+                    ForEach(Array(driving.plan.prefix(4).enumerated()), id: \.offset) { _, line in
+                        Text(line).lunoText(.caption).foregroundStyle(palette.secondaryText).lineLimit(1)
+                    }
+                }
             }
             Spacer(minLength: LunoDS.Spacing.xs)
             if !driving.isWaiting {

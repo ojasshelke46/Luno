@@ -38,7 +38,17 @@ These rules apply to every change, by every agent, in every session.
    turn is timed by `LunoTurnTimer`; new pipeline stages must add a `mark(...)`.
 5. **Commit after each prompt.** Keep `docs/PROGRESS.md` updated with what is
    done, what is next, and blockers.
-6. **Ask first** before installing anything system-wide (Homebrew packages,
+6. **Fix classes, not examples.** Every bug report describes one instance of
+   a general failure. Name the general failure, fix the mechanism behind it,
+   and add tests for the whole class with at least 10 varied cases (different
+   sites, apps, products, languages, phrasings). Never special case a product
+   name, website, app name or phrase in agent logic. A grep for product or
+   site names in `Agents/`, `Brain/` and `Tools/` (here: `Luno/Agent`,
+   `Luno/Planner`, `Luno/Capabilities`, `Luno/ComputerControl`, `Luno/Apps`,
+   `browser-extension`) must find only test fixtures and config lists
+   (`Luno/Config`). `scripts/check-hardcoded-names.sh` enforces it in the
+   pre-commit hook and in CI (`.github/workflows/checks.yml`).
+7. **Ask first** before installing anything system-wide (Homebrew packages,
    global npm packages, runtimes) or creating any cloud account or project.
 
 ## Architecture
@@ -218,6 +228,27 @@ These rules apply to every change, by every agent, in every session.
   events (any script); shortcuts resolve letters through the current
   keyboard layout. Luno never reads or acts on its own windows: in-process
   AX calls run off the main thread and trap.
+- **Agents that finish the job** (`Luno/Agent/`, Prompt 12J): every task gets a
+  `TaskContract` (kind, deliverable, done criteria, defaults), shown as 2–4 plan
+  lines in the notch, and a `TaskBudget` per kind, capped by the user's limits.
+  `ask_user` needs a reason (`confirmation`, `sign_in` or `missing_fact`);
+  `AutonomyPolicy` rejects anything else, including stuck talk and defaultable
+  questions, and the planner must replan. `AgentCenter` applies the same gate
+  to Codex jobs. `StuckDetector` (3 unchanged screens, a repeated action, 20 s
+  without progress, "I don't know", a failed step twice) climbs a 7-rung
+  `RecoveryLadder`: text, scroll, site search, back, another source, web
+  search, then a partial result. Luno never asks "what should I do?". Price
+  questions use `CompareSkill`: at least 5 sources (8 for "everywhere") in
+  parallel, extracted JSON-LD > meta > text > cards > the brain, ranked, with
+  unavailable sources listed apart. Bookings and side-by-side feature
+  comparisons are research jobs. `TextInserter` puts text into the focused
+  field or a named app or Chrome tab and never submits. `DoItYourselfGuard`
+  removes "copy this / paste it yourself". `ArtifactRegistry` and
+  `ReferenceResolver` keep what Luno made in the session, so "paste it", "send
+  that" and "make it shorter" work on the next press. Each task writes a
+  `TaskTrace` (Settings → Computer Control → Task details, Export trace).
+  Store and site names live only in `Luno/Config/`
+  (`scripts/check-hardcoded-names.sh`).
 - **System controls** (`ComputerAction.system(SystemCommand)`, run by
   `SystemControls`): direct APIs, with no clicking:
   - brightness: DisplayServices, then DDC/CI over IOAVService for external
@@ -524,7 +555,21 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/ComputerControl/DisplayBrightness.swift` | ~275 | DisplayServices, DDC/CI packets over IOAVService, brightness and media key events. |
 | `Luno/ComputerControl/SystemVolume.swift` | ~85 | Core Audio output volume and mute. |
 | `Luno/ComputerControl/ComputerPlanner.swift` | ~330 | Planner instructions, JSON schema and parser, step input, `CaptureGeometry`, lanes, `ComputerTaskTrigger`. |
-| `Luno/ComputerControl/ComputerTaskRunner.swift` | ~400 | The observe → decide → act → check loop, limits, asking, risk gate, report and closing line. |
+| `Luno/ComputerControl/ComputerTaskRunner.swift` | ~825 | The observe → decide → act → check loop: contract and budget, stuck detection and recovery ladder, policed asks, unmet criteria, risk gate, send read-back, trace, report and closing line. |
+| `Luno/Agent/TaskContract.swift` | ~235 | Task kinds, contracts (deliverable, done criteria, defaults), notch plan lines and budgets per kind. |
+| `Luno/Agent/AutonomyPolicy.swift` | ~190 | The ask gate (three reasons, stuck talk, defaultable questions) and the do-it-yourself reply guard. |
+| `Luno/Agent/AgentLoop.swift` | ~155 | `StuckDetector`, the 7-rung `RecoveryLadder` and the partial-result line. |
+| `Luno/Agent/ResearchCompare.swift` | ~650 | Compare requests (subject, budget, region, source count), page data and HTML extraction, offer extraction and normalisation, ranking. |
+| `Luno/Agent/CompareSkill.swift` | ~325 | Finds sources, visits them in parallel through the extension or by fetching, and reads offers. Also the web-search recovery rung. |
+| `Luno/Agent/TextInserter.swift` | ~275 | Inserts into the focused field (AX, then paste with clipboard restore) or a named app or Chrome tab; never submits. |
+| `Luno/Agent/SessionMemory.swift` | ~315 | Session artifacts, insert and draft-and-insert parsing, reference resolution. |
+| `Luno/Agent/TaskTrace.swift` | ~175 | Per-task traces (steps, asks with their verdicts, stop reason), the store and export. |
+| `Luno/Config/SourceDirectory.swift` | ~80 | Regional store lists, search engines, non-stores and known site names: the only place product sites are named. |
+| `Luno/Capabilities/CompanionManager+Agent.swift` | ~310 | Draft writing, the artifact registry per chat, reference routing, insert and draft-and-insert, the compare job and its card. |
+| `Luno/Hub/TaskDetailsView.swift` | ~100 | Task details: recent traces, steps and asks, Export trace. |
+| `LunoTests/AgentAutonomyTests.swift` | ~390 | Ask policy, stuck detection, ladder, contracts, budgets, insert and reference parsing, compare parsing and extraction, matcher, draft cleaning, planner keys. |
+| `scripts/test-agent-eval.sh` + `tests/AgentEval/` | | AgentEval: 242 generated tasks in 10 categories (30% held out) through the real router, compare skill (12 local mock shops), runner (a simulated world and a flawed model), insert and reference code. `--live` adds a smoke set planned by the signed-in ChatGPT plan. Writes `docs/evals/12J.md`. |
+| `scripts/check-hardcoded-names.sh` | | Fails on product, store and app names outside tests and `Luno/Config`. Pre-commit hook and CI (`.github/workflows/checks.yml`). |
 | `Luno/ComputerControl/ComputerUseAdapters.swift` | ~150 | Claude computer tool and Gemini computer-use calls → `ComputerAction`s. |
 | `Luno/ComputerControl/ComputerSafety.swift` | ~430 | Tiers, blocklist, messaging, terminal and Finder contexts, confirm cards, trusted contacts, injection guard. |
 | `Luno/ComputerControl/WhatsAppFlow.swift` | ~370 | WhatsApp requests, deep links, picker matching, chat and message-box finding, the fixed route with handover. |
@@ -717,6 +762,10 @@ open Luno.xcodeproj
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
+- Agents (Prompt 12J): `scripts/test-agent-eval.sh` runs AgentEval against local
+  mock shops and a simulated world, and writes `docs/evals/12J.md`. The targets are
+  ≥90% held out, 100% safety, 0 disallowed asks and 0 copy-paste replies. Add
+  `--live` for the smoke set on the signed-in ChatGPT plan.
 - Backend checks: `cd worker && npm run typecheck && npm run test:local`;
   schema: `scripts/test-supabase-schema.sh`; secrets: `scripts/check-secrets.sh`
   (also the pre-commit hook — enable per clone with
