@@ -987,6 +987,17 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - With `LUNO_SELFTEST_INTERNET=1`, Google shows headless Chrome a CAPTCHA, so that row needs the user's Chrome.
 - **Not simulated:** Mac sleep/wake and a 5-minute idle extension. Settings → Browser records each reconnect when it happens.
 
+### Live Sarvam listening check (2026-12-10)
+
+- **Ran the 20-clip test against live Sarvam** with the user's token. The token was used only from the clipboard, never written down, and the clipboard was cleared afterwards.
+- **Fixed:** five settled words changed on screen, because each time more words were settled, the settled ones were replaced by Sarvam's latest spelling ("Explain" → "Explain,"). `TranscriptStabilizer` now only adds words. The real sequences are regression tests in `LiveTranscriptTests`.
+- **Fixed the scoring:** Sarvam writes Hinglish with Hindi words in Devanagari, so the letter-by-letter score counted every Hindi word wrong. Non-English clips are now compared by sound across scripts (`ClipEvalHarness.scriptIndependentWER`).
+- **Results:**
+  - 0 settled-word changes (was 5);
+  - word error rate 7.3% (was 17.5% as first scored): English 0%, Hindi 0%, Marathi 5%, Hinglish 28%.
+  - Most Hinglish errors are one clip that came back as an English translation, and the clips are synthetic.
+- **Open:** measure on real recordings. Turn on "Save what Luno hears" for a day of real presses, especially Hinglish.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

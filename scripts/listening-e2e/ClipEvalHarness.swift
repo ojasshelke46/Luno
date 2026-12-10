@@ -264,10 +264,14 @@ struct ClipEvalHarness {
             measured += 1
             let raw = TranscriptStabilizer.rawDisplayChanges(result.partials)
             let committed = TranscriptStabilizer.committedChanges(result.partials)
-            let wer = WordErrorRate.compute(reference: clip.text, hypothesis: result.final)
+            // Sarvam writes Hindi words in Devanagari and English ones in Latin ("Settings में … करो"), whatever
+            // script the reference uses: words are compared by sound, so only misheard words count.
+            let wer = clip.language == "English" ? WordErrorRate.compute(reference: clip.text, hypothesis: result.final)
+                                                 : scriptIndependentWER(reference: clip.text, hypothesis: result.final)
             rawChanges += raw; committedChanges += committed; errors += wer.errors; words += wer.words
             rows.append(["clip": clip.name, "language": clip.language, "measured": true, "partials": result.partials.count, "raw_changes": raw,
-                         "committed_changes": committed, "wer": wer.words == 0 ? 0 : Double(wer.errors) / Double(wer.words), "final": result.final])
+                         "committed_changes": committed, "wer": wer.words == 0 ? 0 : Double(wer.errors) / Double(wer.words), "final": result.final,
+                         "partial_texts": result.partials])
             print(String(format: "INFO  %@ (%@): %d partials · raw changes %d · committed changes %d · WER %.0f%% · \"%@\"",
                          clip.name, clip.language, result.partials.count, raw, committed, wer.words == 0 ? 0 : 100 * Double(wer.errors) / Double(wer.words), result.final))
         }
@@ -278,6 +282,33 @@ struct ClipEvalHarness {
         print(String(format: "INFO  final word error rate: %.1f%% (%d errors / %d words)", words == 0 ? 0 : 100 * Double(errors) / Double(words), errors, words))
         print(failures == 0 ? "All listening clip checks passed" : "FAIL  \(failures) listening clip check(s)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Word error rate that doesn't count the script as an error: every word is transliterated to
+    /// Latin and reduced to its consonant skeleton ("mein" = "में", "kahan" = "कहाँ", "jaake" = "जाके"),
+    /// and a clock time written as digits equals the spoken number before बजे / वाजता.
+    static func scriptIndependentWER(reference: String, hypothesis: String) -> (errors: Int, words: Int) {
+        let numbers = ["एक": "1", "दो": "2", "तीन": "3", "चार": "4", "पांच": "5", "पाँच": "5", "पाच": "5", "छह": "6", "सहा": "6", "सात": "7",
+                       "आठ": "8", "नौ": "9", "नऊ": "9", "दस": "10", "दहा": "10", "ग्यारह": "11", "अकरा": "11", "बारह": "12", "बारा": "12"]
+        func tokens(_ text: String) -> String {
+            var words = text.replacingOccurrences(of: ":00", with: "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            for (index, word) in words.enumerated() where index + 1 < words.count {
+                let next = words[index + 1].trimmingCharacters(in: .punctuationCharacters)
+                if ["बजे", "वाजता"].contains(next), let digit = numbers[word] { words[index] = digit }
+            }
+            return words.map { raw -> String in
+                let word = raw.trimmingCharacters(in: .punctuationCharacters.union(.symbols)).replacingOccurrences(of: "'", with: "")
+                    .replacingOccurrences(of: "\u{2019}", with: "").replacingOccurrences(of: "\u{0964}", with: "")
+                guard !word.isEmpty, !word.contains(where: { $0.isNumber }) else { return word }
+                let latin = (word.applyingTransform(.toLatin, reverse: false) ?? word).applyingTransform(.stripDiacritics, reverse: false) ?? word
+                let letters = latin.lowercased().filter(\.isLetter).replacingOccurrences(of: "w", with: "v")
+                guard let first = letters.first else { return word }
+                var skeleton = String(first)
+                for character in letters.dropFirst() where !"aeiouy".contains(character) && character != skeleton.last { skeleton.append(character) }
+                return skeleton
+            }.joined(separator: " ")
+        }
+        return WordErrorRate.compute(reference: tokens(reference), hypothesis: tokens(hypothesis))
     }
 
     static func writeResults(_ rows: [[String: Any]], folder: URL, engine: String) {

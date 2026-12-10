@@ -304,12 +304,32 @@ Sources:
 | "Finals" that were really the last partial (1 Dec, 13 turns) | 2 of 13 (the 3 s wait ran out) | 0: a missing final replays the press into Apple Speech; failing that, "Sorry, I didn't catch that" |
 | Presses lost with no reply (1 Dec) | 1 of 13 (10.7 s, no partial, no final, no message) | Stuck socket detected after 3 s of speech and replayed; otherwise "didn't catch that" |
 | Reply language when Sarvam's auto-detection flips mid-sentence | The last reported language | The first second's language, locked for the utterance |
-| Final word error rate (Apple on-device; scoring ignores hyphens and number formatting) | n/a | English 0.0% (0/50 words), Hinglish 15.6% (5/32, Apple's English-India model reading Hinglish), overall 6.1%. Hindi and Marathi have no on-device model on this Mac. Live Sarvam: `scripts/test-listening-clips.sh --sarvam` with a signed-in token (not run). |
+| Final word error rate (Apple on-device; scoring ignores hyphens and number formatting) | n/a | English 0.0% (0/50 words), Hinglish 15.6% (5/32, Apple's English-India model reading Hinglish), overall 6.1%. Hindi and Marathi have no on-device model on this Mac. Live Sarvam: see below. |
 
 Sources:
 - `LunoTests/LiveTranscriptTests.swift` (43/43);
 - `scripts/test-listening-clips.sh`;
 - [docs/bugs/live-transcript.md](bugs/live-transcript.md).
+
+**Live Sarvam, 10 Dec 2026** (`scripts/test-listening-clips.sh --sarvam`, the same 20 synthesized clips, Luno's real pipeline through the Worker):
+
+| Measure | First run | After the fix |
+|---|---|---|
+| Settled words that changed on screen | 5 (a comma or capital appeared on a word already shown: "Explain" → "Explain,") | **0** (settled words are now append-only) |
+| Words that would have changed if every partial were shown | 74 | 69 |
+| Word error rate, as first scored (scripts compared letter by letter) | 17.5% | – |
+| Word error rate, compared by sound across scripts | 13.9% | **7.3%** (10 errors / 137 words) |
+
+Word error rate by language, compared by sound (the second run):
+- English: 0% (0/50).
+- Hindi: 0% (0/33).
+- Marathi: 5% (1/22): "तर" was inserted.
+- Hinglish: 28% (9/32):
+  - one clip came back as an English translation ("Yeh wala button kahan hai" → "Where is this button?", 5 words);
+  - "jaake" was heard as "जा आप";
+  - "kar do" was heard as "कर दूं".
+
+Why the scoring changed: Sarvam's codemix mode writes Hindi words in Devanagari and English words in Latin ("Settings में … करो"), so comparing letters against a Latin reference counted every Hindi word as wrong. The harness now transliterates both sides and compares consonant skeletons, and English keeps the original scorer. The clips are synthesized by macOS voices: English-India voices reading Hinglish sound unnatural, which likely explains the translated clip. Real recordings ("Save what Luno hears") are the next check.
 
 ### Bug 4: stuck overlays
 

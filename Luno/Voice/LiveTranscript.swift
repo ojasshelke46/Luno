@@ -55,7 +55,9 @@ nonisolated struct TranscriptStabilizer: Sendable {
             // Commit the longest prefix this guess and the previous one agree on.
             var agreed = 0
             while agreed < min(words.count, previousWords.count), Self.key(words[agreed]) == Self.key(previousWords[agreed]) { agreed += 1 }
-            if agreed > committedWords.count { committedWords = Array(words[..<agreed]) }
+            // Only new words are added: a settled word keeps exactly how it was shown, even when a later
+            // guess adds a comma or changes its case ("Explain" stays, not "Explain,"). Live Sarvam, 10 Dec.
+            if agreed > committedWords.count { committedWords += words[committedWords.count..<agreed] }
         }
         previousWords = words
         let tailWords = keepsCommitted ? Array(words.dropFirst(committedWords.count)) : Self.tail(after: committedWords, in: words)

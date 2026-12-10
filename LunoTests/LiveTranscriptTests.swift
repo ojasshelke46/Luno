@@ -43,6 +43,20 @@ struct LiveTranscriptTests {
 
     @Test func committedWordsNeverChangeOnScreen() {
         #expect(TranscriptStabilizer.committedChanges(Self.jittery) == 0)
+        // Live Sarvam, 10 Dec: a later guess adds a comma or jumps back to a shorter version and regrows.
+        // Settled words keep exactly how they were first shown.
+        let sarvam = ["Ex", "Explain", "Ex", "Explain", "Explain,", "Explain, this", "Explain,", "Explain, this", "Explain, this diagram",
+                      "Explain, this diagram to", "Explain, this diagram to me", "Explain, this diagram to me step-by-step.", "Explain, this diagram to me step-"]
+        #expect(TranscriptStabilizer.committedChanges(sarvam) == 0)
+        var shown = TranscriptStabilizer()
+        var firstShown: String?
+        for partial in sarvam {
+            _ = shown.ingest(partial)
+            if firstShown == nil { firstShown = shown.committedWords.first }
+        }
+        #expect(firstShown == "Explain," && shown.committedWords.first == firstShown, "the first-shown spelling stays")
+        let restarting = ["Send", "Send mom", "S", "Send", "Send mom", "Send mom, mom, a message saying,", "Send mom,", "Send mom, mom, a message saying, I will be late."]
+        #expect(TranscriptStabilizer.committedChanges(restarting) == 0)
         #expect(TranscriptStabilizer.rawDisplayChanges(Self.jittery) >= 3, "the old bubble showed 'may', 'jake' and 'mod' and then changed them")
         let flipping = ["main", "मैं settings", "मैं settings में", "Main settings mein jaake", "Main settings mein jaake dark mode"]
         #expect(TranscriptStabilizer.committedChanges(flipping) == 0)
