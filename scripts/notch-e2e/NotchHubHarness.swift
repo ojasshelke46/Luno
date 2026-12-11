@@ -168,11 +168,67 @@ struct NotchHubHarness {
 
     // MARK: Behaviour
 
+    static func checkMascotLaunches(manager: CompanionManager, root: URL) throws {
+        let hub = NotchHubController(companionManager: manager)
+        hub.model.isFocusOn = true
+
+        func job(_ id: String, _ title: String) -> AgentCenter.Job {
+            .init(id: id, title: title, task: title, folder: root.appendingPathComponent(id), startedAt: Date())
+        }
+
+        var research = job("research", "Compare laptops")
+        var writer = job("writer", "Écris le résumé")
+        var browser = job("browser", "टिकट ढूँढो")
+        let coder = job("coder", "Check the build")
+        var quiet = job("quiet", "Refresh ideas")
+        quiet.isQuiet = true
+
+        hub.jobsChanged([])
+        try check(hub.model.helperLaunchCount == 0, "no helpers")
+        hub.jobsChanged([research, writer, browser])
+        try check(hub.model.helperLaunchCount == 1, "three helpers launch together")
+        hub.jobsChanged([research, writer, browser])
+        try check(hub.model.helperLaunchCount == 1, "the same jobs are published again")
+
+        research.activity = "Comparing prices"
+        hub.jobsChanged([research, writer, browser])
+        try check(hub.model.helperLaunchCount == 1, "a helper reports progress")
+        try check(hub.model.runningJobs.first?.activity == research.activity, "activity is reflected in the hub")
+        writer.plan = [.init(text: "Rassembler les notes", status: .completed)]
+        hub.jobsChanged([research, writer, browser])
+        try check(hub.model.helperLaunchCount == 1, "a helper completes a plan step")
+        try check(hub.model.runningJobs.first { $0.id == writer.id }?.stepsDone == 1, "plan progress is reflected in the hub")
+        browser.status = .needsYou
+        browser.needsYou = .init(requestID: .number(1), method: "item/fileChange/requestApproval", kind: .approval,
+                                 title: "Approve file changes?", detail: "", options: [], questionIDs: [], requestedPermissionsJSON: nil)
+        hub.jobsChanged([research, writer, browser])
+        try check(hub.model.helperLaunchCount == 1, "a helper waits for approval")
+        browser.status = .working
+        browser.needsYou = nil
+        hub.jobsChanged([browser, writer, research])
+        try check(hub.model.helperLaunchCount == 1, "a helper resumes and the jobs are reordered")
+        hub.jobsChanged([browser, writer, research, quiet])
+        try check(hub.model.helperLaunchCount == 1, "a quiet helper launches")
+
+        hub.jobsChanged([browser, writer, research, coder])
+        try check(hub.model.helperLaunchCount == 2, "a fourth visible helper launches")
+        writer.status = .finished
+        hub.jobsChanged([browser, writer, research, coder])
+        try check(hub.model.helperLaunchCount == 2, "one of four helpers finishes")
+        try check(hub.model.showsFinishedFlash, "the finished helper flashes the check")
+        hub.jobsChanged([])
+        try check(hub.model.helperLaunchCount == 2, "the remaining jobs are removed")
+        hub.jobsChanged([job("workflow", "Organiza mis notas")])
+        try check(hub.model.helperLaunchCount == 3, "a new helper launches after idle")
+    }
+
     static func behaviour(output: URL) async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-notch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = CompanionManager(codexProvider: CodexProvider(), sentRequests: SentRequestLog(directory: root.appendingPathComponent("sent")),
                                        agents: AgentCenter(workspace: AgentWorkspace(root: root.appendingPathComponent("jobs"))))
+        try checkMascotLaunches(manager: manager, root: root)
+        print("PASS  mascot: a squish plays only when new visible helpers launch")
         UserDefaults.standard.removeObject(forKey: "notchHubSize")
         let hub = NotchHubController(companionManager: manager)
         hub.idleCollapseDelay = .milliseconds(800)

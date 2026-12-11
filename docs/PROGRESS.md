@@ -1217,6 +1217,11 @@ Branch `feature/demo-day`. Runbook: [demo/README.md](../demo/README.md).
 - **Orchestrator.** It checks the network before each live beat, enforces deadlines, and plays fallback cards. It has hidden hotkeys, the merge wait, and run logs. The Coder works live in a worktree; a backup PR is opened at prewarm, and the closing line says so when the backup is used.
 - **Checks:** unit tests 392 pass (16 new); Xcode build succeeds; lints are unchanged. Not run against live accounts: setup's GitHub steps, Composio calls, Sarvam rendering, a full rehearsal.
 
+### Notch mascot launch animation (2026-12-12)
+
+- The Home mascot now squishes when a job update introduces an active helper. Progress, approval, and completion updates from existing helpers no longer restart the animation.
+- Added a regression test for a three-helper launch and subsequent job updates. Live visual verification remains open.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
