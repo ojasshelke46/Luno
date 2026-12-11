@@ -158,7 +158,7 @@ struct HubSettingsView: View {
         switch model.settingsSection {
         case .account: AccountSettingsPage(manager: manager)
         case .usage: UsageSettingsPage(counter: manager.usageCounter)
-        case .general: GeneralSettingsPage()
+        case .general: GeneralSettingsPage(demo: manager.demo)
         case .language: LanguageSettingsPage()
         case .invite: InviteSettingsPage()
         case .voice: VoiceSettingsPage(manager: manager)
@@ -316,6 +316,7 @@ private struct UsageSettingsPage: View {
 // MARK: - General
 
 private struct GeneralSettingsPage: View {
+    @ObservedObject var demo: DemoDirector
     @ObservedObject private var settings = LunoSettings.shared
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginMessage = ""
@@ -345,6 +346,17 @@ private struct GeneralSettingsPage: View {
             LunoCard {
                 SettingRow(title: "Theme", detail: "Cream is Luno's look; Dark and System are here too") {
                     LunoTabs(options: LunoTheme.allCases.map { ($0, $0.title) }, selection: $settings.theme)
+                }
+            }
+            LunoCard {
+                VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
+                    Text("Demo Day").lunoText(.headline)
+                    Toggle("Demo Day mode", isOn: $demo.isDemoMode).toggleStyle(.luno)
+                    Text("Hold Control + Option and say \"Hey Luno, what can you do?\" to start the four-minute demo.").lunoText(.caption)
+                    Toggle("Hear me in English while it's on", isOn: $demo.pinsEnglish).toggleStyle(.luno)
+                        .disabled(!demo.isDemoMode)
+                    Text("Makes the start line match every time. Hindi and Marathi still work, written in English letters.").lunoText(.caption)
+                    LunoButton(title: "Open Demo Day controls", systemImage: "slider.horizontal.3", size: .small) { DemoMenu.openWindow(demo) }
                 }
             }
         }

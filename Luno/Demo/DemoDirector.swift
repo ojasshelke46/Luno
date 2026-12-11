@@ -40,10 +40,19 @@ final class DemoDirector: ObservableObject {
     }
 
     static let modeDefaultsKey = "demoModeEnabled"
-    @Published var isDemoMode = UserDefaults.standard.bool(forKey: DemoDirector.modeDefaultsKey) {
+    /// On unless switched off in Settings → General → Demo Day (or the menu bar icon's right-click menu).
+    @Published var isDemoMode = UserDefaults.standard.object(forKey: DemoDirector.modeDefaultsKey) as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(isDemoMode, forKey: Self.modeDefaultsKey)
-            if isDemoMode != oldValue { pinSpeechLanguage(isDemoMode) }
+            applySpeechLanguage()
+        }
+    }
+    static let pinsEnglishDefaultsKey = "demoPinsEnglish"
+    /// While Demo Mode is on, hear speech as English so the trigger always matches.
+    @Published var pinsEnglish = UserDefaults.standard.object(forKey: DemoDirector.pinsEnglishDefaultsKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(pinsEnglish, forKey: Self.pinsEnglishDefaultsKey)
+            applySpeechLanguage()
         }
     }
     private static let savedLanguageKey = "demoSavedSpokenLanguage"
@@ -99,17 +108,24 @@ final class DemoDirector: ObservableObject {
         }
         composio = DemoComposio(backend: manager.backendClient)
         hotkeys.onKey = { [weak self] key in self?.hotkey(key) }
+        applySpeechLanguage()
     }
 
     /// In Demo Mode speech is heard as English: "auto" sometimes writes English in another script
-    /// (it came back in Gujarati letters once), and then the trigger can't match. The previous choice comes back after.
-    private func pinSpeechLanguage(_ pinned: Bool) {
+    /// (it came back in Gujarati letters once), and then the trigger can't match. The user's own
+    /// choice is kept aside and comes back when Demo Mode or this pin is switched off.
+    private func applySpeechLanguage() {
         let settings = LunoSettings.shared
-        if pinned {
-            UserDefaults.standard.set(settings.spokenLanguage, forKey: Self.savedLanguageKey)
-            settings.spokenLanguage = config?.string("voices.english.language", default: "en-IN") ?? "en-IN"
+        let defaults = UserDefaults.standard
+        let wantsPin = isDemoMode && pinsEnglish
+        let isPinned = defaults.string(forKey: Self.savedLanguageKey) != nil
+        guard wantsPin != isPinned else { return }
+        if wantsPin {
+            defaults.set(settings.spokenLanguage, forKey: Self.savedLanguageKey)
+            settings.spokenLanguage = "en-IN"
         } else {
-            settings.spokenLanguage = UserDefaults.standard.string(forKey: Self.savedLanguageKey) ?? "auto"
+            settings.spokenLanguage = defaults.string(forKey: Self.savedLanguageKey) ?? "auto"
+            defaults.removeObject(forKey: Self.savedLanguageKey)
         }
         manager?.speechTranscriptionProvider.speechInputModeDidChange()
     }
