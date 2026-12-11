@@ -131,4 +131,17 @@ struct ExplainBoardTests {
         #expect(second.brainRequest.plannerInstructions?.contains("The question suggests diagram2d") == true)
         #expect(CompanionManager.explainRetries == 2)
     }
+
+    @Test func windowGoesUpSketchingBeforeTheReplyAndTakesItsTitle() {
+        let window = ExplainerWindowController()
+        let session = ExplainSession(speaker: nil, languageCode: nil, window: window, screen: NSScreen.screens[0])
+        session.showSketching(question: "How does a water pump work?")
+        #expect(window.isShowing)
+        #expect(session.firstVisibleAt != nil)
+        #expect(window.model.title == "how does a water pump work")
+        #expect(!window.model.hasContent)
+        session.feed(#"{"title": "Inside A Pump", "visual": "model3d""#)
+        #expect(window.model.title == "inside a pump")
+        session.close()
+    }
 }

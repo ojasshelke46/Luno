@@ -85,6 +85,7 @@ extension CompanionManager {
         explainSession = session
         wireExplainFollowUps(session)
         session.onFirstVisible = { timer?.mark(.explainWindowShown) }
+        if attempt == 0 { session.showSketching(question: origin.question) }
         session.onFirstBeat = { [weak self] in
             timer?.mark(.explainFirstBeat)
             self?.voiceState = .responding
@@ -145,6 +146,8 @@ extension CompanionManager {
     private func explainFinished(_ spec: SceneSpec, question: String, languageCode: String?, session: ExplainSession) {
         guard explainSession === session else { return }
         if spec.beats.isEmpty {
+            // Nothing came back (the window went up sketching before the reply): take it down and say so.
+            closeExplainer()
             speakWhenFree(ExplainPhrases.couldNotExplain(languageCode: languageCode))
             voiceState = .idle
             return

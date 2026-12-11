@@ -10,6 +10,7 @@
 //
 
 import AppKit
+import Combine
 import SwiftUI
 
 nonisolated enum LabelLayout {

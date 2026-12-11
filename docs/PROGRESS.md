@@ -1129,6 +1129,19 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 361 pass (new `ExplainBoardTests`: step spreading, positioned and fallback layouts, beats on the board, adopting the final reply mid-stream, math steps, unusable replies, the retry ladder). New harness mode `scripts/test-explain.sh boards`: five 2D fixtures (`tests/ExplainEval/fixtures-2d/`, one Hinglish and one Hindi) stream into a real window with the visual up before the reply ends, every beat played, the steps at the end and no blank beat end; plus the ladder. Final frames are in `docs/evals/12L-snapshots/2d-*.png`. `all` passes.
 - Next: L8, ExplainEval and the report.
 
+### Prompt 12L, slice L8: ExplainEval (2026-12-11)
+
+- **`scripts/test-explain-eval.sh`** (`tests/AgentEval/ExplainEval/`). 44 subjects in 10 domains: machines, biology, chemistry, earth science, astronomy, mathematics, computing, data, history and devices. 12 are Hindi or Hinglish (27%) and 2 are Marathi; 4 are "explain this" questions with ink. There are also 12 routing controls that must stay with the voice answer.
+  - Each question goes through the real router. The reply streams in chunks into a real session and window with a silent voice. Offline, the reply is a reference reply carrying the slips models make: a code fence, Title Case with a part that doesn't exist, trailing commas, a closing remark. Four subjects first get unusable replies to exercise the retry ladder.
+  - Graders: routed, visual fits, window within 2 s, every beat played, not broken (every beat end rendered and checked), language, key terms. Snapshots of 10 subjects go to `docs/evals/12L-snapshots/eval-*.png`. `--live` sends those 10 to the signed-in ChatGPT plan.
+- **Result** ([evals/12L.md](evals/12L.md)): offline 44/44 correct, 0 broken windows, 12/12 controls held, ladder 4/4. Live 9/10, 0 broken. The miss: bubble sort was drawn as a bar chart. Live medians: first token 2.7 s, first picture 9.5 s. The 12K smoke set still passes (BrainRescue 105/105, smoke 10/10).
+- **Bugs the eval found, fixed:**
+  - A first streamed beat that repair drops (an empty `say`) started the player with nothing queued. It sat in "playing" without beginning the voice, so the explanation never finished. Now the player stays idle until there's a beat, and finishes if none come.
+  - The window waited for the model's first token (2.3 to 5.6 s live). It now goes up in its sketching state as soon as the question is routed, titled with the question until the reply's title arrives. A reply with no beats closes it and the apology is spoken.
+  - Three Explain files didn't import Combine. The swiftc harnesses don't need it, but the Xcode target, which requires explicit imports, wouldn't build until now.
+- Checks: unit tests 364 pass (the timing-based `ListeningTests` watchdog test flaked once under load and passed on rerun); `test-explain.sh all` passes; Xcode build (scratch derived data, never launched, unregistered and deleted) succeeds; secrets and hardcoded names pass.
+- Open: the first picture takes about 9.5 s on the live plan because the model writes materials and parts before anything can be drawn. The MP4 export is silent. Saving the image to Notes hasn't been tested live.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

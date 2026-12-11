@@ -186,6 +186,27 @@ struct ExplainPlaybackTests {
         #expect(started.isEmpty)
     }
 
+    @Test func startingBeforeAnyBeatStillBeginsTheVoiceAndFinishes() {
+        // A streamed beat that repair drops (empty "say") can start the player with nothing in it.
+        let speaker = ManualSpeaker()
+        let player = BeatPlayer(speaker: speaker, languageCode: nil)
+        player.start()
+        #expect(player.state == .idle)
+        player.append(beat("one"))
+        player.start()
+        #expect(speaker.begins.count == 1)
+        player.finishBeats()
+        speaker.play(0)
+        #expect(speaker.finishedText)
+        speaker.drain()
+        #expect(player.state == .finished)
+        // A reply that ends with no beats at all finishes rather than waiting forever.
+        let empty = BeatPlayer(speaker: ManualSpeaker(), languageCode: nil)
+        empty.finishBeats()
+        empty.start()
+        #expect(empty.state == .finished)
+    }
+
     @Test func silentPlayerAdvancesOnItsOwn() async {
         let player = BeatPlayer(speaker: nil, languageCode: nil)
         var started: [Int] = []

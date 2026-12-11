@@ -103,7 +103,7 @@ Geometry types: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`
 | L5 ✅ | Brain instructions, routing, resolve "this", verifier, web check, follow-ups, languages | ExplainEval routing and resolution graders |
 | L6 ✅ | Interaction, controls, depth, quiz me, save, history | Manual checks plus harness clicks |
 | L7 ✅ | 2D diagram, math, chart, code trace, timeline renderers; fallback | Each type in the eval |
-| L8 | ExplainEval (≥40 subjects, ≥20% Hindi or Hinglish), `docs/evals/12L.md` | Targets met; 12K smoke tasks still pass |
+| L8 ✅ | ExplainEval (≥40 subjects, ≥20% Hindi or Hinglish), `docs/evals/12L.md` | Targets met; 12K smoke tasks still pass |
 
 ## Risks
 

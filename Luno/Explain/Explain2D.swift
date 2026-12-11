@@ -19,6 +19,7 @@
 //
 
 import Charts
+import Combine
 import SwiftUI
 
 // MARK: Board state

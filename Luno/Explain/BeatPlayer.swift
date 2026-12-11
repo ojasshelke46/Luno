@@ -104,7 +104,12 @@ final class BeatPlayer {
     func start() { if state == .idle { play(from: 0) } }
 
     func play(from index: Int) {
-        guard !beats.isEmpty else { setState(.playing); return }
+        // Nothing to say yet (a streamed beat that repair dropped): stay idle so the
+        // first real beat starts the voice properly, or finish if none will come.
+        guard !beats.isEmpty else {
+            if beatsComplete { setState(.finished) }
+            return
+        }
         let start = min(max(index, 0), beats.count - 1)
         stopQueue()
         generation += 1

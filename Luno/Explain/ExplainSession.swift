@@ -186,6 +186,14 @@ final class ExplainSession {
         }
     }
 
+    /// Puts the window up in its sketching state before the brain answers, titled with the user's own
+    /// question until the reply's title arrives: the first token can take seconds, the window shouldn't.
+    func showSketching(question: String) {
+        guard !window.isShowing else { return }
+        let provisional = question.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
+        openWindow(title: provisional)
+    }
+
     private func openWindow(title: String) {
         let shown = title.isEmpty ? window.model.title : SceneSpec.displayTitle(title)
         if !window.isShowing {
