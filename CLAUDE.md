@@ -677,6 +677,18 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/ExplainRender.swift` | ~85 | 12L: offscreen frames with labels, for snapshots and saving. |
 | `Luno/Explain/BeatPlayer.swift` | ~255 | 12L: narration queue (next beat prefetched), actions when a sentence becomes audible, pause/next/previous/replay/speed, and a watch that finishes or pauses when another line takes the shared voice. |
 | `Luno/Explain/ExplainSession.swift` | ~425 | 12L: one explanation from the streamed reply to the last beat: window, spoken intro while parts stream, preview, scene, marks, pointer, text fallback, sound cues. |
+| `Luno/Demo/DemoScript.swift` | ~300 | Demo Day: `demo/config.json` and `demo/demo_day.json` as data (beats, lines, cues), `{{variable}}` filling, word timing, the loose "what can you do" trigger. |
+| `Luno/Demo/DemoDirector.swift` | ~1050 | Demo Day orchestrator: prewarm checklist, beats with voice and cues together, 2 s network checks, deadlines and fallback cards, merge wait, hidden ⌃⌥⌘ hotkeys, run logs in `demo/logs`, ledger of what it made (for reset). |
+| `Luno/Demo/DemoAudio.swift` | ~300 | Demo Day mixer: voice, effects and music buses, preloaded buffers, ducking under the voice, pitch-stepped effects, output device choice, level meter. |
+| `Luno/Demo/DemoVoice.swift` | ~120 | Pregenerated Sarvam speech through a second player with a recording output; cached in `demo/.cache/tts`; macOS voice fallback. |
+| `Luno/Demo/DemoStage.swift` | ~770 | Demo Day stage window: blob (mascot body and pill eyes), helpers with badges and props, cursor with trail, circle and underline marks, email and quiz cards, fallback video card, confetti, final card, timer. |
+| `Luno/Demo/DemoDiagram.swift` | ~150 | The "this is me" 3D diagram on Explain Mode's scene: blocks drop on their words, arrows draw, a pulse runs, the cursor spins it. |
+| `Luno/Demo/DemoServices.swift` | ~420 | gh CLI (comments, labels, commits, PRs), the Worker's Composio MCP relay client, Chrome tabs / Terminal / Preview, OCR of text on screen, deadlines. |
+| `Luno/Demo/DemoCoder.swift` | ~240 | The live Coder: Codex in a worktree of the bug branch, compile-only build, branch, PR into the bug branch; the backup PR. |
+| `Luno/Demo/DemoSupport.swift` | ~300 | Lecture text and quiz, fallback recording (ScreenCaptureKit, macOS 15+) and silence trimming, Stage Mode and permission checks. |
+| `Luno/Demo/DemoControl.swift` | ~280 | Right-click menu on the menu bar icon and the Demo Day window. |
+| `demo/` | | Demo Day data and tools: config example, beats, sounds (`tools/make_audio.swift`), fixtures (crashy_api, PR files, lecture), `setup.sh`, `reset.sh`, `README.md` runbook. |
+| `LunoTests/DemoDayTests.swift` | ~240 | Script validity (every cue can fire), trigger, timing, mixer maths, Composio decoding, backup fix, diagram, stage snapshot. |
 | `Luno/Explain/ExplainSounds.swift` | ~370 | 12L: original effects synthesized from sines and filtered noise (open, pencil sketching loop, part pop, label tick, flow whoosh, highlight bell, cutaway, quiz, shutter, finish, close) and the player on its own `AVAudioEngine`. `explainSoundEffectsEnabled` = false in UserDefaults mutes them. |
 | `Luno/Explain/ExplainSoundtrack.swift` | ~170 | 12L: the saved MP4's sound: each beat's narration (Sarvam audio as heard, else the system voice rendered offline), the same effects, and beat lengths the frames follow. |
 | `Luno/Explain/ExplainerWindow.swift` | ~330 | 12L: placement on the emptiest half, the window's model and view (title, live view, labels, pointer, captions, controls, sources). |

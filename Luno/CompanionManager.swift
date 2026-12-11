@@ -277,6 +277,14 @@ final class CompanionManager: ObservableObject {
     private lazy var walkthroughStepCard = WalkthroughStepCardController(session: walkthroughSession)
     /// Background jobs on the slow lane, and their floating HUD.
     let agents: AgentCenter
+    /// Demo Day mode: off unless switched on from the menu bar icon's right-click menu.
+    lazy var demo: DemoDirector = {
+        let director = DemoDirector()
+        director.attach(self)
+        director.loadLedger()
+        try? director.reload()
+        return director
+    }()
     private var agentHUD: AgentHUDController?
     private var agentSpeechQueue: Task<Void, Never>?
     /// Composio apps for agents, Chrome control and scheduled routines.
@@ -1032,6 +1040,8 @@ final class CompanionManager: ObservableObject {
                             if self.pendingCircle == nil, self.routeTeachingCommand(finalTranscript, screens: screens) { route("teaching command"); return }
                             self.screenDrawings.beginQuestion()
                             // "How does this work?": the explainer window (12L), ink or no ink, before the circle card.
+                            // Demo Day: "what can you do?" starts the show, only while Demo Mode is on.
+                            if self.demo.startIfTriggered(finalTranscript) { self.captureTask = nil; self.voiceState = .idle; route("demo day"); return }
                             if self.routeExplain(finalTranscript, screens: screens) { route("explain mode"); return }
                             // Circled while asking: the question is about the circle.
                             if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }

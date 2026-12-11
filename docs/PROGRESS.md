@@ -1200,6 +1200,23 @@ The second live run explained the turbofan, but there were two problems.
   - Xcode build: succeeds;
   - lints: pass.
 
+### Demo Day mode (2026-12-11)
+
+Branch `feature/demo-day`. Runbook: [demo/README.md](../demo/README.md).
+
+- **Script as data.** `demo/config.json` (git-ignored; the repo is public) and `demo/demo_day.json`, with 10 beats, word-anchored cues, sounds and fallbacks. Both are read at prewarm and at each run, so no rebuild is needed after an edit.
+- **Setup.** `demo/setup.sh` does:
+  - the crashing Go server, with its red panic left in Terminal;
+  - the private demo repo with a late-night history, and PR A (missing expiry check on one line) and PR B;
+  - the lecture PDF and the sounds;
+  - the planted notch bug on `demo/notch_stutter`.
+
+  In the app, the Demo Day window covers the email checks, the Notion page, permissions and Stage Mode.
+- **Sound.** 26 original effects, a lo-fi bed, a drumroll and a closing hit, all synthesized (`demo/tools/make_audio.swift`) and loudness-matched by BS.1770 to -16 LUFS for effects and -24 for music. The mixer has voice, effects and music buses, preloads everything, and ducks the music under the voice.
+- **Stage.** A click-through window with the blob (Luno's body and eyes), the helpers with props, the cursor and its marks, the cards, confetti and the final card. The 3D diagram uses Explain Mode's scene.
+- **Orchestrator.** It checks the network before each live beat, enforces deadlines, and plays fallback cards. It has hidden hotkeys, the merge wait, and run logs. The Coder works live in a worktree; a backup PR is opened at prewarm, and the closing line says so when the backup is used.
+- **Checks:** unit tests 392 pass (16 new); Xcode build succeeds; lints are unchanged. Not run against live accounts: setup's GitHub steps, Composio calls, Sarvam rendering, a full rehearsal.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

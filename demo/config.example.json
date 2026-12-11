@@ -1,0 +1,95 @@
+{
+  "_readme": "Copy to demo/config.json (setup.sh does this) and fill every FILL_ME. config.json is git-ignored: the Luno repo is public. Edit freely the night before: the app reads this file at each prewarm and run, nothing is compiled in.",
+  "presenter": {
+    "name": "Ojas",
+    "gmail": "FILL_ME"
+  },
+  "senders": {
+    "deck": { "name": "FILL_ME", "email": "FILL_ME", "role": "FILL_ME", "subject_contains": "deck", "spoken_line": "FILL_ME (for example: Priya from the incubator)" },
+    "hackathon": { "name": "FILL_ME", "email": "FILL_ME", "subject_contains": "hackathon" },
+    "mom": { "name": "Mom", "email": "FILL_ME", "subject_contains": "eaten" }
+  },
+  "github": {
+    "owner": "ojasshelke46",
+    "demo_repo": "crashy-api-demo",
+    "luno_repo": "Luno",
+    "luno_base": "main",
+    "bug_branch": "demo/notch_stutter",
+    "backup_branch": "demo/coder-backup",
+    "coder_branch_prefix": "demo/coder-live",
+    "pr_title": "Fix notch stutter when 3+ agents launch",
+    "pr_a_title": "Add auth middleware",
+    "pr_b_title": "Add health check endpoint",
+    "ready_label": "ready for review",
+    "comment_body": "This validates the signature but never checks `exp`, so an expired token is still accepted. Reject tokens whose expiry is in the past before calling the next handler."
+  },
+  "notion": {
+    "parent_page_id": "FILL_ME",
+    "demo_page_title": "Luno Demo",
+    "notes_page_title": "Light Health Market Notes"
+  },
+  "calendar": {
+    "calendar_id": "primary",
+    "event_title": "Hackathon build",
+    "weekday": 7,
+    "start": "10:00",
+    "end": "14:00",
+    "timezone": "Asia/Kolkata"
+  },
+  "research_topic": "AI hospital management software market in India",
+  "voices": {
+    "english": { "language": "en-IN", "speaker": "" },
+    "kannada": { "language": "kn-IN", "speaker": "" }
+  },
+  "audio": {
+    "master": 0.9,
+    "voice": 1.0,
+    "music": 0.32,
+    "sfx": 0.75,
+    "duck_db": -12,
+    "roast_duck_db": -18,
+    "duck_attack_ms": 150,
+    "duck_release_ms": 400,
+    "output_device_uid": ""
+  },
+  "stage": {
+    "wallpaper": "demo/fixtures/stage-wallpaper.png",
+    "keep_apps": ["Luno", "Terminal", "Google Chrome", "Preview", "Finder", "Xcode"],
+    "urls": {
+      "gmail": "https://mail.google.com/mail/u/0/#inbox",
+      "gmail_drafts": "https://mail.google.com/mail/u/0/#drafts",
+      "calendar": "https://calendar.google.com/calendar/r/week",
+      "notion": "https://www.notion.so/"
+    }
+  },
+  "composio": {
+    "_readme": "Composio tool slugs, called through the Worker's /mcp relay. If the relay exposes a slug directly it is called by name; otherwise through the multi-execute meta tool.",
+    "multi_execute_tool": "COMPOSIO_MULTI_EXECUTE_TOOL",
+    "fetch_emails": "GMAIL_FETCH_EMAILS",
+    "create_draft": "GMAIL_CREATE_EMAIL_DRAFT",
+    "delete_draft": "GMAIL_DELETE_DRAFT",
+    "create_event": "GOOGLECALENDAR_CREATE_EVENT",
+    "delete_event": "GOOGLECALENDAR_DELETE_EVENT",
+    "create_page": "NOTION_CREATE_NOTION_PAGE",
+    "fetch_page": "NOTION_FETCH_BLOCK_CONTENTS"
+  },
+  "trigger_phrases": [
+    "what can you do", "what all can you do", "what else can you do", "show them what you can do",
+    "show what you can do", "show us what you can do", "what are you capable of", "what can luno do"
+  ],
+  "timeouts": {
+    "network_check_seconds": 2,
+    "merge_wait_seconds": 20,
+    "coder_deadline_seconds": 205,
+    "merge_poll_ms": 500
+  },
+  "beats_enabled": {
+    "wake": true, "screen": true, "inbox": true, "calendar_github": true, "roast": true,
+    "agents": true, "diagram": true, "students": true, "report": true, "ending": true
+  },
+  "planted_bug": {
+    "_readme": "For Ojas only. Filled by setup.sh when it plants the bug; the Coder is never told.",
+    "file": "",
+    "line": 0
+  }
+}

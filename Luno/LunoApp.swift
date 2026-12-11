@@ -105,6 +105,11 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         var showsPanel = false
         for url in urls {
+            // demo/reset.sh: remove what the demo made in Gmail, Calendar and GitHub.
+            if url.host == "demo", url.path == "/reset" {
+                Task { _ = await companionManager.demo.resetCreated() }
+                continue
+            }
             if url.host == "connections" {
                 // Back from connecting an app in the browser.
                 Task { await companionManager.connections.refresh() }

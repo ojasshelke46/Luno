@@ -133,6 +133,7 @@ final class MenuBarPanelManager: NSObject {
         button.toolTip = "Luno"
         button.action = #selector(statusItemClicked)
         button.target = self
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
     /// The mascot as a template image; it bounces and blinks while Luno is
@@ -188,6 +189,11 @@ final class MenuBarPanelManager: NSObject {
 
     @objc private func statusItemClicked() {
         let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+        // Right-click (or Control-click): the Demo Day menu.
+        if NSApp.currentEvent?.type == .rightMouseUp || modifiers.contains(.control), let button = statusItem?.button {
+            DemoMenu.show(from: button, demo: companionManager.demo)
+            return
+        }
         // Option + Shift + click opens the Luno Gallery (design review).
         if modifiers.contains(.option) && modifiers.contains(.shift) {
             galleryWindowController.show()

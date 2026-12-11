@@ -10,3 +10,10 @@ xcuserdata/
 DerivedData/
 *.dSYM
 worker/.wrangler/
+# Demo Day: personal names, accounts and recordings never go in the public repo.
+demo/config.json
+demo/logs/*.json
+demo/fallbacks/*.mp4
+demo/.work/
+demo/.cache/
+demo/fixtures/deck.pdf

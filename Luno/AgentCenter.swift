@@ -131,6 +131,8 @@ final class AgentCenter: ObservableObject {
     var appsMCPServer: () async -> [String: Any]? = { nil }
     /// Names of the apps the user connected, for the agent's instructions.
     var connectedAppNames: () -> [String] = { [] }
+    /// Demo Day only: approvals this returns true for are given without asking (one job, one page).
+    var preApproved: ((_ jobID: String, _ question: String) -> Bool)?
     /// Called once a job finishes, fails or stops.
     var onJobFinished: (Job) -> Void = { _ in }
     var onJobStarted: (() -> Void)?
@@ -448,6 +450,15 @@ final class AgentCenter: ObservableObject {
                     LunoLog.note(LunoLog.tools, "tools", "agent ask refused: \(why)", detail: question)
                     update(jobID) { $0.activity = "Deciding without asking" }
                     toolText(id, "Not asked: \(why) \(AutonomyPolicy.replanNote) Note your choice in report.md.", success: false)
+                    return
+                }
+                let pending = NeedsYou(requestID: id, method: method, kind: isApproval ? .approval : .question,
+                                       title: isApproval ? "Approve?" : "Question", detail: question,
+                                       options: arguments["options"] as? [String] ?? [], questionIDs: [], requestedPermissionsJSON: nil)
+                // Demo Day: the presenter approved this one job's writes ahead of time (never sending, merging or deleting).
+                if isApproval, let preApproved, preApproved(jobID, question) {
+                    LunoLog.note(LunoLog.tools, "tools", "agent ask pre-approved for the demo", detail: question)
+                    server.respond(to: id, result: Self.response(to: pending, answer: .approve))
                     return
                 }
                 needUser(jobID, NeedsYou(requestID: id, method: method, kind: isApproval ? .approval : .question,
