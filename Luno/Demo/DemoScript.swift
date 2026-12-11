@@ -136,8 +136,8 @@ nonisolated struct DemoCue: Equatable, Sendable {
 
 nonisolated struct DemoLine: Equatable, Sendable {
     var text: String
-    /// "english" or "kannada": a key under config.voices.
-    var voice = "english"
+    /// The language Sarvam speaks this line in ("kn-IN"); empty: config voice.language. The speaker never changes.
+    var language = ""
     var pauseBeforeMilliseconds: Double = 0
     /// Only spoken when this condition holds (writer_done, writer_running, coder_live, coder_backup).
     var when: String?
@@ -181,7 +181,7 @@ nonisolated struct DemoScript: Sendable {
             if case .array(let lineValues)? = beat["lines"] {
                 for lineValue in lineValues {
                     guard case .object(let line) = lineValue, let spoken = string(line["text"]) else { continue }
-                    lines.append(DemoLine(text: spoken, voice: string(line["voice"]) ?? "english",
+                    lines.append(DemoLine(text: spoken, language: string(line["language"]) ?? "",
                                           pauseBeforeMilliseconds: line["pause_before_ms"]?.double ?? 0, when: string(line["when"])))
                 }
             }

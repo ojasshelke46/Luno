@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prompt 12F: drawing on any pixel (images, a PDF, a paused video, an empty desktop),
-# grounding, teaching mode with the real (muted) system voice, voice commands, the
+# grounding, teaching mode with silent speech (no other voice than Sarvam), voice commands, the
 # drawing refusal guard and window anchoring. Add --live to use the signed-in ChatGPT plan.
 # Usage: scripts/test-draw-anywhere.sh [--live] [output dir]
 set -euo pipefail

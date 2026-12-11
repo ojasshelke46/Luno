@@ -4,8 +4,8 @@
 //
 //  Each fixture is streamed into a real ExplainSession in small chunks, the
 //  way a brain reply arrives, with a timed stand-in voice (fast, silent) that
-//  reports when each sentence becomes audible. One fixture also plays on the
-//  real macOS system voice at volume 0. Checks:
+//  reports when each sentence becomes audible. One fixture also plays with
+//  Sarvam unavailable (Luno then stays silent at reading pace; it has no other voice). Checks:
 //
 //  - the window is up within 2 s of the first chunk, about half the screen wide;
 //  - each beat's scene actions run within 300 ms of its sentence becoming audible;
@@ -203,7 +203,7 @@ extension ExplainHarness {
                 failures += 1
             }
         }
-        failures += await systemVoiceCheck(repo: repo, screen: screen)
+        failures += await silentVoiceCheck(repo: repo, screen: screen)
         return failures
     }
 
@@ -271,14 +271,14 @@ extension ExplainHarness {
         return problems
     }
 
-    /// One fixture on the real system voice at volume 0: beats follow the audio.
-    static func systemVoiceCheck(repo: URL, screen: NSScreen) async -> Int {
+    /// One fixture with Sarvam unavailable (no backend here): no other voice speaks; the beats still
+    /// follow the silent reading clock and the explanation finishes.
+    static func silentVoiceCheck(repo: URL, screen: NSScreen) async -> Int {
         guard let (_, text) = fixtureTexts(repo).first(where: { $0.0 == "light_bulb" }), var spec = SceneSpec.parse(text) else { return 0 }
         spec.repair()
         let sarvam = SarvamTTSPlayer(backendClient: BackendClient(baseURL: nil), audioOutput: AVAudioEngineSpeechAudioOutput(),
                                      phraseCache: SarvamPhraseCache(cacheDirectoryURL: nil))
         let output = LunoSpeechOutput(sarvam: sarvam)
-        output.systemVoiceVolume = 0
         let speaker = RecordingSpeaker(output)
         let window = ExplainerWindowController()
         let session = ExplainSession(speaker: speaker, languageCode: "en-IN", window: window, screen: screen)
@@ -291,17 +291,17 @@ extension ExplainHarness {
         session.load(spec)
         let finished = await waitUntil(60) { session.player.state == .finished }
         var problems: [String] = []
-        if !finished { problems.append("system voice never finished") }
-        if applied.count != spec.beats.count { problems.append("\(applied.count) of \(spec.beats.count) beats on the system voice") }
+        if !finished { problems.append("silent playback never finished") }
+        if applied.count != spec.beats.count { problems.append("\(applied.count) of \(spec.beats.count) beats while silent") }
         for (index, (start, action)) in zip(speaker.starts, applied).enumerated() where action.timeIntervalSince(start) > 0.3 {
             problems.append("beat \(index + 1) \(Int(action.timeIntervalSince(start) * 1000)) ms late")
         }
         session.close()
         if problems.isEmpty {
-            print("PASS  system voice: \(spec.beats.count) beats followed the audio")
+            print("PASS  Sarvam unavailable: no other voice, \(spec.beats.count) beats followed the silent reading clock")
             return 0
         }
-        print("FAIL  system voice: " + problems.joined(separator: "; "))
+        print("FAIL  silent voice: " + problems.joined(separator: "; "))
         return 1
     }
 }

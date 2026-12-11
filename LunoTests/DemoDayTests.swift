@@ -185,6 +185,43 @@ struct DemoDayTests {
         #expect((0...20).map { curve(Float($0) / 20) }.max()! > 1.05)
     }
 
+    @Test("Sarvam is the only voice: with Sarvam unavailable a reply is silent, still starts its sentences, and finishes")
+    func silentWithoutSarvam() async throws {
+        let sarvam = SarvamTTSPlayer(backendClient: BackendClient(baseURL: nil), audioOutput: RecordingSpeechOutput(),
+                                     phraseCache: SarvamPhraseCache(cacheDirectoryURL: nil))
+        let output = LunoSpeechOutput(sarvam: sarvam)
+        var started = 0, finished = false, otherVoices: [String] = []
+        output.begin(languageCode: "en-IN", onFirstAudio: { otherVoices.append($0) }, onFinished: { finished = true })
+        output.enqueue("One two three.", onStart: { started += 1 })
+        output.finishText()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !finished, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(finished && started == 1 && otherVoices.isEmpty)
+    }
+
+    @Test("No other speech engine anywhere in the app's code")
+    func noOtherVoiceInTheApp() throws {
+        let banned = ["AVSpeechSynthesizer", "AVSpeechUtterance", "NSSpeechSynthesizer", "/usr/bin/say"]
+        let app = Self.repo.appendingPathComponent("Luno")
+        let files = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" } ?? []
+        #expect(files.count > 50)
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for name in banned { #expect(!text.contains(name), "\(file.lastPathComponent) uses \(name)") }
+        }
+    }
+
+    @Test("Demo lines carry their language, not a second voice; one Sarvam voice in config")
+    func oneSarvamVoice() throws {
+        let script = try Self.script()
+        let kannada = try #require(script.beats.flatMap(\.lines).first { $0.language == "kn-IN" })
+        #expect(kannada.text.unicodeScalars.contains { (0x0C80...0x0CFF).contains($0.value) })
+        let config = try Self.config()
+        #expect(config.string("voice.model") == "bulbul:v3" && !config.string("voice.speaker").isEmpty)
+        #expect(config.value("voices") == nil)
+        #expect(SarvamVoiceCatalog.bulbulV3Speakers.contains(config.string("voice.speaker")))
+    }
+
     @Test("The stage draws: blob, helpers with badges, cards, quiz and final card")
     func stageSnapshot() throws {
         let model = DemoStageModel()

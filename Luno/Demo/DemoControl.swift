@@ -115,9 +115,17 @@ extension DemoDirector {
         guard let folder = DemoPaths.folder else { return }
         audio.preload(folder: folder)
         try? audio.start()
-        let english = config?.string("voices.english.language", default: "en-IN") ?? "en-IN"
-        if let line = await voice?.render("Sound check. Hi everyone, I'm Luno.", language: english, speaker: config?.string("voices.english.speaker") ?? "") {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
+        // Every demo line, in the one Sarvam voice, then the effects and the music.
+        voice?.voice = sarvamVoice
+        soundCheckReport = []
+        for (text, language) in soundCheckLines() {
+            guard let voice else { break }
+            if let line = await voice.render(text, language: language) {
+                soundCheckReport.append("✓ \(line.provenance.provider) \(line.provenance.model) · \(line.provenance.speaker) · \(language): \(text.prefix(48))")
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
+            } else {
+                soundCheckReport.append("✗ Sarvam couldn't say (caption only): \(text.prefix(48))")
+            }
         }
         audio.play("card_slap")
         try? await Task.sleep(for: .milliseconds(500))
@@ -235,6 +243,9 @@ struct DemoControlView: View {
                         Button("Stage Mode On") { demo.stageModeOn() }
                         Button("Stage Mode Off") { DemoStageMode.turnOff() }
                         Button("Sound Check") { Task { await demo.soundCheck() } }
+                    }
+                    ForEach(Array(demo.soundCheckReport.enumerated()), id: \.offset) { _, line in
+                        Text(line).lunoText(.caption).lineLimit(1)
                     }
                     ProgressView(value: Double(min(1, audio.meter))).tint(audio.meter > 0.9 ? LunoDS.Colors.errorRed : LunoDS.Colors.researchGreen)
                     HStack {

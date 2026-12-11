@@ -1,7 +1,7 @@
 //
 //  DrawAnywhereHarness.swift
 //  Prompt 12F: drawing on any pixel, through the real CompanionManager, the
-//  real overlay windows, on-device OCR and the real (muted) system voice.
+//  real overlay windows, on-device OCR and silent speech (Sarvam unavailable: no other voice).
 //
 //  Pictures with nothing clickable in them are "on screen" as shielded
 //  captures (DrawFixtures). A brain answers with [DRAW] records; Luno places
@@ -198,7 +198,7 @@ struct DrawAnywhereHarness {
         let manager = CompanionManager(codexProvider: codex, sentRequests: SentRequestLog(directory: root.appendingPathComponent("sent")),
                                        brainProviders: brain.map { [$0] } ?? [codex], agents: AgentCenter(workspace: AgentWorkspace(root: root.appendingPathComponent("jobs"))))
         manager.configureCapabilities()
-        manager.speechOutput.systemVoiceVolume = 0
+        // No backend here, so Sarvam is unavailable and Luno stays silent at reading pace (it has no other voice).
         if live {
             // Show what the model answers in each zoomed precision pass.
             let ask = manager.drawingGrounder.complete

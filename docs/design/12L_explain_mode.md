@@ -109,7 +109,7 @@ Geometry types: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`
 ### L9: sound and the first seconds
 
 - **Intro.** The schema asks for `intro`, one or two sentences in the reply language, right after `visual`. The assembler makes it beat 0 (`isIntro`), and the session speaks it at once over the sketching window while the parts stream. It replaces ~35 s of silence while the model wrote every part before the first beat. Parts are capped at 5 to 14, with short numbers and 4 to 8 lathe points.
-- **Sarvam stalls.** First audio may take 3 s (was 2). A socket that hasn't answered gets one fresh socket and a resend before the system voice takes over. When it does, audio already received plays out first, so a reply is never cut mid-word or spoken by both voices.
+- **Sarvam stalls.** First audio may take 3 s (was 2). A socket that hasn't answered gets one fresh socket and a resend; after that Luno asks Sarvam twice more, then stays silent. (Since 11 Dec Sarvam is the only voice; the system voice was removed.) When it does, audio already received plays out first, so a reply is never cut mid-word or spoken by both voices.
 - **Effects** (`ExplainSounds.swift`, all synthesized, peak 0.22 under a narration near 1):
 
 | Moment | Sound |

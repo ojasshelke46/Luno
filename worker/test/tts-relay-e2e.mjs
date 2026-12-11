@@ -69,6 +69,8 @@ try {
   assert.equal(received.filter((text) => text.startsWith("i heard you")).length, 1);
   assert.equal(received.filter((text) => text.includes("[POINT")).length, 0);
   assert.deepEqual(connections.slice(0, 3), ["bulbul:v3", "bulbul:v3", "bulbul:v2"]);
+  // The rejected v2 reply was asked of Sarvam three times in all (two retries), never another voice.
+  assert.ok(received.filter((text) => text === "नमस्ते।").length <= 3);
   assert.equal(received.filter((text) => text === "Stall once.").length, 2);
   console.log("PASS  Worker auth, warm socket reuse, cache hit, model, voice, language and frame order");
 } finally {

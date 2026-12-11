@@ -152,9 +152,9 @@ final class SarvamTTSPlayer {
         var isTextFinished = false
         var scheduledFirstAudio = false
         var progressTimeoutTask: Task<Void, Never>?
-        /// A stalled reply gets one fresh socket before it falls back to the system voice.
+        /// A stalled reply gets one fresh socket before it reports a failure (LunoSpeechOutput then retries Sarvam).
         var retriedOnFreshSocket = false
-        /// Handed to the system voice; audio already scheduled still plays out and still starts its sentences.
+        /// Failed over; audio already scheduled still plays out and still starts its sentences.
         var handedOver = false
 
         init(ttsLanguageCode: String, speaker: String, model: SarvamTTSModel, pace: Double, callbacks: ReplyCallbacks) {
@@ -208,10 +208,10 @@ final class SarvamTTSPlayer {
 
     static let keepWarmDurationSeconds: TimeInterval = 10 * 60
     static let keepAlivePingInterval: Duration = .seconds(20)
-    /// No audio this long after a sentence went out: the socket is retried once, then the system voice takes over.
+    /// No audio this long after a sentence went out: the socket is retried once, then the reply reports a failure.
     /// 2 s fell back too often on slower connections (the relay adds a hop), cutting Sarvam off mid-reply.
     static let firstAudioTimeoutSeconds = 3.0
-    /// Sarvam audio already scheduled and not yet heard (the system voice waits for it after a fall-back).
+    /// Sarvam audio already scheduled and not yet heard (a retry waits for it to finish).
     private(set) var playingChunkCount = 0
     var isPlayingAudio: Bool { playingChunkCount > 0 }
     private static let logger = Logger(subsystem: "in.luno.app", category: "sarvam-tts")
@@ -221,6 +221,9 @@ final class SarvamTTSPlayer {
         self.audioOutput = audioOutput
         self.phraseCache = phraseCache
     }
+
+    /// Signed in with the backend set up: Sarvam can be asked again after a failure.
+    var canRetry: Bool { backendClient.isConfigured && canAuthenticate() }
 
     /// Why a new reply can't use Sarvam now, or nil if it can.
     func unavailabilityReason() -> String? {
@@ -351,7 +354,7 @@ final class SarvamTTSPlayer {
     }
 
     /// No audio in time. A socket that sat idle while the brain wrote a long reply can stop answering without
-    /// closing: resend what hasn't started on a fresh socket once, before giving the reply to the system voice.
+    /// closing: resend what hasn't started on a fresh socket once, before reporting the failure.
     private func recoverStalledReply(_ reply: Reply) {
         let stalled = reply.awaitingNetworkEntries
         guard !reply.retriedOnFreshSocket, !stalled.isEmpty, stalled.allSatisfy({ $0.pcmChunks.isEmpty }) else {
@@ -437,7 +440,7 @@ final class SarvamTTSPlayer {
     }
 
     /// `keepScheduledAudio`: sentences whose audio has all arrived keep playing (no cut mid-word); the rest go
-    /// to the system voice, which waits for them (`isPlayingAudio`).
+    /// to the retry, which waits for them (`isPlayingAudio`).
     private func failActiveReply(reason: String, keepScheduledAudio: Bool = true) {
         guard let reply = activeReply else { return }
         reply.progressTimeoutTask?.cancel()

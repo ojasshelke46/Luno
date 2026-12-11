@@ -1202,7 +1202,7 @@ The second live run explained the turbofan, but there were two problems.
 
 ### Demo Day mode (2026-12-11)
 
-Branch `feature/demo-day`. Runbook: [demo/README.md](../demo/README.md).
+Branch `feature/demo-day`. Runbook: [demo/DEMO_DAY.md](../demo/DEMO_DAY.md).
 
 - **Script as data.** `demo/config.json` (git-ignored; the repo is public) and `demo/demo_day.json`, with 10 beats, word-anchored cues, sounds and fallbacks. Both are read at prewarm and at each run, so no rebuild is needed after an edit.
 - **Setup.** `demo/setup.sh` does:
@@ -1216,6 +1216,30 @@ Branch `feature/demo-day`. Runbook: [demo/README.md](../demo/README.md).
 - **Stage.** A click-through window with the blob (Luno's body and eyes), the helpers with props, the cursor and its marks, the cards, confetti and the final card. The 3D diagram uses Explain Mode's scene.
 - **Orchestrator.** It checks the network before each live beat, enforces deadlines, and plays fallback cards. It has hidden hotkeys, the merge wait, and run logs. The Coder works live in a worktree; a backup PR is opened at prewarm, and the closing line says so when the backup is used.
 - **Checks:** unit tests 392 pass (16 new); Xcode build succeeds; lints are unchanged. Not run against live accounts: setup's GitHub steps, Composio calls, Sarvam rendering, a full rehearsal.
+
+### Sarvam is the only voice (2026-12-11)
+
+The user heard Luno switch to the macOS voice mid demo and asked for it gone. **Sarvam is the only voice. No fallback voice, ever.**
+
+- **Removed:**
+  - `SystemVoiceSpeechOutput` (AVSpeechSynthesizer) from `LunoSpeechOutput`, with its volume setting;
+  - the offline system-voice renderer (`SpeechRenderCollector`) from the MP4 soundtrack;
+  - DemoVoice's macOS-voice fallback;
+  - the separate Kannada voice entry in the demo config;
+  - the system-voice test.
+
+  The harnesses that muted the system voice now check silent playback.
+- **Now:**
+  - A failed Sarvam reply is asked of Sarvam twice more, after its received audio has played. After that, the rest is silent at reading pace, so beats, walkthroughs and cards still move.
+  - The demo plays the Sarvam audio made at prewarm, else asks Sarvam twice more, else shows the line as a caption card.
+  - One Sarvam voice for the whole demo: config `voice` = `bulbul:v3`, `ishita`. The Kannada line is that speaker in kn-IN, written in Kannada script.
+  - In everyday use, a language v4 Flash can't speak uses the same person in v3.
+  - Prewarm purges the line cache and makes every line again. Each cached line has a sidecar with provider, model and speaker; any line that isn't Sarvam is deleted. Sound Check plays every line and lists its provider.
+- **Kept:** `scripts/test-voice.sh` and `scripts/test-listening-clips.sh` use `say` to fake the user's own voice into the microphone tests. Luno never speaks with it.
+- **Checks:**
+  - unit tests: 394 pass, including guards that no speech engine other than Sarvam appears in `Luno/` and that a reply with Sarvam unavailable is silent;
+  - TTS e2e: a rejected reply retries Sarvam twice, then finishes silent;
+  - `test-explain.sh beats`: passes.
 
 ## Next
 

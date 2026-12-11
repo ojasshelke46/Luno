@@ -120,7 +120,7 @@ if [[ "$only" == all ]]; then
     bold "4. Lecture PDF"
     swift demo/tools/make_lecture.swift demo/fixtures/lecture.pdf >/dev/null && ok "demo/fixtures/lecture.pdf"
 
-    # Sounds and music (synthesized; ElevenLabs takes are optional and go in the same folders).
+    # Sounds and music (synthesized here; ElevenLabs may make effect and music files only, never speech).
     bold "Sound"
     swift demo/tools/make_audio.swift demo >/dev/null && ok "$(ls demo/sfx/*.wav | wc -l | tr -d ' ') effects and $(ls demo/music/*.wav | wc -l | tr -d ' ') music files, loudness-matched"
 

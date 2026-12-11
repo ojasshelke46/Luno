@@ -32,7 +32,7 @@ These rules apply to every change, by every agent, in every session.
    - Brain, in priority order: the user's ChatGPT plan via the Codex app-server
      (primary) → Claude on AWS Bedrock (backup) → Gemini free tier (last resort)
    - Backend: Cloudflare Worker + Supabase
-   - Fallbacks: Apple Speech framework (listening) and macOS system voice (speaking)
+   - Fallbacks: Apple Speech framework (listening). Speaking has none: **Sarvam is the only voice. No fallback voice, ever.** When Sarvam can't speak, Luno retries it twice, then stays silent with the words on screen. No AVSpeechSynthesizer, NSSpeechSynthesizer, `say` or ElevenLabs speech in the app (a unit test checks); ElevenLabs may only make sound-effect and music files.
 4. **Latency matters most.** Stream everything (audio in, tokens, audio out),
    keep connections warm, and log the timing of every stage. Every push-to-talk
    turn is timed by `LunoTurnTimer`; new pipeline stages must add a `mark(...)`.
@@ -91,7 +91,7 @@ These rules apply to every change, by every agent, in every session.
   coordinate maps live in `Drawing/DrawingGeometry.swift`.
 - **Teaching mode**: a spoken answer's drawings belong to the sentence being
   written when they arrive and appear when that sentence starts playing
-  (Sarvam or the system voice, including fallback); earlier steps dim to
+  (with Sarvam, or at reading pace when Luno is silent); earlier steps dim to
   40%. Afterwards "next", "again", "slower", "clear" and "explain this part"
   (the mouse picks the part) work on that explanation (`TeachingMode.swift`,
   `CompanionManager+Teaching.swift`).
@@ -430,8 +430,9 @@ These rules apply to every change, by every agent, in every session.
   speaker, language and text. Luno speaks with Bulbul v4 Flash using a female
   English + Hindi "companion" persona (default `ishita_enhi_companion`, picked
   in the panel's **Sarvam voice** menu). Replies in other Indian languages use
-  Bulbul v3 `ishita`. Sarvam rejects v2 as deprecated. Unsupported languages, rejected models and mid-reply failures
-  switch to the system voice. Key down cancels queued speech and starts a new
+  Bulbul v3 with the same person where v3 has them (`ishita_enhi_companion` → `ishita`). Sarvam rejects v2 as deprecated.
+  A failed reply is asked of Sarvam twice more; then the rest is silent (sentences still start at reading pace).
+  Unsupported languages and signed-out use are silent. There is no other voice. Key down cancels queued speech and starts a new
   press. Key up plays an original synthesized two-note acknowledgment.
 - **Latency log**: `LunoTurnTimer` records every stage into `LatencyLog`;
   **Option-click the menu bar icon** opens the debug panel (key down → first
@@ -680,17 +681,17 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Demo/DemoScript.swift` | ~300 | Demo Day: `demo/config.json` and `demo/demo_day.json` as data (beats, lines, cues), `{{variable}}` filling, word timing, the loose "what can you do" trigger. |
 | `Luno/Demo/DemoDirector.swift` | ~1050 | Demo Day orchestrator: prewarm checklist, beats with voice and cues together, 2 s network checks, deadlines and fallback cards, merge wait, hidden ⌃⌥⌘ hotkeys, run logs in `demo/logs`, ledger of what it made (for reset). |
 | `Luno/Demo/DemoAudio.swift` | ~300 | Demo Day mixer: voice, effects and music buses, preloaded buffers, ducking under the voice, pitch-stepped effects, output device choice, level meter. |
-| `Luno/Demo/DemoVoice.swift` | ~120 | Pregenerated Sarvam speech through a second player with a recording output; cached in `demo/.cache/tts`; macOS voice fallback. |
+| `Luno/Demo/DemoVoice.swift` | ~170 | Pregenerated Sarvam speech (one model and speaker for every line and language) through a second player with a recording output; cached in `demo/.cache/tts` with a provenance sidecar; non-Sarvam cache purged; two retries, else a caption. |
 | `Luno/Demo/DemoStage.swift` | ~770 | Demo Day stage window: blob (mascot body and pill eyes), helpers with badges and props, cursor with trail, circle and underline marks, email and quiz cards, fallback video card, confetti, final card, timer. |
 | `Luno/Demo/DemoDiagram.swift` | ~150 | The "this is me" 3D diagram on Explain Mode's scene: blocks drop on their words, arrows draw, a pulse runs, the cursor spins it. |
 | `Luno/Demo/DemoServices.swift` | ~420 | gh CLI (comments, labels, commits, PRs), the Worker's Composio MCP relay client, Chrome tabs / Terminal / Preview, OCR of text on screen, deadlines. |
 | `Luno/Demo/DemoCoder.swift` | ~240 | The live Coder: Codex in a worktree of the bug branch, compile-only build, branch, PR into the bug branch; the backup PR. |
 | `Luno/Demo/DemoSupport.swift` | ~300 | Lecture text and quiz, fallback recording (ScreenCaptureKit, macOS 15+) and silence trimming, Stage Mode and permission checks. |
 | `Luno/Demo/DemoControl.swift` | ~280 | Right-click menu on the menu bar icon and the Demo Day window. |
-| `demo/` | | Demo Day data and tools: config example, beats, sounds (`tools/make_audio.swift`), fixtures (crashy_api, PR files, lecture), `setup.sh`, `reset.sh`, `README.md` runbook. |
+| `demo/` | | Demo Day data and tools: config example, beats, sounds (`tools/make_audio.swift`), fixtures (crashy_api, PR files, lecture), `setup.sh`, `reset.sh`, `DEMO_DAY.md` runbook. |
 | `LunoTests/DemoDayTests.swift` | ~240 | Script validity (every cue can fire), trigger, timing, mixer maths, Composio decoding, backup fix, diagram, stage snapshot. |
 | `Luno/Explain/ExplainSounds.swift` | ~370 | 12L: original effects synthesized from sines and filtered noise (open, pencil sketching loop, part pop, label tick, flow whoosh, highlight bell, cutaway, quiz, shutter, finish, close) and the player on its own `AVAudioEngine`. `explainSoundEffectsEnabled` = false in UserDefaults mutes them. |
-| `Luno/Explain/ExplainSoundtrack.swift` | ~170 | 12L: the saved MP4's sound: each beat's narration (Sarvam audio as heard, else the system voice rendered offline), the same effects, and beat lengths the frames follow. |
+| `Luno/Explain/ExplainSoundtrack.swift` | ~170 | 12L: the saved MP4's sound: each beat's narration (Sarvam audio as heard, else silence; never another voice), the same effects, and beat lengths the frames follow. |
 | `Luno/Explain/ExplainerWindow.swift` | ~330 | 12L: placement on the emptiest half, the window's model and view (title, live view, labels, pointer, captions, controls, sources). |
 | `Luno/Explain/ExplainScreenMarks.swift` | ~150 | 12L: hand-drawn outline, spiral target, arrow, underline and label as drawing instructions. |
 | `Luno/Explain/ExplainScreenPointer.swift` | ~95 | 12L: the click-through ghost pointer that glides to the mark on the real screen. |
@@ -725,14 +726,14 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/BuddyAutoHide.swift` | ~100 | The cursor buddy tucks away after idle seconds or while typing, pops back on mouse movement, never while Luno is busy. |
 | `Luno/Voice/` | | Listening only to the user: `VoiceGate` (energy gate, speaker check, music), `SpeakerVerifier` + `KaldiFbank` + `WeSpeakerResNet34.mlpackage` (on-device voiceprint), `TranscriptFilter`, `MediaDucker` (other sounds at 20% while talking), `HeldKeysWatchdog` (closes the mic if a key-up is lost), `VoiceEnrollment` (Settings → Microphone). |
 | `scripts/test-voice.sh` (`scripts/voice-e2e/`) | | Mixed recordings (me, other voices, a song, noise) through the real gate and model; the filterbank against torchaudio; the volume duck. `convert.py` rebuilds the Core ML model. |
-| `scripts/test-draw-anywhere.sh` (`scripts/draw-e2e/`) | | 12F: drawing on an NCERT page, a chart, a real PDF page, a paused video and an empty desktop; OCR and precision grounding with pixel error; teaching reveal timed by the real (muted) system voice; voice commands; the drawing refusal guard; marks following another process's window. `--live` uses the signed-in ChatGPT plan. |
+| `scripts/test-draw-anywhere.sh` (`scripts/draw-e2e/`) | | 12F: drawing on an NCERT page, a chart, a real PDF page, a paused video and an empty desktop; OCR and precision grounding with pixel error; teaching reveal timed by silent reading pace (no backend, so no Sarvam); voice commands; the drawing refusal guard; marks following another process's window. `--live` uses the signed-in ChatGPT plan. |
 | `LunoTests/DrawAnywhereTests.swift` | ~210 | Drawing format, Retina and multi-display maps, OCR matching, commands, drawing refusals. |
 | `scripts/test-12e.sh`, `scripts/record-ghost-demo.sh` | | 12E acceptance: every 12E suite plus `acceptance-e2e` (search, PDF, WhatsApp twice, three tasks at once, Escape twice); writes the 12E section of `docs/ojt-report-data.md`. The demo recording needs Screen Recording for Terminal. |
 | `scripts/diagnose.sh`, `scripts/test-refusal-guard.sh` | | 12E Part A diagnosis replay; the refusal guard through the real voice pipeline. |
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
 | `scripts/tts-e2e/StubBrainProvider.swift` | ~30 | Deterministic word stream used by the standalone TTS harness. |
-| `Luno/LunoSpeechOutput.swift` | ~180 | Routes streamed sentences to Sarvam or the system synthesizer and manages fallback and cancellation. After a Sarvam failure, audio already received plays out before the system voice starts. |
+| `Luno/LunoSpeechOutput.swift` | ~185 | Speaks streamed sentences with Sarvam only: two retries after a failure, then silent at reading pace (`SilentReadingClock`); cancellation. |
 | `Luno/SarvamTTSPlayer.swift` | ~665 | Warm WebSocket, ordered synthesis and playback, a 3 s first-audio timeout with one retry on a fresh socket, bounded phrase cache, and the last ~24 MB of long sentences for saved videos. |
 | `Luno/SarvamVoiceCatalog.swift` | ~180 | Model-specific speakers and saved settings, language mapping, wire frames and cache keys. |
 | `Luno/SpeechAudioOutput.swift` | ~205 | Core Audio playback, first rendered audio notification and the original release chime. |
@@ -810,7 +811,7 @@ open Luno.xcodeproj
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
 - Privacy and dictation fixture: `scripts/test-brain-pipeline.sh --privacy` uses a local WebKit login page, actual AX and OCR, a mock provider and real keyboard delivery. Requires Accessibility access.
 - Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
-- Explain Mode: `scripts/test-explain.sh all` renders the fixed subjects offscreen and grades each beat, streams each into a real session (speech sync, window, controls, clicking parts, drag, zoom and the PNG/GIF/MP4 saves, one run on the system voice at volume 0), streams the 2D fixtures in `tests/ExplainEval/fixtures-2d/` and checks the retry ladder and writes the window snapshot. Modes `snapshots`, `beats`, `boards`, `window` run one part. No app launch. ExplainEval: `scripts/test-explain-eval.sh` (add `--live` for the signed-in ChatGPT plan, `--with-12k` to also run the 12K smoke set) writes `docs/evals/12L.md`.
+- Explain Mode: `scripts/test-explain.sh all` renders the fixed subjects offscreen and grades each beat, streams each into a real session (speech sync, window, controls, clicking parts, drag, zoom and the PNG/GIF/MP4 saves, one run with Sarvam unavailable, silent at reading pace), streams the 2D fixtures in `tests/ExplainEval/fixtures-2d/` and checks the retry ladder and writes the window snapshot. Modes `snapshots`, `beats`, `boards`, `window` run one part. No app launch. ExplainEval: `scripts/test-explain-eval.sh` (add `--live` for the signed-in ChatGPT plan, `--with-12k` to also run the 12K smoke set) writes `docs/evals/12L.md`.
 - Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
   `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);
   `bench/pointing/run.sh --self-test` needs no captures.

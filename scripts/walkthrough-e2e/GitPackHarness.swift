@@ -1,5 +1,5 @@
 // Runs the shipped "Set up Git" lesson pack from start to finish through the
-// real CompanionManager, WalkthroughSession, voice pipeline (system voice),
+// real CompanionManager, WalkthroughSession, voice pipeline (silent without Sarvam),
 // pointing and TutorialExporter, then saves the guide as PDF and HTML.
 //
 // The "Mac" is a rendered Terminal whose contents follow a simulated user:

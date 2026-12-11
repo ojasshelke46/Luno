@@ -60,6 +60,8 @@ final class DemoDirector: ObservableObject {
     @Published private(set) var checklist: [CheckItem] = []
     @Published private(set) var lastReport = ""
     @Published private(set) var currentBeat = ""
+    /// What Sound Check played: each line with the provider, model and speaker that made it.
+    @Published var soundCheckReport: [String] = []
     @Published var showsTimerOverlay = false { didSet { stage.model.showsTimer = showsTimerOverlay } }
 
     let audio = DemoAudio()
@@ -159,9 +161,31 @@ final class DemoDirector: ObservableObject {
 
     var demoRepo: String { (config?.string("github.owner") ?? "") + "/" + (config?.string("github.demo_repo") ?? "") }
 
-    private func voiceSettings(_ key: String) -> (language: String, speaker: String) {
-        (config?.string("voices.\(key).language", default: key == "kannada" ? "kn-IN" : "en-IN") ?? "en-IN",
-         config?.string("voices.\(key).speaker") ?? "")
+    /// Every line the run can say (variables filled where known), with its language, for Sound Check.
+    func soundCheckLines() -> [(String, String)] {
+        if script == nil { try? reload() }
+        guard let script else { return [] }
+        var lines: [(String, String)] = []
+        for beat in script.beats {
+            for line in beat.lines {
+                let text = DemoText.fill(line.text, variables)
+                if DemoText.unfilledVariables(in: text).isEmpty { lines.append((text, language(of: line))) }
+            }
+        }
+        lines.append((script.fallbackLine, config?.string("voice.language", default: "en-IN") ?? "en-IN"))
+        return lines
+    }
+
+    /// The one Sarvam voice: config "voice.model" and "voice.speaker" (Bulbul v3 speaks every language).
+    var sarvamVoice: DemoSarvamVoice {
+        let model = SarvamTTSModel(rawValue: config?.string("voice.model", default: "bulbul:v3") ?? "") ?? .bulbulV3
+        let speaker = config?.string("voice.speaker").nilIfEmpty ?? DemoSarvamVoice.fallback.speaker
+        return DemoSarvamVoice(model: model, speaker: speaker)
+    }
+
+    /// The line's language, else the config's ("en-IN"). The speaker is the same for every language.
+    private func language(of line: DemoLine) -> String {
+        line.language.nilIfEmpty ?? config?.string("voice.language", default: "en-IN") ?? "en-IN"
     }
 
     // MARK: Prewarm
@@ -385,25 +409,32 @@ final class DemoDirector: ObservableObject {
     /// Renders every line the run can say (and its variants), with the variables filled.
     func renderAllLines() async {
         guard let script, let voice else { return }
+        voice.voice = sarvamVoice
         voice.warmUp()
+        // Only Sarvam, only this speaker: anything else in the cache goes, then every line is made again.
+        let purged = DemoVoice.purgeCache(keeping: sarvamVoice, all: true)
+        rendered = [:]
         var failures: [String] = []
-        var engines: Set<String> = []
+        var made = 0
+        var lines: [(beat: String, text: String, language: String)] = []
         for beat in script.beats {
             for line in beat.lines {
                 let text = DemoText.fill(line.text, variables)
                 if !DemoText.unfilledVariables(in: text).filter({ !["source_count", "ojas_words"].contains($0) }).isEmpty { failures.append("\(beat.id): unfilled"); continue }
                 if !DemoText.unfilledVariables(in: text).isEmpty { continue }
-                let settings = voiceSettings(line.voice)
-                if let result = await voice.render(text, language: settings.language, speaker: settings.speaker, allowNetwork: mode != .offline) {
-                    rendered[text] = result
-                    engines.insert(result.engine)
-                } else { failures.append(beat.id) }
+                lines.append((beat.id, text, language(of: line)))
             }
         }
-        let english = voiceSettings("english")
-        if let line = await voice.render(script.fallbackLine, language: english.language, speaker: english.speaker) { rendered[script.fallbackLine] = line }
-        check("voice", "Every line rendered", failures.isEmpty ? .ok : .failed,
-              failures.isEmpty ? engines.sorted().joined(separator: ", ") : "failed: " + failures.joined(separator: ", "))
+        lines.append(("fallback", script.fallbackLine, config?.string("voice.language", default: "en-IN") ?? "en-IN"))
+        for line in lines {
+            if let result = await voice.render(line.text, language: line.language, allowNetwork: mode != .offline, fresh: true),
+               result.provenance.provider == DemoVoiceProvenance.sarvam, result.provenance.speaker == sarvamVoice.speaker {
+                rendered[line.text] = result
+                made += 1
+            } else { failures.append(line.beat) }
+        }
+        check("voice", "Every line in Sarvam (\(sarvamVoice.model.rawValue) · \(sarvamVoice.speaker))", failures.isEmpty ? .ok : .failed,
+              failures.isEmpty ? "\(made) lines, all Sarvam; \(purged) old cached lines removed" : "Sarvam couldn't make: " + failures.joined(separator: ", ") + " (they'll be captions)")
     }
 
     // MARK: Running
@@ -442,8 +473,9 @@ final class DemoDirector: ObservableObject {
             let text = DemoText.fill(closing, variables)
             Task { [weak self] in
                 guard let self, let voice = self.voice else { return }
-                let english = self.voiceSettings("english")
-                if let line = await voice.render(text, language: english.language, speaker: english.speaker, allowNetwork: self.mode != .offline) {
+                voice.voice = self.sarvamVoice
+                let language = self.config?.string("voice.language", default: "en-IN") ?? "en-IN"
+                if let line = await voice.render(text, language: language, allowNetwork: self.mode != .offline) {
                     self.rendered[text] = line
                 }
             }
@@ -590,10 +622,8 @@ final class DemoDirector: ObservableObject {
 
     private func playFallback(_ beat: DemoBeat, sayFallbackLine: Bool) async {
         if let video = fallbackURL(beat.id) { stage.model.fallbackVideo = video }
-        if sayFallbackLine, let script, let line = rendered[script.fallbackLine] {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                audio.speak(line.samples) { continuation.resume() }
-            }
+        if sayFallbackLine, let script {
+            await say(script.fallbackLine)
         }
         if let video = fallbackURL(beat.id) {
             let length = await DemoRecorder.duration(of: video)
@@ -623,13 +653,25 @@ final class DemoDirector: ObservableObject {
 
     private func renderMissing(_ lines: [DemoLine]) async {
         guard let voice else { return }
+        voice.voice = sarvamVoice
         for line in lines where rendered[line.text] == nil && DemoText.unfilledVariables(in: line.text).isEmpty {
-            let settings = voiceSettings(line.voice)
-            let text = line.text
-            let made = try? await withDeadline(8, "a line") { @MainActor in
-                await voice.render(text, language: settings.language, speaker: settings.speaker, allowNetwork: self.mode != .offline)
+            let text = line.text, language = language(of: line)
+            // The prewarm's Sarvam audio first (cache), then Sarvam twice more; nothing else ever speaks.
+            let made = try? await withDeadline(12, "a line") { @MainActor in
+                await voice.render(text, language: language, allowNetwork: self.mode != .offline)
             }
             if let made = made ?? nil { rendered[text] = made }
+        }
+    }
+
+    /// One line outside a beat's timeline: its Sarvam audio, or its words as a caption in silence.
+    private func say(_ text: String) async {
+        if let line = rendered[text] {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
+        } else {
+            stage.model.caption = text
+            try? await Task.sleep(for: .seconds(SilentReadingClock.seconds(for: text, pace: 1)))
+            if stage.model.caption == text { stage.model.caption = nil }
         }
     }
 
@@ -665,7 +707,13 @@ final class DemoDirector: ObservableObject {
             let wait = timeline[index].start - Date().timeIntervalSince(started)
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard !Task.isCancelled else { return }
-            guard let audioLine = rendered[line.text] else { continue }
+            guard let audioLine = rendered[line.text] else {
+                // No Sarvam audio for this line: its words on screen, and silence. Never another voice.
+                stage.model.caption = line.text
+                try? await Task.sleep(for: .seconds(SilentReadingClock.seconds(for: line.text, pace: 1)))
+                if stage.model.caption == line.text { stage.model.caption = nil }
+                continue
+            }
             let talk = Task { [weak self] in
                 while !Task.isCancelled {
                     guard let self else { return }
@@ -888,12 +936,7 @@ final class DemoDirector: ObservableObject {
             ledger["merged_pr"] = number.map(String.init) ?? ""
             await runCues(script.mergeMoment, beat: beat)
         }
-        if let closing = beat.closing {
-            let text = DemoText.fill(closing, variables)
-            if let line = rendered[text] {
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
-            }
-        }
+        if let closing = beat.closing { await say(DemoText.fill(closing, variables)) }
         audio.playHit()
         await runCues(script.finale, beat: beat)
     }

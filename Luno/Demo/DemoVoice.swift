@@ -2,15 +2,15 @@
 //  DemoVoice.swift
 //  Luno
 //
-//  Demo Day speech, made before the run. A second Sarvam player on the warm
-//  authenticated /tts route renders each line into memory instead of the
-//  speakers (its audio output only records), so the stage never waits on
-//  synthesis and every cue can be timed against the real audio length.
-//  Rendered lines are kept in demo/.cache/tts for the offline run. A line
-//  Sarvam can't do is rendered with the macOS voice instead.
+//  Demo Day speech, made before the run, with Sarvam only. A second Sarvam
+//  player on the warm authenticated /tts route renders each line into memory
+//  (its audio output only records), always with the same model and speaker
+//  (demo/config.json "voice"), so the voice never changes mid demo: the
+//  Kannada line is the same speaker in kn-IN. Every cached line carries a
+//  sidecar saying it came from Sarvam and with which speaker; anything else
+//  is deleted. If Sarvam can't make a line, there is no line: never another voice.
 //
 
-import AVFoundation
 import CryptoKit
 import Foundation
 
@@ -34,66 +34,116 @@ final class RecordingSpeechOutput: SpeechAudioOutput {
     func stopGotItSound() {}
 }
 
+/// The one Sarvam voice the demo speaks with.
+nonisolated struct DemoSarvamVoice: Equatable, Sendable {
+    var model: SarvamTTSModel
+    var speaker: String
+    /// v3 speaks every language Sarvam has, so one speaker covers English and Kannada alike.
+    static let fallback = DemoSarvamVoice(model: .bulbulV3, speaker: SarvamVoiceCatalog.defaultBulbulV3Speaker)
+}
+
+/// What a cached line says about itself, written next to its audio.
+nonisolated struct DemoVoiceProvenance: Codable, Equatable, Sendable {
+    var provider: String
+    var model: String
+    var speaker: String
+    var language: String
+    var text: String
+    static let sarvam = "sarvam"
+}
+
 @MainActor
 final class DemoVoice {
     struct Rendered: Sendable {
         var samples: [Float]
-        /// "Sarvam <model>", "macOS voice", or "cache".
-        var engine: String
+        var provenance: DemoVoiceProvenance
         var seconds: Double { Double(samples.count) / 24_000 }
     }
 
     private let recorder = RecordingSpeechOutput()
     private let player: SarvamTTSPlayer
+    var voice = DemoSarvamVoice.fallback
+    /// Sarvam is asked this many more times when a line fails.
+    static let retries = 2
 
     init(backendClient: BackendClient, canAuthenticate: @escaping () -> Bool) {
         player = SarvamTTSPlayer(backendClient: backendClient, audioOutput: recorder, phraseCache: SarvamPhraseCache(cacheDirectoryURL: nil))
         player.canAuthenticate = canAuthenticate
     }
 
-    static func cacheKey(text: String, language: String, speaker: String) -> String {
-        let digest = SHA256.hash(data: Data("\(language)|\(speaker)|\(text)".utf8))
+    static func cacheKey(text: String, language: String, voice: DemoSarvamVoice) -> String {
+        let digest = SHA256.hash(data: Data("\(voice.model.rawValue)|\(voice.speaker)|\(language)|\(text)".utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func cacheURL(_ key: String) -> URL? { DemoPaths.cache?.appendingPathComponent("tts/\(key).pcm") }
+    private static var cacheFolder: URL? { DemoPaths.cache?.appendingPathComponent("tts", isDirectory: true) }
 
-    /// Speech made earlier for exactly this text and voice, if any.
-    static func cached(text: String, language: String, speaker: String) -> Rendered? {
-        guard let url = cacheURL(cacheKey(text: text, language: language, speaker: speaker)),
-              let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        return Rendered(samples: ExplainSoundtrack.samples(fromPCM16: data), engine: "cache")
+    /// Speech made earlier for exactly this text, language and voice, and only if it came from Sarvam.
+    static func cached(text: String, language: String, voice: DemoSarvamVoice) -> Rendered? {
+        guard let folder = cacheFolder else { return nil }
+        let key = cacheKey(text: text, language: language, voice: voice)
+        guard let audio = try? Data(contentsOf: folder.appendingPathComponent("\(key).pcm")), !audio.isEmpty,
+              let sidecar = try? Data(contentsOf: folder.appendingPathComponent("\(key).json")),
+              let provenance = try? JSONDecoder().decode(DemoVoiceProvenance.self, from: sidecar),
+              provenance.provider == DemoVoiceProvenance.sarvam, provenance.speaker == voice.speaker,
+              provenance.model == voice.model.rawValue else { return nil }
+        return Rendered(samples: ExplainSoundtrack.samples(fromPCM16: audio), provenance: provenance)
     }
 
-    private static func store(_ pcm: Data, key: String) {
-        guard let url = cacheURL(key) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? pcm.write(to: url, options: .atomic)
+    private static func store(_ pcm: Data, provenance: DemoVoiceProvenance, key: String) {
+        guard let folder = cacheFolder else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? pcm.write(to: folder.appendingPathComponent("\(key).pcm"), options: .atomic)
+        if let sidecar = try? JSONEncoder().encode(provenance) { try? sidecar.write(to: folder.appendingPathComponent("\(key).json"), options: .atomic) }
+    }
+
+    /// Deletes cached audio that doesn't prove it came from Sarvam in `voice` (no sidecar, another
+    /// provider or speaker). Returns how many lines went.
+    @discardableResult
+    static func purgeCache(keeping voice: DemoSarvamVoice, all: Bool = false) -> Int {
+        guard let folder = cacheFolder, let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return 0 }
+        var removed = 0
+        for audio in files where audio.pathExtension == "pcm" {
+            let sidecar = audio.deletingPathExtension().appendingPathExtension("json")
+            let provenance = (try? Data(contentsOf: sidecar)).flatMap { try? JSONDecoder().decode(DemoVoiceProvenance.self, from: $0) }
+            let isSarvam = provenance?.provider == DemoVoiceProvenance.sarvam && provenance?.speaker == voice.speaker && provenance?.model == voice.model.rawValue
+            if all || !isSarvam {
+                try? FileManager.default.removeItem(at: audio)
+                try? FileManager.default.removeItem(at: sidecar)
+                removed += 1
+            }
+        }
+        return removed
     }
 
     func warmUp() { player.warmUp() }
 
-    /// Renders `text` (cache first, then Sarvam, then the macOS voice). `speaker` empty: the saved voice.
-    func render(_ text: String, language: String, speaker: String, allowNetwork: Bool = true) async -> Rendered? {
-        let key = Self.cacheKey(text: text, language: language, speaker: speaker)
-        if let cached = Self.cached(text: text, language: language, speaker: speaker) { return cached }
+    /// The line from the cache, else from Sarvam (asked up to 1 + `retries` times). Nil when Sarvam can't:
+    /// the caller then shows the words and stays silent. `fresh` skips the cache (prewarm regenerates).
+    func render(_ text: String, language: String, allowNetwork: Bool = true, fresh: Bool = false) async -> Rendered? {
+        if !fresh, let cached = Self.cached(text: text, language: language, voice: voice) { return cached }
         guard allowNetwork else { return nil }
-        if let pcm = await renderWithSarvam(text, language: language, speaker: speaker), !pcm.isEmpty {
-            Self.store(pcm, key: key)
-            return Rendered(samples: ExplainSoundtrack.samples(fromPCM16: pcm), engine: "Sarvam \(player.activeModelName)")
+        for attempt in 0...Self.retries {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(400)) }
+            if let pcm = await renderWithSarvam(text, language: language), !pcm.isEmpty {
+                let provenance = DemoVoiceProvenance(provider: DemoVoiceProvenance.sarvam, model: voice.model.rawValue,
+                                                     speaker: voice.speaker, language: language, text: text)
+                Self.store(pcm, provenance: provenance, key: Self.cacheKey(text: text, language: language, voice: voice))
+                return Rendered(samples: ExplainSoundtrack.samples(fromPCM16: pcm), provenance: provenance)
+            }
         }
-        guard let samples = await ExplainSoundtrack.systemVoice(text, languageCode: language), !samples.isEmpty else { return nil }
-        return Rendered(samples: samples, engine: "macOS voice")
+        LunoLog.note(LunoLog.tasks, "demo", "Sarvam couldn't make a line after \(Self.retries) retries; it will be a caption", detail: text)
+        return nil
     }
 
-    private func renderWithSarvam(_ text: String, language: String, speaker: String) async -> Data? {
+    private func renderWithSarvam(_ text: String, language: String) async -> Data? {
         guard player.unavailabilityReason() == nil else { return nil }
-        if !speaker.isEmpty {
-            var settings = SarvamVoiceSettings.saved
-            settings.bulbulV4FlashSpeaker = speaker
-            settings.bulbulV3Speaker = speaker
-            player.voiceSettingsDidChange(settings)
-        }
+        // One model and one speaker for every line and language.
+        var settings = SarvamVoiceSettings.saved
+        settings.model = voice.model
+        settings.bulbulV3Speaker = voice.speaker
+        settings.bulbulV4FlashSpeaker = voice.speaker
+        player.voiceSettingsDidChange(settings)
         recorder.reset()
         var chunker = SpeechSentenceChunker()
         let sentences = chunker.append(text) + chunker.finish()

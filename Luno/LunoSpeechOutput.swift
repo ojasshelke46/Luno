@@ -1,22 +1,25 @@
-// Routes one streamed reply to Sarvam or the offline system voice.
-// Both engines queue sentences and can be interrupted synchronously on key down.
-import AVFoundation
+// Speaks one streamed reply with Sarvam: the only voice Luno has.
+// When Sarvam can't speak (signed out, offline, a failure that two retries
+// don't fix), Luno stays silent rather than switch voices: each sentence's
+// onStart still runs at reading pace, so explanations, walkthroughs and
+// cards move on with their words on screen.
+import Foundation
 
 @MainActor
 final class LunoSpeechOutput {
     let sarvam: SarvamTTSPlayer
-    private let system = SystemVoiceSpeechOutput()
-    private var usingSystem = false
+    private let silent = SilentReadingClock()
+    private var isSilent = false
     private var languageCode: String?
     private var onFirstAudio: ((String) -> Void)?
     private var onFinished: (() -> Void)?
     private var textFinished = false
     private var pace: Double = 1
-    /// After Sarvam fails mid-reply, its audio already received plays out first; sentences wait here meanwhile.
-    private var waitingForSarvamAudio: [(text: String, onStart: (() -> Void)?)]?
-    private var drainWatchTask: Task<Void, Never>?
-    /// Test harnesses time real system speech without making a sound.
-    var systemVoiceVolume: Float = 1
+    private var retriesLeft = 0
+    private var retryTask: Task<Void, Never>?
+    /// While a retry waits for Sarvam's received audio to finish, sentences wait here.
+    private var waitingForRetry: [(text: String, onStart: (() -> Void)?)]?
+    static let retries = 2
 
     init(sarvam: SarvamTTSPlayer) {
         self.sarvam = sarvam
@@ -26,7 +29,7 @@ final class LunoSpeechOutput {
     /// Bumped by every `begin`, so a caller can tell its reply was replaced by another.
     private(set) var replyID = 0
     var displayName: String {
-        if usingSystem && isSpeaking || sarvam.unavailabilityReason() != nil { return "macOS system voice" }
+        if isSilent && isSpeaking || sarvam.unavailabilityReason() != nil { return "silent (Sarvam unavailable)" }
         return sarvam.voiceSettings.model.displayName
     }
 
@@ -39,35 +42,65 @@ final class LunoSpeechOutput {
         self.onFirstAudio = onFirstAudio
         self.onFinished = onFinished
         textFinished = false
+        retriesLeft = Self.retries
+        silent.onDrained = { [weak self] in self?.finishSilentIfDrained() }
         let sarvamLanguage = SarvamVoiceCatalog.ttsLanguageCode(forSpokenLanguageCode: languageCode)
-        usingSystem = sarvamLanguage == nil || sarvam.unavailabilityReason() != nil
+        if sarvamLanguage == nil || sarvam.unavailabilityReason() != nil {
+            LunoLog.note(LunoLog.controller, "voice", "Sarvam can't speak this reply (\(sarvamLanguage == nil ? "language" : sarvam.unavailabilityReason() ?? "")); staying silent")
+            isSilent = true
+            return
+        }
+        isSilent = false
+        beginSarvam()
+    }
 
-        system.onStarted = { [weak self] in self?.reportFirstAudio("macOS system voice") }
-        system.onDrained = { [weak self] in self?.finishSystemIfDrained() }
-        guard !usingSystem, let sarvamLanguage else { return }
+    private func beginSarvam() {
+        guard let sarvamLanguage = SarvamVoiceCatalog.ttsLanguageCode(forSpokenLanguageCode: languageCode) else { return }
         sarvam.beginReply(ttsLanguageCode: sarvamLanguage, pace: pace, callbacks: .init(
             onFirstAudio: { [weak self] in
                 guard let self else { return }
                 reportFirstAudio(sarvam.activeModelName)
             },
-            onFailure: { [weak self] sentences, _ in
-                guard let self else { return }
-                usingSystem = true
-                waitingForSarvamAudio = []
-                for sentence in sentences { enqueue(sentence.text, onStart: sentence.onStart) }
-                handOverWhenSarvamIsQuiet()
-            },
+            onFailure: { [weak self] sentences, _ in self?.sarvamFailed(sentences.map { ($0.text, $0.onStart) }) },
             onFinished: { [weak self] in self?.complete() }
         ))
     }
 
-    /// `onStart` runs when this sentence becomes audible, on either engine.
+    /// Sarvam failed part way: once its received audio has been heard, the rest goes to Sarvam again
+    /// (twice at most), and only then is the rest silent. Never another voice.
+    private func sarvamFailed(_ sentences: [(text: String, onStart: (() -> Void)?)]) {
+        waitingForRetry = sentences
+        retryTask?.cancel()
+        retryTask = Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(20)
+            while let self, self.sarvam.isPlayingAudio, ContinuousClock.now < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            guard let self, !Task.isCancelled, let waiting = self.waitingForRetry else { return }
+            self.waitingForRetry = nil
+            self.retryTask = nil
+            if self.retriesLeft > 0, self.sarvam.canRetry {
+                self.retriesLeft -= 1
+                LunoLog.note(LunoLog.controller, "voice", "Sarvam failed; retrying \(waiting.count) sentence(s) on Sarvam (\(Self.retries - self.retriesLeft) of \(Self.retries))")
+                self.beginSarvam()
+                for sentence in waiting { self.sarvam.enqueueSentence(sentence.text, onStart: sentence.onStart) }
+                if self.textFinished { self.sarvam.finishReply() }
+            } else {
+                LunoLog.note(LunoLog.controller, "voice", "Sarvam failed after \(Self.retries) retries; the rest is silent")
+                self.isSilent = true
+                for sentence in waiting { self.silent.enqueue(sentence.text, pace: self.pace, onStart: sentence.onStart) }
+                self.finishSilentIfDrained()
+            }
+        }
+    }
+
+    /// `onStart` runs when this sentence becomes audible (or, when silent, when it would have).
     func enqueue(_ sentence: String, onStart: (() -> Void)? = nil) {
         guard isSpeaking else { return }
-        if usingSystem, waitingForSarvamAudio != nil {
-            waitingForSarvamAudio?.append((sentence, onStart))
-        } else if usingSystem {
-            system.enqueue(sentence, languageCode: languageCode, pace: pace, volume: systemVoiceVolume, onStart: onStart)
+        if waitingForRetry != nil {
+            waitingForRetry?.append((sentence, onStart))
+        } else if isSilent {
+            silent.enqueue(sentence, pace: pace, onStart: onStart)
         } else {
             sarvam.enqueueSentence(sentence, onStart: onStart)
         }
@@ -75,17 +108,18 @@ final class LunoSpeechOutput {
 
     func finishText() {
         textFinished = true
-        if usingSystem { finishSystemIfDrained() } else { sarvam.finishReply() }
+        if waitingForRetry != nil { return }
+        if isSilent { finishSilentIfDrained() } else { sarvam.finishReply() }
     }
 
     func stopSpeaking() {
-        drainWatchTask?.cancel()
-        drainWatchTask = nil
-        waitingForSarvamAudio = nil
+        retryTask?.cancel()
+        retryTask = nil
+        waitingForRetry = nil
         onFirstAudio = nil
         onFinished = nil
         sarvam.stopImmediately()
-        system.stop()
+        silent.stop()
     }
 
     private func reportFirstAudio(_ engine: String) {
@@ -94,27 +128,8 @@ final class LunoSpeechOutput {
         callback?(engine)
     }
 
-    private func finishSystemIfDrained() {
-        if usingSystem && textFinished && system.isEmpty && waitingForSarvamAudio == nil { complete() }
-    }
-
-    /// The system voice starts once Sarvam's last received audio has been heard, so the two never overlap
-    /// and nothing already arriving is cut off.
-    private func handOverWhenSarvamIsQuiet() {
-        drainWatchTask?.cancel()
-        drainWatchTask = Task { [weak self] in
-            let deadline = ContinuousClock.now + .seconds(20)
-            while let self, self.sarvam.isPlayingAudio, ContinuousClock.now < deadline, !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(40))
-            }
-            guard let self, !Task.isCancelled, let waiting = self.waitingForSarvamAudio else { return }
-            self.waitingForSarvamAudio = nil
-            self.drainWatchTask = nil
-            for sentence in waiting {
-                self.system.enqueue(sentence.text, languageCode: self.languageCode, pace: self.pace, volume: self.systemVoiceVolume, onStart: sentence.onStart)
-            }
-            self.finishSystemIfDrained()
-        }
+    private func finishSilentIfDrained() {
+        if isSilent && textFinished && silent.isEmpty && waitingForRetry == nil { complete() }
     }
 
     private func complete() {
@@ -125,57 +140,37 @@ final class LunoSpeechOutput {
     }
 }
 
+/// No voice: each sentence "starts" in turn and lasts as long as it takes to read.
 @MainActor
-private final class SystemVoiceSpeechOutput: NSObject, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
-    // Retain utterances until playback ends. Late delegate events from a
-    // stopped reply cannot affect the replacement reply.
-    private var queued: [ObjectIdentifier: (utterance: AVSpeechUtterance, onStart: (() -> Void)?)] = [:]
-    var onStarted: (() -> Void)?
+final class SilentReadingClock {
+    private var queue: [(text: String, pace: Double, onStart: (() -> Void)?)] = []
+    private var task: Task<Void, Never>?
     var onDrained: (() -> Void)?
-    var isEmpty: Bool { queued.isEmpty }
+    var isEmpty: Bool { queue.isEmpty && task == nil }
+    static let wordsPerSecond = 2.6
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
+    static func seconds(for text: String, pace: Double) -> Double {
+        max(1.2, Double(text.split(whereSeparator: \.isWhitespace).count) / wordsPerSecond) / max(pace, 0.25)
     }
 
-    func enqueue(_ sentence: String, languageCode: String?, pace: Double = 1, volume: Float = 1, onStart: (() -> Void)? = nil) {
-        let utterance = AVSpeechUtterance(string: sentence)
-        utterance.volume = volume
-        if let languageCode { utterance.voice = AVSpeechSynthesisVoice(language: languageCode) }
-        // The synthesizer's rate scale is far from linear: squaring makes 0.75 clearly slower.
-        if pace != 1 { utterance.rate = AVSpeechUtteranceDefaultSpeechRate * Float(pace * pace) }
-        queued[ObjectIdentifier(utterance)] = (utterance, onStart)
-        synthesizer.speak(utterance)
+    func enqueue(_ text: String, pace: Double, onStart: (() -> Void)?) {
+        queue.append((text, pace, onStart))
+        guard task == nil else { return }
+        task = Task { [weak self] in
+            while let self, !Task.isCancelled, !self.queue.isEmpty {
+                let next = self.queue.removeFirst()
+                next.onStart?()
+                try? await Task.sleep(for: .seconds(Self.seconds(for: next.text, pace: next.pace)))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.task = nil
+            self.onDrained?()
+        }
     }
 
     func stop() {
-        queued.removeAll()
-        synthesizer.stopSpeaking(at: .immediate)
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        let identifier = ObjectIdentifier(utterance)
-        Task { @MainActor in
-            guard let entry = queued[identifier] else { return }
-            onStarted?()
-            entry.onStart?()
-        }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        remove(utterance)
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        remove(utterance)
-    }
-
-    nonisolated private func remove(_ utterance: AVSpeechUtterance) {
-        let identifier = ObjectIdentifier(utterance)
-        Task { @MainActor in
-            if queued.removeValue(forKey: identifier) != nil && queued.isEmpty { onDrained?() }
-        }
+        task?.cancel()
+        task = nil
+        queue = []
     }
 }

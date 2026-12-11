@@ -8,8 +8,8 @@ struct TTSPipelineHarness {
         guard condition else { print("FAIL  \(message)"); exit(1) }
     }
 
-    static func wait(for condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(6)
+    static func wait(seconds: Int = 6, for condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(seconds)
         while !condition() {
             require(ContinuousClock.now < deadline, "timed out waiting for playback")
             try await Task.sleep(for: .milliseconds(5))
@@ -91,16 +91,16 @@ struct TTSPipelineHarness {
         settings.model = .bulbulV2
         sarvam.voiceSettingsDidChange(settings)
         finished = false
-        var systemStarts = 0
-        output.begin(languageCode: "hi-IN", onFirstAudio: { engine in
-            require(engine == "macOS system voice", "v2 rejection must select the system voice")
-            systemStarts += 1
-        }, onFinished: { finished = true })
-        output.enqueue("नमस्ते।")
+        // Sarvam is the only voice: a rejected reply is asked of Sarvam twice more, then finishes silent.
+        var otherVoiceStarts = 0
+        var sentenceStarted = false
+        output.begin(languageCode: "hi-IN", onFirstAudio: { _ in otherVoiceStarts += 1 }, onFinished: { finished = true })
+        output.enqueue("नमस्ते।", onStart: { sentenceStarted = true })
         output.finishText()
-        try await wait { finished }
-        require(systemStarts == 1, "one first-audio mark for fallback playback")
-        print("PASS  system voice started and finished the rejected v2 reply")
+        try await wait(seconds: 20) { finished }
+        require(otherVoiceStarts == 0, "a rejected Sarvam reply must never be spoken by another voice")
+        require(sentenceStarted, "a silent sentence still starts its actions at reading pace")
+        print("PASS  rejected Sarvam reply retried twice, then finished silent: no other voice")
         // A provider can complete a flush without yielding playable samples.
         // Preserve the missing sentence for fallback and skip already-heard audio.
         settings.model = .bulbulV3
@@ -121,7 +121,7 @@ struct TTSPipelineHarness {
         require(replay == ["Missing audio."], "only the unfinished sentence should be handed to fallback")
         print("PASS  empty final after a played sentence preserved the unfinished text for fallback")
         // A socket that stops answering (seen live after a long idle while the brain wrote) gets one fresh
-        // socket before the system voice, so the reply stays in the Sarvam voice.
+        // socket before any failure is reported, so the reply stays in the Sarvam voice.
         var stallFinished = false
         var stallFailed = false
         var stallAudio = false

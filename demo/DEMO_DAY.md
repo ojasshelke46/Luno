@@ -14,7 +14,7 @@ Controls: right-click the Luno menu bar icon. **Demo Day…** opens the control 
    - the three senders, with their real names, emails and the deck sender's role;
    - `spoken_line` (how Luno names the deck sender);
    - the Notion parent page id;
-   - optional Sarvam voices.
+   - optionally the Sarvam speaker under `voice` (one speaker for every line).
 2. Run `demo/setup.sh`. It:
    - checks the config;
    - leaves the red panic in its own Terminal window;
@@ -54,6 +54,10 @@ At the end, click **Merge** on the PR Luno opens. You have 20 seconds; after tha
 
 Use **Offline Run**. It plays the cached voice and the recorded fallbacks with the blob and sounds on top.
 
-## What Luno never does in demo mode
+## RULES
 
-It never sends email or messages, never merges, never approves, and never deletes anything it didn't create. The draft stays a draft. The calendar event, the PR comment and the label are created live, and `reset.sh` removes only those.
+- **Sarvam is the only voice. No fallback voice, ever.** One Sarvam model and one speaker (`voice` in `config.json`) say every line, in every language. The Kannada line is the same speaker in kn-IN, so the voice never changes mid demo.
+- If Sarvam fails live, Luno plays the Sarvam audio made at prewarm. If that's missing, it asks Sarvam twice more. If it still can't, the line appears as a caption card and Luno stays silent.
+- Prewarm makes every line again with Sarvam. Each cached line records its provider and speaker; any cached audio that didn't come from Sarvam is deleted.
+- ElevenLabs is only for making sound effects and music files. It never speaks.
+- Luno never sends email or messages, never merges, never approves, and never deletes anything it didn't create. The draft stays a draft. The calendar event, the PR comment and the label are created live, and `reset.sh` removes only those.

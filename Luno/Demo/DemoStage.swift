@@ -95,6 +95,8 @@ final class DemoStageModel: ObservableObject {
     @Published var confettiStarted: Date?
     @Published var finalCard = false
     @Published var timer: DemoTimerInfo?
+    /// A line Sarvam couldn't speak, shown instead (Luno stays silent; there is no other voice).
+    @Published var caption: String?
     @Published var showsTimer = false
 
     var notch: CGPoint { CGPoint(x: size.width / 2, y: -50) }
@@ -393,6 +395,12 @@ struct DemoStageView: View {
                 DemoFinalCard().position(x: model.size.width / 2, y: model.size.height / 2)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             }
+            if let caption = model.caption {
+                DemoCaptionCard(text: caption)
+                    .frame(maxWidth: min(model.size.width * 0.7, 1000))
+                    .position(x: model.size.width / 2, y: model.size.height - 140)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if model.showsTimer, let timer = model.timer {
                 DemoTimerBadge(info: timer).position(x: model.size.width - 150, y: 60)
             }
@@ -401,6 +409,7 @@ struct DemoStageView: View {
         .animation(DemoStageModel.softSpring, value: model.quiz)
         .animation(DemoStageModel.softSpring, value: model.finalCard)
         .animation(DemoStageModel.softSpring, value: model.fallbackVideo)
+        .animation(DemoStageModel.softSpring, value: model.caption)
         .allowsHitTesting(false)
     }
 }
@@ -737,6 +746,20 @@ struct DemoFinalCard: View {
         .background(RoundedRectangle(cornerRadius: LunoDS.Radius.panel).fill(LunoDS.Colors.lunoYellow))
         .overlay(RoundedRectangle(cornerRadius: LunoDS.Radius.panel).stroke(LunoDS.Colors.ink, lineWidth: 5))
         .background(RoundedRectangle(cornerRadius: LunoDS.Radius.panel).fill(LunoDS.Colors.ink).offset(x: 10, y: 12))
+    }
+}
+
+struct DemoCaptionCard: View {
+    var text: String
+
+    var body: some View {
+        Text(text)
+            .font(LunoDS.bodyFont(size: 26, weight: .semibold)).foregroundStyle(LunoDS.Colors.ink)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 28).padding(.vertical, 18)
+            .background(RoundedRectangle(cornerRadius: LunoDS.Radius.card).fill(LunoDS.Colors.white))
+            .overlay(RoundedRectangle(cornerRadius: LunoDS.Radius.card).stroke(LunoDS.Colors.ink, lineWidth: LunoDS.Border.large))
+            .background(RoundedRectangle(cornerRadius: LunoDS.Radius.card).fill(LunoDS.Colors.ink).offset(x: 6, y: 7))
     }
 }
 

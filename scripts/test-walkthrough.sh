@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The Git lesson pack from start to finish, then "save guide" → PDF + HTML.
 # Usage: scripts/test-walkthrough.sh [--live] [--output DIR]
-#   default  scripted brain (deterministic, ~1 min with the system voice)
+#   default  scripted brain (deterministic, ~1 min, silent: Sarvam is the only voice)
 #   --live   the installed Codex app-server on your ChatGPT plan judges every screen
 #   --brain-down  every brain call fails: steps are read as written and "next" finishes the lesson
-# Speaks with the macOS system voice and writes the sample lesson packs to
+# Runs silent (Sarvam is the only voice and needs the backend) and writes the sample lesson packs to
 # ~/Library/Application Support/Luno/lessons (as the app does).
 set -euo pipefail
 cd "$(dirname "$0")/.."

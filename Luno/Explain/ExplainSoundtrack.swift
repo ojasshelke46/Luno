@@ -2,10 +2,10 @@
 //  ExplainSoundtrack.swift
 //  Luno
 //
-//  The saved video's sound: each beat's narration in the voice the user heard
-//  (Sarvam's cached audio for that sentence, the system voice for anything
-//  not cached) with the same effects the window plays, and the beat lengths
-//  the frames are held for so pictures and words stay together.
+//  The saved video's sound: each beat's narration in the Sarvam voice the user
+//  heard (its cached audio for that sentence; a sentence that isn't cached is
+//  left silent, never spoken by another voice) with the same effects the
+//  window plays, and the beat lengths the frames are held for.
 //
 
 import AVFoundation
@@ -77,21 +77,10 @@ nonisolated enum ExplainSoundtrack {
             }
         }
     }
-
-    /// A sentence in the macOS system voice, rendered to samples without playing it.
-    static func systemVoice(_ text: String, languageCode: String?) async -> [Float]? {
-        let collector = SpeechRenderCollector()
-        let samples = await withCheckedContinuation { (continuation: CheckedContinuation<[Float]?, Never>) in
-            collector.render(text, languageCode: languageCode) { continuation.resume(returning: $0) }
-        }
-        // The synthesizer stops writing if its owner goes away mid-sentence.
-        withExtendedLifetime(collector) {}
-        return samples
-    }
 }
 
 extension ExplainSoundtrack {
-    /// Each beat's narration: the Sarvam audio cached when it was spoken, else the system voice.
+    /// Each beat's narration: the Sarvam audio cached when it was spoken, else silence (reading time).
     @MainActor
     static func narration(for beats: [SceneSpec.Beat], languageCode: String?, sarvam: SarvamTTSPlayer?) async -> [[Float]?] {
         let ttsLanguage = SarvamVoiceCatalog.ttsLanguageCode(forSpokenLanguageCode: languageCode)
@@ -102,70 +91,9 @@ extension ExplainSoundtrack {
             if let ttsLanguage, let cached = sarvam?.cachedAudio(for: text, ttsLanguageCode: ttsLanguage) {
                 clips.append(samples(fromPCM16: cached))
             } else {
-                clips.append(await systemVoice(text, languageCode: languageCode))
+                clips.append(nil)
             }
         }
         return clips
-    }
-}
-
-/// Collects `AVSpeechSynthesizer.write` buffers (they arrive on the synthesizer's own queue) at the soundtrack's rate.
-nonisolated private final class SpeechRenderCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private let synthesizer = AVSpeechSynthesizer()
-    private var samples: [Float] = []
-    private var converter: AVAudioConverter?
-    private var completion: (@Sendable ([Float]?) -> Void)?
-    private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: ExplainSoundtrack.sampleRate, channels: 1, interleaved: false)
-
-    func render(_ text: String, languageCode: String?, completion: @escaping @Sendable ([Float]?) -> Void) {
-        lock.withLock { self.completion = completion }
-        let utterance = AVSpeechUtterance(string: text)
-        if let languageCode { utterance.voice = AVSpeechSynthesisVoice(language: languageCode) }
-        synthesizer.write(utterance) { [weak self] buffer in
-            guard let self, let pcm = buffer as? AVAudioPCMBuffer else { return }
-            if pcm.frameLength == 0 { self.finish(); return }
-            self.append(pcm)
-        }
-        // A voice that never reports its end still lets the save finish.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { [weak self] in self?.finish() }
-    }
-
-    private func append(_ input: AVAudioPCMBuffer) {
-        guard let target else { return }
-        lock.lock()
-        defer { lock.unlock() }
-        if converter == nil { converter = AVAudioConverter(from: input.format, to: target) }
-        guard let converter else { return }
-        let capacity = AVAudioFrameCount(Double(input.frameLength) * target.sampleRate / input.format.sampleRate) + 1024
-        guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
-        // The converter calls this block synchronously, inside `convert`, under our lock; it's typed
-        // @Sendable only because AVFAudio can't promise that in general.
-        final class OneBuffer: @unchecked Sendable {
-            var buffer: AVAudioPCMBuffer?
-            init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
-        }
-        let pending = OneBuffer(input)
-        var error: NSError?
-        converter.convert(to: output, error: &error) { _, status in
-            guard let next = pending.buffer else {
-                status.pointee = .noDataNow
-                return nil
-            }
-            pending.buffer = nil
-            status.pointee = .haveData
-            return next
-        }
-        guard error == nil, let channel = output.floatChannelData?[0] else { return }
-        samples.append(contentsOf: UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
-    }
-
-    private func finish() {
-        lock.lock()
-        let callback = completion
-        completion = nil
-        let result = samples.isEmpty ? nil : samples
-        lock.unlock()
-        callback?(result)
     }
 }

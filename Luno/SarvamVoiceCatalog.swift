@@ -135,10 +135,12 @@ nonisolated struct SarvamVoiceSettings: Equatable, Sendable {
     }
 
     /// The model and speaker for one reply. v4 Flash personas speak Hindi and
-    /// English; replies in other languages use the v3 voice.
+    /// English; replies in other languages use v3, with the same person where
+    /// v3 has them ("ishita_enhi_companion" → "ishita"), so the voice stays one speaker.
     func voice(forTTSLanguageCode ttsLanguageCode: String) -> (model: SarvamTTSModel, speaker: String) {
         if model == .bulbulV4Flash && !SarvamVoiceCatalog.bulbulV4FlashLanguageCodes.contains(ttsLanguageCode) {
-            return (.bulbulV3, bulbulV3Speaker)
+            let person = bulbulV4FlashSpeaker.split(separator: "_").first.map(String.init) ?? ""
+            return (.bulbulV3, SarvamVoiceCatalog.bulbulV3Speakers.contains(person) ? person : bulbulV3Speaker)
         }
         return (model, selectedVoiceName)
     }

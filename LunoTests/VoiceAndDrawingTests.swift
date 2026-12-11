@@ -15,7 +15,11 @@ struct VoiceAndDrawingTests {
                                            bulbulV4FlashSpeaker: "simran_enhi_companion")
         #expect(settings.voice(forTTSLanguageCode: "hi-IN") == (.bulbulV4Flash, "simran_enhi_companion"))
         #expect(settings.voice(forTTSLanguageCode: "en-IN") == (.bulbulV4Flash, "simran_enhi_companion"))
-        #expect(settings.voice(forTTSLanguageCode: "ta-IN") == (.bulbulV3, "ishita"))
+        // Other languages use v3 with the same person, so it's still one speaker.
+        #expect(settings.voice(forTTSLanguageCode: "ta-IN") == (.bulbulV3, "simran"))
+        let noTwin = SarvamVoiceSettings(model: .bulbulV4Flash, bulbulV2Speaker: "anushka", bulbulV3Speaker: "ishita",
+                                         bulbulV4FlashSpeaker: "shalini_enhi_companion")
+        #expect(noTwin.voice(forTTSLanguageCode: "kn-IN") == (.bulbulV3, "ishita"))
         #expect(settings.availableVoiceNames.first == SarvamVoiceCatalog.defaultBulbulV4FlashSpeaker)
     }
 

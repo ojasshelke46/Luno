@@ -89,13 +89,6 @@ struct ExplainSoundTests {
         #expect(abs(seconds - mix.beatDurations.reduce(0, +)) < 0.15)
     }
 
-    @Test("The system voice renders a sentence to samples without playing it")
-    func systemVoiceRenders() async throws {
-        let samples = try #require(await ExplainSoundtrack.systemVoice("Hello there.", languageCode: "en-US"))
-        #expect(Double(samples.count) / ExplainSoundtrack.sampleRate > 0.3)
-        #expect(samples.contains { abs($0) > 0.01 })
-    }
-
     @Test("The window sketches while it waits, pops as parts build, sounds each beat and closes softly")
     func sessionPlaysEffects() {
         let sounds = RecordingSounds()
