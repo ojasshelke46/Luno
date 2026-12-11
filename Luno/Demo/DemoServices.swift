@@ -53,6 +53,11 @@ nonisolated enum DemoShell {
 
     static func run(_ tool: String, _ arguments: [String], in directory: URL? = nil, timeout: Double = 30) async -> Result {
         guard let path = executable(tool) else { return Result(status: 127, output: "", error: "\(tool) isn't installed") }
+        return await run(path: path, arguments, in: directory, timeout: timeout)
+    }
+
+    static func run(path: String, _ arguments: [String], in directory: URL? = nil, timeout: Double = 30) async -> Result {
+        guard FileManager.default.isExecutableFile(atPath: path) else { return Result(status: 127, output: "", error: "\(path) isn't there") }
         return await withCheckedContinuation { (continuation: CheckedContinuation<Result, Never>) in
             launch(path, arguments, directory: directory, timeout: timeout) { continuation.resume(returning: $0) }
         }
@@ -348,9 +353,15 @@ enum DemoStageApps {
 
     @discardableResult
     static func showInPreview(_ file: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        openInPreview(file)
+        return true
+    }
+
+    /// NSWorkspace calls the completion on a background queue, so the call is made outside the main actor.
+    nonisolated private static func openInPreview(_ file: URL) {
         NSWorkspace.shared.open([file], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Preview.app"),
-                                configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
-        return FileManager.default.fileExists(atPath: file.path)
+                                configuration: NSWorkspace.OpenConfiguration(), completionHandler: nil)
     }
 
     /// Scrolls the front window down a little at a time (the Notion notes).

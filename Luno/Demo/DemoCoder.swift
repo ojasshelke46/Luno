@@ -77,16 +77,9 @@ final class DemoCoder {
                                                         "-derivedDataPath", derivedData.path, "CODE_SIGNING_ALLOWED=NO", "build"],
                                          in: worktree, timeout: timeout)
         let app = derivedData.appendingPathComponent("Build/Products/Debug/Luno.app")
-        let lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-        if FileManager.default.isExecutableFile(atPath: lsregister) {
-            _ = await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: lsregister)
-                process.arguments = ["-u", app.path]
-                process.terminationHandler = { _ in continuation.resume() }
-                if (try? process.run()) == nil { continuation.resume() }
-            }
-        }
+        // Through DemoShell: its termination handler is built outside the main actor (Process calls it on a background thread).
+        _ = await DemoShell.run(path: "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
+                                ["-u", app.path], timeout: 20)
         try? FileManager.default.removeItem(at: app)
         return result.succeeded && result.output.contains("BUILD SUCCEEDED")
     }

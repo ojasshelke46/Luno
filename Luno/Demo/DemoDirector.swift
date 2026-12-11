@@ -521,6 +521,8 @@ final class DemoDirector: ObservableObject {
         }
 
         let lines = chooseLines(beat)
+        // Lines prewarm didn't render (or a run started without a prewarm) are made now, before the beat starts.
+        await renderMissing(lines)
         let timeline = lineTimeline(lines)
         let failure = DemoBeatFailure()
         // The voice and each cue run side by side; cancelling the beat cancels every one of them.
@@ -536,14 +538,16 @@ final class DemoDirector: ObservableObject {
             })
         }
         beatChildren = children
+        let completion = DemoBeatFailure()
         beatTask = Task {
             for child in children { await child.value }
+            completion.message = "done"
         }
         // Wait for the beat, its deadline, a failure, or a hotkey.
         let deadline = Date().addingTimeInterval(beat.maxDuration)
+        // Checked every 50 ms, so a stuck step can't hold the run past the beat's deadline.
         while let task = beatTask, !task.isCancelled {
-            if failure.message != nil || beatFallbackRequested || skipRequested || Date() > deadline { break }
-            if await Self.isDone(task) { break }
+            if failure.message != nil || beatFallbackRequested || skipRequested || Date() > deadline || completion.message != nil { break }
             try? await Task.sleep(for: .milliseconds(50))
         }
         let overran = Date() > deadline
@@ -568,17 +572,6 @@ final class DemoDirector: ObservableObject {
         for child in beatChildren { child.cancel() }
         beatChildren = []
         beatTask?.cancel()
-    }
-
-    private static func isDone(_ task: Task<Void, Never>) async -> Bool {
-        // A finished task's value returns at once; a running one is checked again shortly.
-        await withTaskGroup(of: Bool.self) { group in
-            group.addTask { await task.value; return true }
-            group.addTask { try? await Task.sleep(for: .milliseconds(30)); return false }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
-        }
     }
 
     private func networkProblem(for beat: DemoBeat) async -> String? {
@@ -625,6 +618,18 @@ final class DemoDirector: ObservableObject {
             var filled = line
             filled.text = DemoText.fill(line.text, variables)
             return filled
+        }
+    }
+
+    private func renderMissing(_ lines: [DemoLine]) async {
+        guard let voice else { return }
+        for line in lines where rendered[line.text] == nil && DemoText.unfilledVariables(in: line.text).isEmpty {
+            let settings = voiceSettings(line.voice)
+            let text = line.text
+            let made = try? await withDeadline(8, "a line") { @MainActor in
+                await voice.render(text, language: settings.language, speaker: settings.speaker, allowNetwork: self.mode != .offline)
+            }
+            if let made = made ?? nil { rendered[text] = made }
         }
     }
 
