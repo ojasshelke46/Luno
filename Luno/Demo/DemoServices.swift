@@ -332,12 +332,37 @@ enum DemoStageApps {
             return "opened"
         end tell
         """
-        return runAppleScript(script) != nil
+        if runAppleScript(script) != nil { return true }
+        // No Automation permission for Chrome: open the page the plain way (a new tab), which needs none.
+        guard let page = URL(string: url) else { return false }
+        open([page], with: "/Applications/Google Chrome.app")
+        return true
+    }
+
+    /// NSWorkspace calls its completion on a background queue, so the call is made outside the main actor.
+    nonisolated static func open(_ items: [URL], with appPath: String) {
+        guard FileManager.default.fileExists(atPath: appPath) else {
+            for item in items { NSWorkspace.shared.open(item) }
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open(items, withApplicationAt: URL(fileURLWithPath: appPath), configuration: configuration, completionHandler: nil)
     }
 
     /// The Terminal window running crashy_api, in front.
+    /// The crash on screen: the existing crashy_api Terminal window, else a new one running the crash
+    /// (opening crash.sh with Terminal needs no Automation permission).
     @discardableResult
     static func showTerminal(title: String = "crashy_api") -> Bool {
+        if findTerminal(title: title) == "found" { return true }
+        guard let script = DemoPaths.folder?.appendingPathComponent("fixtures/crashy_api/crash.sh"),
+              FileManager.default.fileExists(atPath: script.path) else { return false }
+        open([script], with: "/System/Applications/Utilities/Terminal.app")
+        return true
+    }
+
+    private static func findTerminal(title: String) -> String? {
         runAppleScript("""
         tell application "Terminal"
             activate
@@ -347,8 +372,9 @@ enum DemoStageApps {
                     return "found"
                 end if
             end repeat
+            return "none"
         end tell
-        """) != nil
+        """)
     }
 
     @discardableResult

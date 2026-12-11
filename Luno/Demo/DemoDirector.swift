@@ -16,6 +16,7 @@ import AppKit
 import Carbon.HIToolbox
 import Combine
 import Foundation
+import os
 import SwiftUI
 
 @MainActor
@@ -125,6 +126,10 @@ final class DemoDirector: ObservableObject {
         guard isDemoMode, voiceCacheTask == nil else { return }
         voiceCacheTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(4))
+            // The stage switches Terminal and Chrome: ask macOS now, so its dialogs never appear on stage.
+            if !(DemoStageMode.permissions().first { $0.0 == "automation" }?.2 ?? true) {
+                _ = await DemoStageMode.requestAutomation()
+            }
             guard let self, let voice = self.voice else { return }
             if self.script == nil { try? self.reload() }
             voice.voice = self.sarvamVoice
@@ -677,6 +682,9 @@ final class DemoDirector: ObservableObject {
         stage.model.fallbackVideo = nil
         records.append(BeatRecord(id: beat.id, start: started.timeIntervalSince(runStarted), end: Date().timeIntervalSince(runStarted),
                                   live: beat.isLive && !usedFallback, fallback: usedFallback, errors: errors))
+        // Written after every beat, so a run that's stopped part way still leaves its log.
+        writeLog(total: Date().timeIntervalSince(runStarted))
+        Self.stepLog.notice("beat \(beat.id, privacy: .public) done · \(errors.isEmpty ? "no errors" : errors.joined(separator: " | "), privacy: .public)")
     }
 
     private func cancelBeat() {
@@ -814,7 +822,20 @@ final class DemoDirector: ObservableObject {
 
     // MARK: Cues
 
+    /// Kept by macOS (notice level), unlike LunoLog's debug notes, so a run can be read back afterwards.
+    static let stepLog = Logger(subsystem: "in.luno.app", category: "demo")
+
     private func perform(_ cue: DemoCue, beat: DemoBeat, offline: Bool) async throws {
+        do {
+            try await performStep(cue, beat: beat, offline: offline)
+            if let step = cue.step { Self.stepLog.notice("\(beat.id, privacy: .public) · \(step, privacy: .public) ok") }
+        } catch {
+            Self.stepLog.error("\(beat.id, privacy: .public) · \(cue.step ?? "-", privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+    }
+
+    private func performStep(_ cue: DemoCue, beat: DemoBeat, offline: Bool) async throws {
         if let sound = cue.sound { audio.play(sound, pitchSteps: (cue.number("pitch") ?? 0) * 1.5) }
         guard let step = cue.step else { return }
         let model = stage.model
