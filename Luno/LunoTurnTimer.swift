@@ -58,6 +58,9 @@ final class LunoTurnTimer {
         case computerStepActed = "computer_step_acted"
         case computerSafety = "computer_safety"
         case computerTaskFinished = "computer_task_finished"
+        /// Explain Mode (12L): the window is up, and the first beat is heard.
+        case explainWindowShown = "explain_window_shown"
+        case explainFirstBeat = "explain_first_beat"
         case turnCancelled = "turn_cancelled"
         case turnFailed = "turn_failed"
     }

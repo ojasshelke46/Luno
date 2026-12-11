@@ -100,7 +100,7 @@ Geometry types: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`
 | L2 ✅ | Spec, validation, repair, streaming decoder, schema | Unit tests for 40 generated specs and malformed input |
 | L3 ✅ | SceneKit builder, clay look, cutaway, labels, flows, camera | Snapshot of 10 fixed subjects at each beat end |
 | L4 ✅ | Beat player with speech, ghost pointer, screen marks (outline, target, arrow, underline, label) | Beats and audio stay within 300 ms in the harness |
-| L5 | Brain instructions, routing, resolve "this", verifier, web check, follow-ups, languages | ExplainEval routing and resolution graders |
+| L5 ✅ | Brain instructions, routing, resolve "this", verifier, web check, follow-ups, languages | ExplainEval routing and resolution graders |
 | L6 | Interaction, controls, depth, quiz me, save, history | Manual checks plus harness clicks |
 | L7 | 2D diagram, math, chart, code trace, timeline renderers; fallback | Each type in the eval |
 | L8 | ExplainEval (≥40 subjects, ≥20% Hindi or Hinglish), `docs/evals/12L.md` | Targets met; 12K smoke tasks still pass |

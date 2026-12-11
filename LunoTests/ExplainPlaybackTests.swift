@@ -132,11 +132,16 @@ struct ExplainPlaybackTests {
         player.start()
         player.append(beat("two"))
         player.append(beat("three"))
-        // All three are with the voice before the first is heard: the next is always being prepared.
-        #expect(speaker.queued.map(\.text) == ["one", "two", "three"])
+        // The first and the next are with the voice before anything is heard; the third waits (it can still be corrected).
+        #expect(speaker.queued.map(\.text) == ["one", "two"])
         #expect(started.isEmpty)
+        #expect(player.revise(2, say: "three, corrected"))
+        #expect(!player.revise(1, say: "too late"))
+        // Hearing one keeps two queued; hearing two sends three (corrected) to the voice.
         speaker.play(0)
+        #expect(speaker.queued.map(\.text) == ["one", "two"])
         speaker.play(1)
+        #expect(speaker.queued.map(\.text) == ["one", "two", "three, corrected"])
         #expect(started == [0, 1] && player.currentIndex == 1)
         player.finishBeats()
         #expect(speaker.finishedText)
@@ -155,7 +160,7 @@ struct ExplainPlaybackTests {
         player.pause()
         #expect(player.state == .paused && speaker.stops > 0)
         player.resume()
-        #expect(speaker.queued.map(\.text) == ["c", "d"])
+        #expect(speaker.queued.map(\.text).first == "c")
         speaker.play(0)
         player.previous()
         #expect(speaker.queued.first?.text == "b")

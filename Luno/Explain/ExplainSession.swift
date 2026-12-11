@@ -47,7 +47,13 @@ final class ExplainSession {
     private(set) var firstVisibleAt: Date?
     private(set) var firstBeatAt: Date?
     var onFirstVisible: () -> Void = {}
+    var onFirstBeat: () -> Void = {}
+    /// Beats already played from a reply that failed part way: the next provider's copies are skipped.
+    private var beatsToSkip = 0
+    private var beatsSeen = 0
     var onFinished: (SceneSpec) -> Void = { _ in }
+    /// The last beat finished speaking (again after a replay).
+    var onPlaybackFinished: () -> Void = {}
 
     static let previewInterval: Duration = .milliseconds(250)
 
@@ -95,6 +101,30 @@ final class ExplainSession {
         finish(with: repaired)
     }
 
+    /// A provider failed part way and the next starts over: decode afresh, keep what's playing.
+    func restartStream() {
+        stream = ExplainJSONStream()
+        assembler = SceneSpecAssembler()
+        beatsToSkip = player.beats.count
+        beatsSeen = 0
+    }
+
+    /// A correction from the verifier: silently if the beat hasn't reached the voice, else said at the end.
+    func apply(_ report: ExplainVerifier.Report, languageCode: String?) {
+        for fix in report.fixes {
+            if let count = finalSpec?.beats.count, fix.beat < count { finalSpec?.beats[fix.beat].say = fix.say }
+            if !player.revise(fix.beat, say: fix.say) {
+                player.appendLate(SceneSpec.Beat(say: ExplainVerifier.correction(fix, languageCode: languageCode)))
+                window.model.beatCount = player.beats.count
+            }
+        }
+        if !report.sources.isEmpty {
+            let known = Set(window.model.sources.map(\.title))
+            window.model.sources += report.sources.filter { !known.contains($0.title) }
+            finalSpec?.sources = window.model.sources
+        }
+    }
+
     /// The reply ended (or was cut off): show what there is.
     func finish() {
         for event in stream.feed("") { apply(assembler.apply(event)) }
@@ -113,6 +143,8 @@ final class ExplainSession {
             openWindow(title: assembler.spec.title)
             schedulePreview()
         case .beat(let beat):
+            beatsSeen += 1
+            guard beatsSeen > beatsToSkip else { return }
             openWindow(title: assembler.spec.title)
             guard assembler.spec.visual == .model3d else { return }
             if !builtFromBeats { buildScene(from: assembler.spec.repairedWhileStreaming(), streaming: true) }
@@ -200,7 +232,10 @@ final class ExplainSession {
     // MARK: Beats
 
     private func beatStarted(_ index: Int, _ beat: SceneSpec.Beat) {
-        if firstBeatAt == nil { firstBeatAt = Date() }
+        if firstBeatAt == nil {
+            firstBeatAt = Date()
+            onFirstBeat()
+        }
         scene?.stopOrbit()
         window.perform(beat: beat, index: index)
         if beat.pointsAtScreen, let markSpot { screenPointer?.move(to: markSpot) }
@@ -213,6 +248,7 @@ final class ExplainSession {
         case .paused: .paused
         case .finished: .finished
         }
+        if state == .finished { onPlaybackFinished() }
     }
 
     private func replay() {

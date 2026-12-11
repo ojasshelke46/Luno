@@ -347,6 +347,14 @@ final class CompanionManager: ObservableObject {
     /// A circle drawn on the last press, waiting for its question (or silence).
     var pendingCircle: (path: CirclePath, screens: Task<[CompanionScreenCapture], Error>)?
     var circleTurnScreens: Task<[CompanionScreenCapture], Error>?
+    /// Explain Mode (12L): the explainer window, the ghost pointer on the real screen,
+    /// the explanation playing now, and this press's partial transcripts with their times
+    /// (to place the ink in the question).
+    let explainer = ExplainerWindowController()
+    let explainPointer = ExplainScreenPointer()
+    var explainSession: ExplainSession?
+    var explainTask: Task<Void, Never>?
+    var explainPartials: [(time: TimeInterval, text: String)] = []
     /// Tucks the cursor buddy away when idle or while the user types.
     let buddyVisibility = BuddyVisibilityController()
     /// Spotify, Music and Chrome media pause while the talk keys are held.
@@ -794,6 +802,7 @@ final class CompanionManager: ObservableObject {
             hasMarkedFirstPartialForCurrentTurn = true
             currentTurnTimer?.mark(.firstPartial, detail: listeningStatus.activeEngine.displayName)
         }
+        if !trimmedTranscriptText.isEmpty { explainPartials.append((ProcessInfo.processInfo.systemUptime, trimmedTranscriptText)) }
         // A new press: start the agreement over. Updates only come for the current press (BuddyDictationManager checks its id).
         let utteranceID = buddyDictationManager.currentUtteranceID
         if utteranceID != liveTranscript.utteranceID || liveTranscript.isFinal {
@@ -946,6 +955,9 @@ final class CompanionManager: ObservableObject {
             }
             hasMarkedFirstPartialForCurrentTurn = false
             liveTranscriptText = ""
+            explainPartials = []
+            // A new question while an explanation plays: it holds (the window stays; Play resumes).
+            explainSession?.player.pause()
 
             // Cancel any pending transient hide so the overlay stays visible
             transientHideTask?.cancel()
@@ -1017,6 +1029,8 @@ final class CompanionManager: ObservableObject {
                             // "Again", "slower", "next", "clear", "explain this part" after a drawn explanation.
                             if self.pendingCircle == nil, self.routeTeachingCommand(finalTranscript, screens: screens) { route("teaching command"); return }
                             self.screenDrawings.beginQuestion()
+                            // "How does this work?": the explainer window (12L), ink or no ink, before the circle card.
+                            if self.routeExplain(finalTranscript, screens: screens) { route("explain mode"); return }
                             // Circled while asking: the question is about the circle.
                             if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }
                             // A diagram about a topic: made and taught, never text only.

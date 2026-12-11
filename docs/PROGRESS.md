@@ -1100,6 +1100,17 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 331 pass (new `ExplainPlaybackTests`). `scripts/test-explain.sh all`: 10 subjects' frames; every fixture streamed in 48-character chunks with the window up in under 50 ms, every beat's actions within 300 ms of its audio, no silence over 300 ms between beats, no part shown before its beat, labels over the live view, all controls; one subject on the real system voice at volume 0; and the window snapshot `docs/design/snapshots/explain-window.png`.
 - Next: L5, routing "explain this", resolving "this", the brain request, verifier, web check and follow-ups.
 
+### Prompt 12L, slice L5: asking for an explanation, "this", and checking the facts (2026-12-11)
+
+- **Routing.** `ExplainRouter` sends mechanism questions ("how does … work", "how is … made", "what's inside", *kaise kaam karta hai*, कैसे काम, अंदर क्या, कसं काम, आत काय) and explicit asks to see it (3D, animate, *show me how*, दिखाओ, दाखव) to the explainer. Questions about using an app or reading text (how do I, where is, button, setting, error, code…), opinions and outcomes (look, feel, compare, how did it go, how does it end) stay with the voice answer. "Explain this" or *samjhao* opens it only with ink on something that isn't a control or text. It runs before the circle card.
+- **"This".** The ink drawn while talking (a real trail, not a twitch) wins, read as circled, underlined, tapped or a line; then the accessibility element under the pointer (if it's smaller than 60% of the screen); then the front window; then the screen. The brain gets the screenshot, the same screenshot with the red ink drawn on it, and the target enlarged by 20%, plus the question with `[ink]` where the user was in the sentence when they started drawing (from the live partials).
+- **Streaming.** `LunoBrainRouter.streamPlain` streams the raw reply with failover; when a provider fails mid-reply, beats already played are skipped from the next one. The window stays clear of the target. New latency stages: `explain_window_shown`, `explain_first_beat`.
+- **Voice prefetch.** The player now keeps only the current beat and the next one with the voice, so beats still ahead can be corrected before they're said.
+- **Checking.** When the narration has numbers, units, superlatives or discoveries, a low-effort brain call checks it (`ExplainVerifier`); a question about something current also gets a background web search's summary as evidence (12 s budget). Fixes revise beats not yet queued silently; a beat already heard gets a one-line correction at the end ("One correction: …", एक सुधार, एक दुरुस्ती). Sources go to the window's footer.
+- **After the reply.** Follow-up chips under the notch, the narration in the chat (with an "explained" chip) and in conversation history.
+- Checks: unit tests 345 pass (new `ExplainRoutingTests`: 15 positive and 12 negative question classes across four languages, the resolution order, ink shapes and boxes, `[ink]` alignment, the checker's reply parsing, claim and currency detection). `scripts/test-explain.sh beats` passes with the one-beat lookahead.
+- Next: L6, rotating, zooming and asking about a part; simpler/deeper; quiz me; saving; hub history.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

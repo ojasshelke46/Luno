@@ -680,8 +680,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/ExplainerWindow.swift` | ~330 | 12L: placement on the emptiest half, the window's model and view (title, live view, labels, pointer, captions, controls, sources). |
 | `Luno/Explain/ExplainScreenMarks.swift` | ~150 | 12L: hand-drawn outline, spiral target, arrow, underline and label as drawing instructions. |
 | `Luno/Explain/ExplainScreenPointer.swift` | ~95 | 12L: the click-through ghost pointer that glides to the mark on the real screen. |
+| `Luno/Explain/ExplainRouter.swift` | ~90 | 12L: which questions open the explainer (mechanism, visual and explain-with-ink classes in four languages) and the visual hint. |
+| `Luno/Explain/ExplainRequest.swift` | ~245 | 12L: resolving "this" (ink, element under the pointer, front window, screen), `[ink]` alignment, and the brain request with the inked screenshot and the enlarged target. |
+| `Luno/Explain/ExplainVerifier.swift` | ~110 | 12L: structure issues, when to fact-check or web-check, the checker's prompt and reply, spoken corrections. |
+| `Luno/Explain/CompanionManager+Explain.swift` | ~170 | 12L: routes a question to Explain Mode, streams the spec into a session, records the turn and runs the check. |
 | `Luno/LunoDS/LunoExplainTokens.swift` | ~50 | 12L: the explainer's canvas, lights, label ink and handwritten face. |
-| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift` | | 12L: spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
+| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift`, `ExplainRoutingTests.swift` | | 12L: routing, resolving "this", the checker; spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
 | `scripts/explain-e2e/ExplainHarness.swift`, `scripts/test-explain.sh` | | 12L: renders the fixed subjects in `tests/ExplainEval/fixtures/` at every beat end and grades the frames. |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |

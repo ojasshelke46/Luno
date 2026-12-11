@@ -100,6 +100,35 @@ extension ShieldedJPEG {
     }
 }
 
+extension ShieldedJPEG {
+    /// Explain Mode (12L): the user's ink drawn over an already-shielded screenshot. Drawing on top
+    /// keeps the shield intact. `strokes` are in this image's pixels, top-left origin.
+    func inked(_ strokes: [[CGPoint]], color: CGColor, lineWidth: CGFloat = 5) -> ShieldedJPEG? {
+        guard !strokes.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let height = CGFloat(image.height)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.setStrokeColor(color)
+        context.setLineWidth(lineWidth)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        for stroke in strokes where stroke.count > 1 {
+            context.beginPath()
+            context.move(to: CGPoint(x: stroke[0].x, y: height - stroke[0].y))
+            for point in stroke.dropFirst() { context.addLine(to: CGPoint(x: point.x, y: height - point.y)) }
+            context.strokePath()
+        }
+        guard let output = context.makeImage() else { return nil }
+        let encoded = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, output, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return ShieldedJPEG(data: encoded as Data, width: width, height: self.height, regionCount: regionCount)
+    }
+}
+
 nonisolated enum PrivacyShield {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 

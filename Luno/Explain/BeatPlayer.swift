@@ -2,11 +2,12 @@
 //  BeatPlayer.swift
 //  Luno
 //
-//  Explain Mode (12L): plays the narration beat by beat. Every beat's
-//  sentence is queued on the voice as soon as it's known, so the voice
-//  synthesises the next beat while this one plays (the prefetch). A beat's
-//  actions run when its sentence becomes audible, so what moves on screen
-//  is what is being said. Beats can keep arriving while earlier ones play.
+//  Explain Mode (12L): plays the narration beat by beat. The beat being
+//  spoken and the next one are with the voice, so it synthesises the next
+//  beat while this one plays (the prefetch); later beats wait, so the
+//  verifier can still correct them. A beat's actions run when its sentence
+//  becomes audible, so what moves on screen is what is being said. Beats
+//  can keep arriving while earlier ones play.
 //
 //  Pause, previous, next and replay restart the queue from a beat; speed
 //  changes the pace from the next restart. With no voice (muted, or a
@@ -44,8 +45,13 @@ final class BeatPlayer {
 
     private let speaker: BeatSpeaking?
     private let languageCode: String?
-    /// Beats from `queueStart` up to here are queued on the voice.
+    /// Beats before this index are queued on the voice.
     private var queuedUpTo = 0
+    private var textFinishedSent = false
+    /// The beat being heard, or about to be (queueing runs `lookahead` past it).
+    private var anchor = 0
+    /// How many beats past the current one are with the voice.
+    static let lookahead = 1
     /// Bumped on every restart, so callbacks from an old queue are ignored.
     private var generation = 0
     private var clockTask: Task<Void, Never>?
@@ -75,7 +81,22 @@ final class BeatPlayer {
     func finishBeats() {
         beatsComplete = true
         guard state == .playing else { return }
-        if let speaker { speaker.finishText() } else if clockTask == nil { setState(.finished) }
+        if speaker != nil { queueMore() } else if clockTask == nil { setState(.finished) }
+    }
+
+    /// Changes a beat that hasn't reached the voice yet. False when it's queued or heard already.
+    @discardableResult
+    func revise(_ index: Int, say: String) -> Bool {
+        guard beats.indices.contains(index), index >= queuedUpTo || state == .idle else { return false }
+        beats[index].say = say
+        return true
+    }
+
+    /// A beat added after the reply ended (a correction): played after the rest.
+    func appendLate(_ beat: SceneSpec.Beat) {
+        beatsComplete = false
+        append(beat)
+        finishBeats()
     }
 
     // MARK: Controls
@@ -89,7 +110,9 @@ final class BeatPlayer {
         generation += 1
         let thisGeneration = generation
         currentIndex = start - 1
+        anchor = start
         queuedUpTo = start
+        textFinishedSent = false
         setState(.playing)
         if let speaker {
             speaker.begin(languageCode: languageCode, pace: pace, onFirstAudio: { _ in }) { [weak self] in
@@ -97,7 +120,6 @@ final class BeatPlayer {
                 setState(.finished)
             }
             queueMore()
-            if beatsComplete { speaker.finishText() }
         } else {
             advanceSilently(generation: thisGeneration)
         }
@@ -138,7 +160,7 @@ final class BeatPlayer {
     private func queueMore() {
         guard let speaker else { return }
         let thisGeneration = generation
-        while queuedUpTo < beats.count {
+        while queuedUpTo < beats.count, queuedUpTo <= anchor + Self.lookahead {
             let index = queuedUpTo
             speaker.enqueue(beats[index].say) { [weak self] in
                 guard let self, generation == thisGeneration else { return }
@@ -146,12 +168,19 @@ final class BeatPlayer {
             }
             queuedUpTo += 1
         }
+        if beatsComplete, queuedUpTo == beats.count, !textFinishedSent {
+            textFinishedSent = true
+            speaker.finishText()
+        }
     }
 
     private func begin(beat index: Int) {
         guard beats.indices.contains(index) else { return }
         currentIndex = index
+        anchor = index
         onBeat(index, beats[index])
+        // The next beat goes to the voice now, so it's ready when this one ends.
+        if speaker != nil { queueMore() }
     }
 
     /// Seconds a beat stays up without a voice.

@@ -12,9 +12,12 @@ import Combine
 
 extension CompanionManager {
     func beginCircleIfEnabled(screens: Task<[CompanionScreenCapture], Error>) {
-        guard LunoSettings.shared.circleToSearch else { return }
-        warnAboutVoiceOverIfNeeded()
-        circleTurnScreens = screens
+        // The ink records on every press: Explain Mode reads "this" from it (12L).
+        // Circle to Search only acts on a circle when it's turned on.
+        if LunoSettings.shared.circleToSearch {
+            warnAboutVoiceOverIfNeeded()
+            circleTurnScreens = screens
+        }
         circles.begin()
     }
 

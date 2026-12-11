@@ -159,6 +159,40 @@ final class LunoBrainRouter {
         throw lastError
     }
 
+    /// A plain-text reply streamed chunk by chunk, with the same failover (Explain Mode's JSON
+    /// scene, decoded as it arrives). `onRestart` runs when a provider fails mid-reply and the
+    /// next one starts over, so the caller can drop what it had.
+    func streamPlain(_ incoming: LunoBrainRequest, onFirstToken: (String) -> Void = { _ in }, onRestart: () -> Void = {},
+                     onChunk: (String) -> Void) async throws -> (text: String, providerName: String) {
+        let request = withCapabilities(incoming)
+        var lastError: Error = BrainFailure("No brain provider is available.")
+        var markedFirstToken = false
+        for provider in providersInPriorityOrder {
+            try Task.checkCancellation()
+            LunoLog.note(LunoLog.lane, "lane", "stream plain · \(request.laneDescription) · trying \(provider.displayName)")
+            var text = ""
+            do {
+                for try await delta in provider.streamReply(for: request) {
+                    try Task.checkCancellation()
+                    guard !delta.isEmpty else { continue }
+                    if !markedFirstToken {
+                        markedFirstToken = true
+                        onFirstToken(provider.displayName)
+                    }
+                    text += delta
+                    onChunk(delta)
+                }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw BrainFailure("Empty reply") }
+                return (text, provider.displayName)
+            } catch {
+                try Task.checkCancellation()
+                if !text.isEmpty { onRestart() }
+                lastError = error
+            }
+        }
+        throw lastError
+    }
+
     private func withCapabilities(_ request: LunoBrainRequest) -> LunoBrainRequest {
         guard request.capabilities == nil, !request.isDictationCleanup else { return request }
         var copy = request
