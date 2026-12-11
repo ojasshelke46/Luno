@@ -74,8 +74,10 @@ extension CompanionManager {
         }
     }
 
-    /// Streams one explanation into a new session (the window is reused when it's already up).
-    func runExplain(_ origin: ExplainOrigin, captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil, timer: LunoTurnTimer?) async {
+    /// Streams one explanation into a new session (the window is reused when it's already up). A reply that
+    /// can't be drawn is asked for again once, then as a 2D diagram; after that its words are shown (never an empty window).
+    func runExplain(_ origin: ExplainOrigin, captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil, timer: LunoTurnTimer?,
+                    attempt: Int = 0) async {
         let session = ExplainSession(speaker: speechOutput, languageCode: origin.languageCode, window: explainer, screen: origin.screen,
                                      busy: origin.busy, drawings: screenDrawings, screenPointer: explainPointer,
                                      captures: captures, fallbackRegion: fallbackRegion)
@@ -107,8 +109,36 @@ extension CompanionManager {
             timer?.mark(.turnFailed, detail: error.localizedDescription)
         }
         guard explainSession === session else { return }
-        // Whatever arrived is shown: a scene, text in the window, or a spoken apology.
+        if attempt < Self.explainRetries, let problems = session.unusableProblems() {
+            LunoLog.note(LunoLog.router, "router", "explain retry \(attempt + 1)", detail: problems.joined(separator: ", "))
+            session.retire()
+            let retry = Self.retryOrigin(origin, attempt: attempt, problems: problems)
+            await runExplain(retry, captures: captures, fallbackRegion: fallbackRegion, timer: timer, attempt: attempt + 1)
+            return
+        }
+        // Whatever arrived is shown: a scene, a 2D visual, text in the window, or a spoken apology.
         session.finish()
+    }
+
+    /// Two more tries after a reply that can't be drawn: the same ask, then a 2D diagram.
+    static let explainRetries = 2
+
+    static func retryOrigin(_ origin: ExplainOrigin, attempt: Int, problems: [String]) -> ExplainOrigin {
+        var retry = origin
+        let original = origin.brainRequest
+        let note: String
+        if attempt == 0 {
+            note = "Your last reply couldn't be drawn (\(problems.joined(separator: ", "))). Reply again with ONE JSON object that follows the schema."
+        } else {
+            note = "Two replies couldn't be drawn. This time use \"visual\": \"diagram2d\": 3 to 8 parts as boxes with 2D positions, flows as arrows between them, 4 to 8 beats."
+        }
+        retry.brainRequest = original.with(userTranscript: original.userTranscript + "\n\n" + note, screenCaptures: original.screenCaptures,
+                                           conversationHistory: original.conversationHistory)
+        if attempt >= 1 {
+            let languageName = ExplainInstructions.languageName(for: origin.languageCode, transcript: origin.question)
+            retry.brainRequest.plannerInstructions = ExplainInstructions.system(languageName: languageName, visualHint: .diagram2d)
+        }
+        return retry
     }
 
     /// The reply is complete: chips and history now; the fact check, then the chat (with what it fixed).

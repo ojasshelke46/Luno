@@ -209,6 +209,9 @@ extension CompanionManager {
         if spec.visual == .model3d, session.scene != nil {
             return ExplainSave.frames(of: spec, size: CGSize(width: ExplainSave.exportWidth, height: (ExplainSave.exportWidth * aspect).rounded()))
         }
+        if let board = session.board {
+            return ExplainSave.frames(of: board, size: CGSize(width: 720, height: (720 * aspect).rounded()))
+        }
         let still = session.window.currentImage()
         return ExplainSave.frames(beats: spec.beats, title: spec.title) { _ in still }
     }

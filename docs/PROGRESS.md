@@ -1120,6 +1120,15 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 353 (new `ExplainFollowUpTests`: merging part answers, quiz parsing and scoring, the chat record round trip including older messages, the player taking new beats, Notes HTML and AppleScript escaping, and exported frames becoming a GIF and an MP4 of the right length). The beats harness now also clicks every visible turbofan part, drags, zooms and writes the PNG, GIF and MP4. One older timing test (`ListeningTests.watchdogEndsAPressWhoseKeyUpWasLost`) failed once while the suite was rendering video in parallel and passed on reruns.
 - Next: L7, the 2D renderers (diagram, math stepper, chart, code trace, timeline) and the fallback after two validation failures.
 
+### Prompt 12L, slice L7: the 2D visuals and never an empty window (2026-12-11)
+
+- **Five 2D visuals** (`Explain2D`), driven by the same beats as the 3D scene. A diagram draws parts as boxes, at their positions when the reply gives them (up is up), otherwise around a circle for a cycle or in rows, with flows as arrows from box to box that animate while their flow runs. Math reveals its working one step at a time with a note beside each step. A chart (Swift Charts bar, line or pie) picks out the category being spoken about. Code highlights the running line and shows the variables and a note. A timeline reveals events down a line.
+- **Beats move the visual** with `step` actions; without them, the steps are spread over the beats so the last beat shows everything. The visual appears at the first beat while the reply is still streaming (the instructions now ask for steps, chart, code and events before beats) and takes the final reply when it ends.
+- **The ladder.** A reply that can't be drawn (not one JSON object, a 3D model with no parts, a 2D visual with no content) is asked for again with what was wrong, then as a 2D diagram; after that its words are shown in the window and spoken. 3D beats now wait for parts before they start, so an undrawable reply is caught before anything plays.
+- Saving works for 2D too: PNG, GIF and MP4 render each beat's state off screen. Scroll views render blank off screen, so pictures show the latest steps without them.
+- Checks: unit tests 361 pass (new `ExplainBoardTests`: step spreading, positioned and fallback layouts, beats on the board, adopting the final reply mid-stream, math steps, unusable replies, the retry ladder). New harness mode `scripts/test-explain.sh boards`: five 2D fixtures (`tests/ExplainEval/fixtures-2d/`, one Hinglish and one Hindi) stream into a real window with the visual up before the reply ends, every beat played, the steps at the end and no blank beat end; plus the ladder. Final frames are in `docs/evals/12L-snapshots/2d-*.png`. `all` passes.
+- Next: L8, ExplainEval and the report.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

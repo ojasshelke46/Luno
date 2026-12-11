@@ -1,0 +1,19 @@
+{"title": "paani ka chakra", "visual": "diagram2d",
+ "materials": {"sea": {"color": "#7FB3D5"}, "vapour": {"color": "#D8CFC0"}, "cloud": {"color": "#FFFFFF"}, "rain": {"color": "#3A7BD5"}, "river": {"color": "#9CCB86"}},
+ "parts": [
+  {"id": "sea", "name": "samudra", "geometry": {"type": "box", "size": [0.4, 0.2, 0.1]}, "material": "sea", "position": [0, -0.8, 0]},
+  {"id": "vapour", "name": "bhaap", "geometry": {"type": "box", "size": [0.4, 0.2, 0.1]}, "material": "vapour", "position": [-0.8, 0, 0], "hidden": true},
+  {"id": "cloud", "name": "baadal", "geometry": {"type": "box", "size": [0.4, 0.2, 0.1]}, "material": "cloud", "position": [0, 0.8, 0], "hidden": true},
+  {"id": "rain", "name": "baarish", "geometry": {"type": "box", "size": [0.4, 0.2, 0.1]}, "material": "rain", "position": [0.8, 0, 0], "hidden": true}
+ ],
+ "labels": [{"text": "samudra", "part": "sea"}, {"text": "bhaap", "part": "vapour"}, {"text": "baadal", "part": "cloud"}, {"text": "baarish", "part": "rain"}],
+ "flows": [{"id": "cycle", "path": [[0, -0.8, 0], [-0.8, 0, 0], [0, 0.8, 0], [0.8, 0, 0], [0, -0.8, 0]], "color": "#3A7BD5"}],
+ "steps": [], 
+ "beats": [
+  {"say": "Paani ka chakra samudra se shuru hota hai.", "focus": "sea"},
+  {"say": "Suraj ki garmi se paani bhaap ban kar upar uthta hai.", "focus": "vapour", "actions": [{"do": "reveal", "parts": ["vapour"]}]},
+  {"say": "Upar thand mein bhaap jud kar baadal banti hai.", "focus": "cloud", "actions": [{"do": "reveal", "parts": ["cloud"]}]},
+  {"say": "Baadal bhaari hote hain to baarish hoti hai.", "focus": "rain", "actions": [{"do": "reveal", "parts": ["rain"]}]},
+  {"say": "Baarish ka paani nadiyon se wapas samudra mein jaata hai, aur chakra phir chalta hai.", "focus": "sea", "actions": [{"do": "flow", "flow": "cycle"}]}
+ ],
+ "followUps": ["Baadal kaise bante hain?", "Os kya hoti hai?"]}

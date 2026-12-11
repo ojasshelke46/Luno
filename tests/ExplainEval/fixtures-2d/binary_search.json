@@ -1,0 +1,18 @@
+{"title": "binary search", "visual": "code",
+ "code": {"language": "python",
+  "lines": ["def find(items, target):", "    low, high = 0, len(items) - 1", "    while low <= high:", "        mid = (low + high) // 2", "        if items[mid] == target:", "            return mid", "        if items[mid] < target:", "            low = mid + 1", "        else:", "            high = mid - 1", "    return -1"],
+  "steps": [
+   {"line": 2, "note": "Search the whole list first.", "vars": {"low": "0", "high": "6"}},
+   {"line": 4, "note": "Look at the middle.", "vars": {"low": "0", "high": "6", "mid": "3"}},
+   {"line": 8, "note": "Too small: drop the left half.", "vars": {"low": "4", "high": "6", "mid": "3"}},
+   {"line": 4, "note": "Middle of what's left.", "vars": {"low": "4", "high": "6", "mid": "5"}},
+   {"line": 6, "note": "Found it.", "vars": {"mid": "5"}}
+  ]},
+ "beats": [
+  {"say": "Binary search finds a number in a sorted list by halving the search each time.", "actions": [{"do": "step", "index": 0}]},
+  {"say": "It checks the middle item first.", "actions": [{"do": "step", "index": 1}]},
+  {"say": "If the middle is too small, the answer must be to the right, so the left half is dropped.", "actions": [{"do": "step", "index": 2}]},
+  {"say": "Then it checks the middle of what's left.", "actions": [{"do": "step", "index": 3}]},
+  {"say": "When the middle matches, it returns that position.", "actions": [{"do": "step", "index": 4}]}
+ ],
+ "followUps": ["Why must the list be sorted?"]}

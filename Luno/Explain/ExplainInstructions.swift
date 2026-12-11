@@ -100,11 +100,14 @@ nonisolated enum ExplainInstructions {
         Reply with ONE JSON object that follows this schema, and nothing else. Never write code, HTML or Markdown.
         \(schemaJSON)
 
-        Write the fields in this order so the window can start before you finish: title, visual, mark, materials, parts, labels, flows, camera, beats, followUps, sources.
+        Write the fields in this order so the window can start before you finish: title, visual, mark, materials, parts, labels, flows, camera, steps, chart, code, events, beats, followUps, sources.
 
         Choosing the visual:
         - model3d for physical things, machines, organs, structures, devices, anything with parts in space.
-        - diagram2d for processes, systems, relationships and cycles (parts become boxes, flows become arrows).
+        - diagram2d for processes, systems, relationships and cycles (parts become boxes, flows become arrows). Give each
+          part a position [x, y, 0] between -1 and 1 for a readable layout (left to right for a process, around a circle
+          for a cycle, y up), and run each flow's path from one part's position to the next. Geometry can be a small box.
+        - For math, chart, code and timeline, beats move through the content with {"do": "step", "index": n} (0-based).
         - math for working through an equation or proof (steps), chart for numbers and comparisons (chart),
           code for how a program runs (code), timeline for events in order (events).
         \(visualHint.map { "- The question suggests \($0.rawValue); use it unless it clearly doesn't fit." } ?? "")

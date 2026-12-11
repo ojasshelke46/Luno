@@ -1,0 +1,16 @@
+{"title": "solving 2x + 3 = 11", "visual": "math",
+ "steps": [
+  {"expr": "2x + 3 = 11", "note": "start"},
+  {"expr": "2x = 11 − 3", "note": "take 3 from both sides"},
+  {"expr": "2x = 8", "note": "subtract"},
+  {"expr": "x = 8 ÷ 2", "note": "divide both sides by 2"},
+  {"expr": "x = 4", "note": "check: 2·4 + 3 = 11"}
+ ],
+ "beats": [
+  {"say": "We want the x that makes two x plus three equal eleven.", "actions": [{"do": "step", "index": 0}]},
+  {"say": "First take three away from both sides, so the balance stays fair.", "actions": [{"do": "step", "index": 1}]},
+  {"say": "That leaves two x equals eight.", "actions": [{"do": "step", "index": 2}]},
+  {"say": "Now divide both sides by two.", "actions": [{"do": "step", "index": 3}]},
+  {"say": "So x is four. Two fours and three make eleven, so it checks out.", "actions": [{"do": "step", "index": 4}]}
+ ],
+ "followUps": ["What if it was 3x?", "Why do both sides change?"]}

@@ -4,6 +4,7 @@
 //
 //    explain-harness <repo> snapshots <output dir>   10 fixed subjects at each beat end
 //    explain-harness <repo> beats <output dir>       streamed sessions, speech sync, window and controls
+//    explain-harness <repo> boards <output dir>      2D visuals streamed, every beat end rendered; the retry ladder
 //    explain-harness <repo> all <output dir>
 //
 //  Reads tests/ExplainEval/fixtures/*.json. Never touches the user's data:
@@ -30,7 +31,9 @@ struct ExplainHarness {
         case "snapshots": failures = snapshots(repo: repo, output: output)
         case "beats": failures = await beats(repo: repo, output: output)
         case "window": failures = windowSnapshot(repo: repo, output: output)
-        case "all": failures = snapshots(repo: repo, output: output) + (await beats(repo: repo, output: output)) + windowSnapshot(repo: repo, output: output)
+        case "boards": failures = await boards(repo: repo, output: output)
+        case "all": failures = snapshots(repo: repo, output: output) + (await beats(repo: repo, output: output)) + (await boards(repo: repo, output: output))
+            + windowSnapshot(repo: repo, output: output)
         default: print("unknown mode \(mode)"); exit(2)
         }
         print(failures == 0 ? "All explain checks passed" : "\(failures) explain check(s) failed")

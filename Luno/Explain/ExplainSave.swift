@@ -11,6 +11,7 @@
 
 import AppKit
 import AVFoundation
+import SwiftUI
 import UniformTypeIdentifiers
 
 nonisolated enum ExplainSaveFormat: String, CaseIterable, Sendable {
@@ -76,6 +77,23 @@ enum ExplainSave {
         beats.enumerated().compactMap { index, beat in
             guard let image = render(index), let captioned = captioned(image, caption: beat.say, title: title) else { return nil }
             return ExplainFrame(image: captioned, duration: BeatPlayer.silentDuration(of: beat, pace: 1))
+        }
+    }
+
+    /// A 2D visual as a picture on the explainer's canvas.
+    static func boardImage(_ board: Explain2DBoard, size: CGSize, scale: CGFloat = 2) -> NSImage? {
+        let content = Explain2DView(board: board, isStill: true)
+            .frame(width: size.width, height: size.height)
+            .background(Color(nsColor: LunoDS.Explain.canvas))
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = scale
+        return renderer.nsImage
+    }
+
+    /// A 2D visual at the end of each beat.
+    static func frames(of board: Explain2DBoard, size: CGSize) -> [ExplainFrame] {
+        frames(beats: board.spec.beats, title: board.spec.title) { index in
+            boardImage(board.replayed(through: index), size: size, scale: exportWidth / size.width)
         }
     }
 

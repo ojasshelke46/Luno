@@ -87,6 +87,10 @@ final class ExplainerModel: ObservableObject {
     @Published var speed: Double = 1
     @Published var sources: [SceneSpec.Source] = []
     @Published var hasScene = false
+    /// The 2D visual, when the explanation isn't 3D.
+    @Published var board: Explain2DBoard?
+    /// Something to look at: a scene, a 2D visual or the text.
+    var hasContent: Bool { hasScene || board != nil || fallbackText != nil }
     /// Where the in-window pointer is (view points, top-left origin); nil hides it.
     @Published var pointer: CGPoint?
     /// Shown instead of a scene when nothing could be built (never an empty window).
@@ -177,6 +181,8 @@ struct ExplainerView: View {
                         .animation(reduceMotion ? nil : .timingCurve(0.65, 0, 0.35, 1, duration: 0.6), value: pointer)
                         .allowsHitTesting(false)
                 }
+            } else if let board = model.board {
+                Explain2DView(board: board)
             } else if let fallbackText = model.fallbackText {
                 ScrollView {
                     Text(fallbackText).lunoText(.body).foregroundStyle(LunoDS.Colors.ink)
@@ -190,8 +196,8 @@ struct ExplainerView: View {
                 header
                 Spacer(minLength: 0)
                 if let quiz = model.quiz { quizCard(quiz) } else if model.showsCaptions && !model.caption.isEmpty { captionView }
-                if model.phase == .finished && model.quiz == nil && (model.hasScene || model.fallbackText != nil) { afterRow }
-                if (hovering || showsControls) && model.hasScene { controlBar.transition(.opacity) }
+                if model.phase == .finished && model.quiz == nil && model.hasContent { afterRow }
+                if (hovering || showsControls) && (model.hasScene || model.board != nil) { controlBar.transition(.opacity) }
                 if !model.sources.isEmpty { sourcesFooter }
             }
         }
@@ -209,7 +215,7 @@ struct ExplainerView: View {
                 Text(notice).lunoText(.caption).foregroundStyle(LunoDS.Colors.mutedGray).lineLimit(1).transition(.opacity)
             }
             Spacer()
-            if model.hasScene || model.fallbackText != nil { saveMenu }
+            if model.hasContent { saveMenu }
             LunoIconButton(systemImage: "xmark", help: "Close", size: .small) { model.controls.close() }
         }
         .padding(.horizontal, LunoDS.Spacing.md).padding(.top, LunoDS.Spacing.sm)
@@ -424,8 +430,19 @@ final class ExplainerWindowController {
         startLabelTimer()
     }
 
+    func setBoard(_ newBoard: Explain2DBoard) {
+        explainScene = nil
+        sceneView.scene = nil
+        model.hasScene = false
+        model.fallbackText = nil
+        model.labels.labels = []
+        model.pointer = nil
+        model.board = newBoard
+    }
+
     func setScene(_ newScene: ExplainScene) {
         explainScene = newScene
+        model.board = nil
         sceneView.onDrag = { [weak newScene] delta in newScene?.nudge(yaw: -Double(delta.width) * 0.45, pitch: Double(delta.height) * 0.3) }
         sceneView.onZoom = { [weak newScene] factor in newScene?.zoom(by: factor) }
         sceneView.onClick = { [weak self, weak newScene] point in
@@ -444,6 +461,7 @@ final class ExplainerWindowController {
     /// A beat became audible: move the scene, the caption and the pointer.
     func perform(beat: SceneSpec.Beat, index: Int, animated: Bool = true) {
         explainScene?.perform(beat, animated: animated)
+        model.board?.perform(beat, index: index)
         model.beatIndex = index
         model.caption = beat.say
         let focus = beat.focus ?? beat.actions.first { [.point, .highlight, .reveal, .label].contains($0.kind) }?.targets.first
@@ -464,6 +482,10 @@ final class ExplainerWindowController {
             let size = sceneView.bounds.width > 0 ? sceneView.bounds.size : CGSize(width: 640, height: 480)
             let scale = ExplainSave.exportWidth / size.width
             return ExplainRender.image(of: explainScene, size: size, scale: scale)?.image
+        }
+        if let board = model.board {
+            let size = panel?.contentView?.bounds.size ?? CGSize(width: 720, height: 540)
+            return ExplainSave.boardImage(board, size: size)
         }
         guard let view = panel?.contentView, view.bounds.width > 0, let representation = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: representation)
@@ -497,6 +519,7 @@ final class ExplainerWindowController {
     func showFallback(_ text: String) {
         model.fallbackText = text
         model.hasScene = false
+        model.board = nil
     }
 
     func close() {
@@ -509,6 +532,8 @@ final class ExplainerWindowController {
         explainScene = nil
         pointedPart = nil
         model.hasScene = false
+        model.board = nil
+        model.fallbackText = nil
         model.pointer = nil
         model.quiz = nil
         model.working = nil

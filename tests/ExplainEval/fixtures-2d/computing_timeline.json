@@ -1,0 +1,15 @@
+{"title": "personal computers, step by step", "visual": "timeline",
+ "events": [
+  {"when": "1946", "title": "ENIAC", "detail": "A room-sized electronic computer."},
+  {"when": "1971", "title": "One-chip processor", "detail": "A whole processor on a single chip."},
+  {"when": "1981", "title": "Office PCs", "detail": "Desktop computers spread to offices."},
+  {"when": "1991", "title": "The web opens", "detail": "Pages linked across the internet."},
+  {"when": "2007", "title": "Smartphones", "detail": "A computer in your pocket."}
+ ],
+ "beats": [
+  {"say": "Early computers filled whole rooms."},
+  {"say": "Then a whole processor fit on one chip."},
+  {"say": "That made desktop computers cheap enough for offices."},
+  {"say": "The web linked them together."},
+  {"say": "And now a computer fits in your pocket."}
+ ]}

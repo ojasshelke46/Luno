@@ -35,6 +35,8 @@ final class ExplainSession {
     private var stream = ExplainJSONStream()
     private var assembler = SceneSpecAssembler()
     private(set) var scene: ExplainScene?
+    /// The 2D visual (diagram, math, chart, code, timeline), when it isn't 3D.
+    private(set) var board: Explain2DBoard?
     private(set) var finalSpec: SceneSpec?
     private var previewTask: Task<Void, Never>?
     private var builtFromBeats = false
@@ -161,8 +163,16 @@ final class ExplainSession {
             beatsSeen += 1
             guard beatsSeen > beatsToSkip else { return }
             openWindow(title: assembler.spec.title)
-            guard assembler.spec.visual == .model3d else { return }
-            if !builtFromBeats { buildScene(from: assembler.spec.repairedWhileStreaming(), streaming: true) }
+            if assembler.spec.visual == .model3d {
+                if !builtFromBeats { buildScene(from: assembler.spec.repairedWhileStreaming(), streaming: true) }
+                // No parts by the first beat: nothing to draw. Wait for the end (the reply may be asked for again).
+                guard scene != nil else { return }
+            } else if board == nil {
+                // The 2D content comes before the beats: draw it now, or wait for the end if it isn't all there.
+                let partial = assembler.spec.repairedWhileStreaming()
+                guard Self.drawable2D(partial) else { return }
+                setBoard(partial, complete: false)
+            }
             builtFromBeats = true
             // The beat as repair would leave it (split long ones, drop broken actions).
             var single = assembler.spec.repairedWhileStreaming()
@@ -222,9 +232,19 @@ final class ExplainSession {
         finalSpec = spec
         window.model.sources = spec.sources
         let problems = spec.validate()
-        if spec.visual != .model3d || problems.contains(.noParts) {
-            // 2D visuals and undrawable replies: the narration as text, never an empty window.
-            if scene == nil { showText(spec) }
+        if Self.drawable2D(spec) {
+            if let board {
+                board.adopt(spec)
+            } else {
+                setBoard(spec)
+                for beat in spec.beats { player.append(beat) }
+            }
+        } else if spec.visual != .model3d || problems.contains(.noParts) {
+            // Undrawable replies: the narration as text (still spoken), never an empty window.
+            if scene == nil && board == nil {
+                showText(spec)
+                if player.beats.isEmpty { for beat in spec.beats { player.append(beat) } }
+            }
         } else if scene == nil || !builtFromBeats {
             buildScene(from: spec, streaming: false)
             scene?.stopOrbit()
@@ -237,6 +257,40 @@ final class ExplainSession {
         player.start()
         if !window.isShowing { openWindow(title: spec.title) }
         onFinished(spec)
+    }
+
+    /// A 2D visual with its content (beats may still be coming).
+    static func drawable2D(_ spec: SceneSpec) -> Bool {
+        spec.visual != .model3d && spec.validate().allSatisfy { $0 == .noBeats }
+    }
+
+    private func setBoard(_ spec: SceneSpec, complete: Bool = true) {
+        previewTask?.cancel()
+        previewTask = nil
+        let newBoard = Explain2DBoard(spec: spec, complete: complete)
+        board = newBoard
+        window.setBoard(newBoard)
+    }
+
+    /// When the reply can't be shown as asked and nothing has played yet, what's wrong with it (the caller may ask again).
+    func unusableProblems() -> [String]? {
+        for event in stream.feed("") { apply(assembler.apply(event)) }
+        guard player.beats.isEmpty, scene == nil, board == nil else { return nil }
+        guard assembler.sawAnyField else { return ["the reply wasn't one JSON object"] }
+        var spec = assembler.spec
+        spec.repair()
+        let problems = spec.validate()
+        let usable = spec.visual == .model3d ? !problems.contains(.noParts) && !problems.contains(.noBeats)
+                                             : Self.drawable2D(spec) && !problems.contains(.noBeats)
+        guard !usable else { return nil }
+        return problems.map { problem in
+            switch problem {
+            case .noParts: "no parts to draw"
+            case .noBeats: "no beats to say"
+            case .tooManyTriangles: "too detailed to draw"
+            case .missingContent(let visual): "no \(visual.rawValue) content"
+            }
+        }
     }
 
     private func showText(_ spec: SceneSpec) {
@@ -267,6 +321,11 @@ final class ExplainSession {
     }
 
     private func replay() {
+        if let spec = board?.spec {
+            setBoard(spec)
+            player.replay()
+            return
+        }
         // Back to the opening view: rebuild, then play from the start.
         if let spec = finalSpec ?? scene?.spec, spec.visual == .model3d, !spec.parts.isEmpty {
             let rebuilt = ExplainScene(spec: spec, streaming: false)
