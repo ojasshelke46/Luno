@@ -1,0 +1,239 @@
+{
+ "title": "parts of an atom",
+ "visual": "model3d",
+ "mark": {
+  "type": "target"
+ },
+ "materials": {
+  "proton": {
+   "color": "#E5533D",
+   "finish": "glossy"
+  },
+  "neutron": {
+   "color": "#9A968F",
+   "finish": "glossy"
+  },
+  "electron": {
+   "color": "#3D7BE5",
+   "finish": "glow"
+  },
+  "orbit": {
+   "color": "#7FB3D5",
+   "opacity": 0.5
+  }
+ },
+ "parts": [
+  {
+   "id": "nucleus",
+   "name": "nucleus",
+   "geometry": {
+    "type": "blob",
+    "spheres": [
+     [
+      0,
+      0,
+      0,
+      0.1
+     ],
+     [
+      0.08,
+      0.05,
+      0,
+      0.1
+     ],
+     [
+      -0.06,
+      0.07,
+      0.05,
+      0.1
+     ],
+     [
+      0.02,
+      -0.07,
+      0.06,
+      0.1
+     ],
+     [
+      -0.05,
+      -0.03,
+      -0.07,
+      0.1
+     ]
+    ]
+   },
+   "material": "proton"
+  },
+  {
+   "id": "orbit1",
+   "name": "orbit",
+   "geometry": {
+    "type": "torus",
+    "ring": 0.55,
+    "pipe": 0.008
+   },
+   "material": "orbit",
+   "rotation": [
+    70,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "orbit2",
+   "name": "orbit",
+   "geometry": {
+    "type": "torus",
+    "ring": 0.85,
+    "pipe": 0.008
+   },
+   "material": "orbit",
+   "rotation": [
+    60,
+    40,
+    0
+   ]
+  },
+  {
+   "id": "e1",
+   "name": "electron",
+   "parent": "orbit1",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.05
+   },
+   "material": "electron",
+   "position": [
+    0.55,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "e2",
+   "name": "electron",
+   "parent": "orbit2",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.05
+   },
+   "material": "electron",
+   "position": [
+    0,
+    0,
+    0.85
+   ]
+  },
+  {
+   "id": "e3",
+   "name": "electron",
+   "parent": "orbit2",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.05
+   },
+   "material": "electron",
+   "position": [
+    0,
+    0,
+    -0.85
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "text": "nucleus",
+   "part": "nucleus"
+  },
+  {
+   "text": "electron",
+   "part": "e1"
+  },
+  {
+   "text": "electron shell",
+   "part": "orbit2",
+   "point": [
+    0.85,
+    0,
+    0
+   ]
+  }
+ ],
+ "camera": {
+  "start": [
+   20,
+   25,
+   1
+  ],
+  "orbit": 8
+ },
+ "beats": [
+  {
+   "say": "An atom has a tiny, heavy centre called the nucleus.",
+   "focus": "nucleus",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "nucleus"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Protons and neutrons are packed inside it.",
+   "focus": "nucleus",
+   "actions": [
+    {
+     "do": "highlight",
+     "parts": [
+      "nucleus"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Light electrons move around it in shells.",
+   "focus": "e1",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "orbit1",
+      "e1"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "e1"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Outer shells hold more electrons and decide how the atom bonds.",
+   "focus": "orbit2",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "orbit2",
+      "e2",
+      "e3"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "orbit2"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "Why don't electrons fall in?",
+  "What is an isotope?",
+  "परमाणु कितना छोटा है?"
+ ]
+}

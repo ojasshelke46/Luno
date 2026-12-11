@@ -1083,6 +1083,13 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 302 pass (new `ExplainChromeTests`); `scripts/test-notch.sh` all pass, including new snapshots `notch-voice-*` and `notch-chips` and the reworked hotkey and chip behaviour; `scripts/test-circle.sh` all pass; `check-hardcoded-names` and `check-secrets` pass. `check-design-tokens` still flags `BrowserSettingsPage.swift` and `PrivacyShield.swift`, both unchanged by this work.
 - Next: L2, the scene spec, validation, repair and streaming decoder.
 
+### Prompt 12L, slices L2 and L3: the scene spec and the 3D builder (2026-12-11)
+
+- **Scene spec (L2).** The brain writes a JSON scene, never code. `ExplainJSONStream` emits each top-level field and each array element as soon as it closes, so parts and beats appear while the reply streams. `JSONValue` accepts trailing commas and numbers written as strings. `SceneSpec.repair()` renames duplicate ids, reattaches unknown parents, breaks cycles, fills missing materials from the palette, halves arrays over the 150k-triangle budget, moves labels onto real parts, splits long beats and lowercases the title. `validate()` reports what still can't be shown. `ExplainInstructions` holds the schema and our own composition guidance, with no subjects named.
+- **Builder (L3).** `ExplainScene` turns a spec into SceneKit: lathes with cut-open wedges and hatched cut faces, smooth tubes, metaball blobs, arrays and 3D text, in a clay look (PBR, soft key shadow on a shadow-only floor, ambient occlusion). Reveals scale 0.85→1 with a fade over 0.5 s; cutaways ease in a shader; flows move cones or dots along tubes. Each beat reframes the camera on what is visible unless the user is steering. Labels are handwritten, placed outside the object by `LabelLayout`, and never overlap.
+- Checks: `ExplainSpecTests` (40 generated specs, malformed and chunked input) and `ExplainMeshTests` (mesh well-formedness, cut wedge position, 25 random label layouts) pass. `scripts/test-explain.sh snapshots` renders 10 fixed subjects at every beat end and grades coverage, border touch, label overlap and build time: all pass, builds 5 to 190 ms. Final frames are in `docs/evals/12L-snapshots/`.
+- Next: L4, the beat player with speech, the ghost pointer and marks on the real screen.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

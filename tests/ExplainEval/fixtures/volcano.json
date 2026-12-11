@@ -1,0 +1,264 @@
+{
+ "title": "inside a volcano",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "rock": {
+   "color": "#9C6B43"
+  },
+  "magma": {
+   "color": "#F28C28",
+   "finish": "glow"
+  },
+  "ash": {
+   "color": "#9A968F",
+   "opacity": 0.8
+  },
+  "ground": {
+   "color": "#B79A73"
+  }
+ },
+ "parts": [
+  {
+   "id": "cone",
+   "name": "volcano",
+   "geometry": {
+    "type": "lathe",
+    "profile": [
+     [
+      1.0,
+      -0.5
+     ],
+     [
+      0.6,
+      0
+     ],
+     [
+      0.2,
+      0.5
+     ],
+     [
+      0.12,
+      0.55
+     ]
+    ],
+    "sweepAngle": 270
+   },
+   "material": "rock"
+  },
+  {
+   "id": "chamber",
+   "name": "magma chamber",
+   "geometry": {
+    "type": "blob",
+    "spheres": [
+     [
+      0,
+      -0.75,
+      0,
+      0.35
+     ],
+     [
+      0.25,
+      -0.7,
+      0,
+      0.25
+     ]
+    ]
+   },
+   "material": "magma"
+  },
+  {
+   "id": "vent",
+   "name": "vent",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      0,
+      -0.6,
+      0
+     ],
+     [
+      0.02,
+      0,
+      0
+     ],
+     [
+      0,
+      0.55,
+      0
+     ]
+    ],
+    "radius": 0.06
+   },
+   "material": "magma"
+  },
+  {
+   "id": "plume",
+   "name": "ash cloud",
+   "geometry": {
+    "type": "blob",
+    "spheres": [
+     [
+      0,
+      0.85,
+      0,
+      0.22
+     ],
+     [
+      0.2,
+      1.0,
+      0,
+      0.2
+     ],
+     [
+      -0.15,
+      1.05,
+      0.05,
+      0.18
+     ]
+    ]
+   },
+   "material": "ash"
+  },
+  {
+   "id": "crust",
+   "name": "crust",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 1.1,
+    "height": 0.12
+   },
+   "material": "ground",
+   "position": [
+    0,
+    -0.56,
+    0
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "text": "magma chamber",
+   "part": "chamber"
+  },
+  {
+   "text": "vent",
+   "part": "vent"
+  },
+  {
+   "text": "ash cloud",
+   "part": "plume"
+  },
+  {
+   "text": "crust",
+   "part": "crust"
+  }
+ ],
+ "flows": [
+  {
+   "id": "rising",
+   "path": [
+    [
+     0,
+     -0.7,
+     0.05
+    ],
+    [
+     0,
+     -0.2,
+     0.05
+    ],
+    [
+     0,
+     0.5,
+     0.05
+    ],
+    [
+     0.05,
+     0.9,
+     0.05
+    ]
+   ],
+   "color": "#E5533D",
+   "kind": "particles"
+  }
+ ],
+ "camera": {
+  "start": [
+   30,
+   15,
+   1
+  ],
+  "orbit": 5
+ },
+ "beats": [
+  {
+   "say": "A volcano is an opening where melted rock comes up from deep below.",
+   "focus": "cone",
+   "actions": [
+    {
+     "do": "cutaway",
+     "parts": [
+      "cone"
+     ]
+    }
+   ],
+   "pointScreen": true
+  },
+  {
+   "say": "Under it sits a chamber full of magma.",
+   "focus": "chamber",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "chamber"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Pressure pushes the magma up through the vent.",
+   "focus": "vent",
+   "actions": [
+    {
+     "do": "flow",
+     "flow": "rising"
+    },
+    {
+     "do": "label",
+     "parts": [
+      "vent"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "When it bursts out, gas and ash shoot into the sky.",
+   "focus": "plume",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "plume"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "plume"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "Why does magma rise?",
+  "Can volcanoes go quiet?",
+  "ज्वालामुखी कहाँ बनते हैं?"
+ ]
+}

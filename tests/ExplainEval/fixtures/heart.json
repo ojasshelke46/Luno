@@ -1,0 +1,370 @@
+{
+ "title": "the heart's two pumps",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "right": {
+   "color": "#7FA7D9"
+  },
+  "left": {
+   "color": "#E5533D"
+  },
+  "vessel_blue": {
+   "color": "#5B8FD6",
+   "finish": "glossy"
+  },
+  "vessel_red": {
+   "color": "#D9473A",
+   "finish": "glossy"
+  },
+  "wall": {
+   "color": "#F0A3B5"
+  }
+ },
+ "parts": [
+  {
+   "id": "right_ventricle",
+   "name": "right ventricle",
+   "geometry": {
+    "type": "blob",
+    "spheres": [
+     [
+      -0.25,
+      -0.2,
+      0.05,
+      0.42
+     ],
+     [
+      -0.15,
+      -0.55,
+      0.05,
+      0.3
+     ]
+    ]
+   },
+   "material": "right"
+  },
+  {
+   "id": "left_ventricle",
+   "name": "left ventricle",
+   "geometry": {
+    "type": "blob",
+    "spheres": [
+     [
+      0.25,
+      -0.25,
+      -0.05,
+      0.45
+     ],
+     [
+      0.1,
+      -0.65,
+      0,
+      0.32
+     ]
+    ]
+   },
+   "material": "left"
+  },
+  {
+   "id": "right_atrium",
+   "name": "right atrium",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.28
+   },
+   "material": "right",
+   "position": [
+    -0.42,
+    0.32,
+    0.05
+   ]
+  },
+  {
+   "id": "left_atrium",
+   "name": "left atrium",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.26
+   },
+   "material": "left",
+   "position": [
+    0.4,
+    0.35,
+    -0.1
+   ]
+  },
+  {
+   "id": "aorta",
+   "name": "aorta",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      0.05,
+      0.1,
+      0
+     ],
+     [
+      0.1,
+      0.7,
+      0
+     ],
+     [
+      0.35,
+      0.9,
+      0
+     ],
+     [
+      0.6,
+      0.75,
+      0
+     ],
+     [
+      0.65,
+      0.3,
+      -0.1
+     ]
+    ],
+    "radius": 0.11
+   },
+   "material": "vessel_red"
+  },
+  {
+   "id": "pulmonary",
+   "name": "pulmonary artery",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      -0.1,
+      0.0,
+      0.15
+     ],
+     [
+      -0.15,
+      0.6,
+      0.15
+     ],
+     [
+      -0.45,
+      0.8,
+      0.1
+     ],
+     [
+      -0.75,
+      0.7,
+      0.05
+     ]
+    ],
+    "radius": 0.09
+   },
+   "material": "vessel_blue"
+  },
+  {
+   "id": "septum",
+   "name": "septum",
+   "geometry": {
+    "type": "box",
+    "size": [
+     0.06,
+     0.8,
+     0.5
+    ]
+   },
+   "material": "wall",
+   "position": [
+    0,
+    -0.35,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    -12
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "text": "right side",
+   "part": "right_ventricle",
+   "side": "left"
+  },
+  {
+   "text": "left side",
+   "part": "left_ventricle",
+   "side": "right"
+  },
+  {
+   "text": "to the lungs",
+   "part": "pulmonary"
+  },
+  {
+   "text": "to the body",
+   "part": "aorta"
+  },
+  {
+   "text": "wall between",
+   "part": "septum"
+  }
+ ],
+ "flows": [
+  {
+   "id": "to_lungs",
+   "path": [
+    [
+     -0.3,
+     -0.3,
+     0.3
+    ],
+    [
+     -0.12,
+     0.3,
+     0.25
+    ],
+    [
+     -0.4,
+     0.8,
+     0.15
+    ],
+    [
+     -0.85,
+     0.7,
+     0.1
+    ]
+   ],
+   "color": "#3D7BE5"
+  },
+  {
+   "id": "to_body",
+   "path": [
+    [
+     0.3,
+     -0.4,
+     0.3
+    ],
+    [
+     0.12,
+     0.6,
+     0.1
+    ],
+    [
+     0.4,
+     0.95,
+     0.05
+    ],
+    [
+     0.7,
+     0.6,
+     -0.1
+    ]
+   ],
+   "color": "#E5533D"
+  }
+ ],
+ "camera": {
+  "start": [
+   0,
+   8,
+   1
+  ],
+  "orbit": 4
+ },
+ "beats": [
+  {
+   "say": "Your heart is really two pumps side by side.",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "right_ventricle",
+      "left_ventricle"
+     ]
+    }
+   ],
+   "pointScreen": true
+  },
+  {
+   "say": "The right side sends blood to the lungs to pick up oxygen.",
+   "focus": "right_ventricle",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "pulmonary"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "pulmonary"
+     ]
+    },
+    {
+     "do": "flow",
+     "flow": "to_lungs"
+    }
+   ]
+  },
+  {
+   "say": "The left side pushes that fresh blood out to the whole body.",
+   "focus": "left_ventricle",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "aorta"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "aorta"
+     ]
+    },
+    {
+     "do": "flow",
+     "flow": "to_body"
+    }
+   ]
+  },
+  {
+   "say": "A wall in the middle keeps the two kinds of blood apart.",
+   "focus": "septum",
+   "actions": [
+    {
+     "do": "cutaway",
+     "parts": [
+      "left_ventricle"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "septum"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Every beat, both pumps squeeze at the same time.",
+   "actions": [
+    {
+     "do": "highlight",
+     "parts": [
+      "right_ventricle",
+      "left_ventricle"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "दिल कितनी बार धड़कता है?",
+  "What do the valves do?",
+  "Why is the left side thicker?"
+ ]
+}

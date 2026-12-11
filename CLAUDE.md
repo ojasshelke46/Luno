@@ -666,6 +666,17 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/ExplainPhrases.swift` | ~25 | 12L: fixed on-screen sentences in the last spoken language (English, Hindi, Marathi). |
 | `Luno/Explain/CompanionManager+ExplainChrome.swift` | ~65 | 12L: follow-up chips (clean-up, 20 s lifetime, click asks out loud) and the Clear chip's action. |
 | `LunoTests/ExplainChromeTests.swift` | ~140 | 12L: trail fade and smoothing, notch window sizing for voice wings and chips, follow-ups, translated hint. |
+| `Luno/Explain/ExplainJSON.swift` | ~265 | 12L: lenient `JSONValue` and the streaming decoder that emits fields and array elements as they close. |
+| `Luno/Explain/SceneSpec.swift` | ~865 | 12L: the scene spec (parts, labels, flows, beats, marks, 2D visuals), parsing, repair, validation and the streaming assembler. |
+| `Luno/Explain/ExplainInstructions.swift` | ~160 | 12L: the spec's JSON Schema, the composition instructions and the narration language. |
+| `Luno/Explain/ExplainMeshes.swift` | ~295 | 12L: lathe with cut wedge, spline tube and metaball blob meshes (pure math). |
+| `Luno/Explain/ClayLook.swift` | ~190 | 12L: clay materials, hatched cut faces, lights, shadow floor, camera and the cutaway shader. |
+| `Luno/Explain/SceneBuilder.swift` | ~495 | 12L: `ExplainScene` builds the spec in SceneKit and runs reveal, hide, cutaway, highlight, flow and camera actions. |
+| `Luno/Explain/FlowArrows.swift` | ~110 | 12L: flow guides and movers animated along a spline. |
+| `Luno/Explain/LabelLayer.swift` | ~180 | 12L: `LabelLayout` (no overlaps, inside the window) and the handwritten label view. |
+| `Luno/Explain/ExplainRender.swift` | ~85 | 12L: offscreen frames with labels, for snapshots and saving. |
+| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift` | | 12L: spec repair, streaming and malformed input; meshes and label layout. |
+| `scripts/explain-e2e/ExplainHarness.swift`, `scripts/test-explain.sh` | | 12L: renders the fixed subjects in `tests/ExplainEval/fixtures/` at every beat end and grades the frames. |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
 | `Luno/Apps/` | | `AppResolver` (installed apps and aliases; app names never become web searches), `MessageSlots` (app, contact, text, draft/send and whose words, from speech), `MessageIntent` (draft vs send, placeholders, "Luno wrote this", `SpokenApproval`, `MessageReadBack`, `SentMessage` for Undo), `MessagingPreferences` (app → web → ask, Settings → Apps), `ContactMatcher` (Devanagari and fuzzy matching, Contacts). |
@@ -770,6 +781,7 @@ open Luno.xcodeproj
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
 - Privacy and dictation fixture: `scripts/test-brain-pipeline.sh --privacy` uses a local WebKit login page, actual AX and OCR, a mock provider and real keyboard delivery. Requires Accessibility access.
 - Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
+- Explain Mode frames: `scripts/test-explain.sh snapshots` renders the fixed subjects offscreen and grades each beat (no app launch).
 - Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
   `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);
   `bench/pointing/run.sh --self-test` needs no captures.

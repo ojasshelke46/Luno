@@ -1,0 +1,260 @@
+{
+ "title": "how gears change speed",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "big": {
+   "color": "#F2C46D",
+   "finish": "metal"
+  },
+  "small": {
+   "color": "#7FA7D9",
+   "finish": "metal"
+  },
+  "axle": {
+   "color": "#6B6B6B",
+   "finish": "metal"
+  }
+ },
+ "parts": [
+  {
+   "id": "big_hub",
+   "name": "big gear",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.55,
+    "height": 0.12
+   },
+   "material": "big",
+   "position": [
+    -0.35,
+    0,
+    0
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "big_tooth",
+   "parent": "big_hub",
+   "geometry": {
+    "type": "box",
+    "size": [
+     0.12,
+     0.12,
+     0.1
+    ]
+   },
+   "material": "big",
+   "position": [
+    0.6,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "big_teeth",
+   "name": "big gear teeth",
+   "parent": "big_hub",
+   "geometry": {
+    "type": "array",
+    "part": "big_tooth",
+    "count": 24,
+    "layout": "radial"
+   },
+   "material": "big"
+  },
+  {
+   "id": "small_hub",
+   "name": "small gear",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.25,
+    "height": 0.12
+   },
+   "material": "small",
+   "position": [
+    0.55,
+    0,
+    0
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "small_tooth",
+   "parent": "small_hub",
+   "geometry": {
+    "type": "box",
+    "size": [
+     0.1,
+     0.12,
+     0.09
+    ]
+   },
+   "material": "small",
+   "position": [
+    0.3,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "small_teeth",
+   "name": "small gear teeth",
+   "parent": "small_hub",
+   "geometry": {
+    "type": "array",
+    "part": "small_tooth",
+    "count": 12,
+    "layout": "radial"
+   },
+   "material": "small"
+  },
+  {
+   "id": "axle_big",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.05,
+    "height": 0.5
+   },
+   "material": "axle",
+   "position": [
+    -0.35,
+    0,
+    0
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "axle_small",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.04,
+    "height": 0.5
+   },
+   "material": "axle",
+   "position": [
+    0.55,
+    0,
+    0
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "text": "24 teeth",
+   "part": "big_hub"
+  },
+  {
+   "text": "12 teeth",
+   "part": "small_hub"
+  },
+  {
+   "text": "axle",
+   "part": "axle_small"
+  }
+ ],
+ "flows": [
+  {
+   "id": "turn",
+   "path": [
+    [
+     -0.35,
+     0.75,
+     0.1
+    ],
+    [
+     0.1,
+     0.6,
+     0.1
+    ],
+    [
+     0.45,
+     0.35,
+     0.1
+    ]
+   ],
+   "color": "#E5533D"
+  }
+ ],
+ "camera": {
+  "start": [
+   15,
+   15,
+   1
+  ],
+  "orbit": 0
+ },
+ "beats": [
+  {
+   "say": "Two gears mesh, so turning one turns the other.",
+   "focus": "big_hub",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "big_hub",
+      "small_hub"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The big one has 24 teeth and the small one has 12.",
+   "focus": "small_hub",
+   "actions": [
+    {
+     "do": "highlight",
+     "parts": [
+      "big_hub"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "One turn of the big gear spins the small gear twice.",
+   "focus": "small_hub",
+   "actions": [
+    {
+     "do": "flow",
+     "flow": "turn"
+    }
+   ]
+  },
+  {
+   "say": "So the small gear is faster, but it has half the turning force.",
+   "focus": "axle_small",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "axle_small"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "What is gear ratio?",
+  "Why do bikes have gears?",
+  "How does a car gearbox work?"
+ ]
+}

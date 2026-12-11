@@ -1,0 +1,335 @@
+{
+ "title": "how a bulb makes light",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "glass": {
+   "color": "#DCEFF7",
+   "finish": "glass",
+   "opacity": 0.4
+  },
+  "base": {
+   "color": "#B8B8B8",
+   "finish": "metal"
+  },
+  "filament": {
+   "color": "#F2C23D",
+   "finish": "glow"
+  },
+  "wire": {
+   "color": "#8A8A8A",
+   "finish": "metal"
+  }
+ },
+ "parts": [
+  {
+   "id": "glass",
+   "name": "glass bulb",
+   "geometry": {
+    "type": "lathe",
+    "profile": [
+     [
+      0.18,
+      -0.35
+     ],
+     [
+      0.45,
+      0
+     ],
+     [
+      0.55,
+      0.4
+     ],
+     [
+      0.4,
+      0.75
+     ],
+     [
+      0,
+      0.85
+     ]
+    ],
+    "sweepAngle": 360
+   },
+   "material": "glass"
+  },
+  {
+   "id": "base",
+   "name": "screw base",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.2,
+    "height": 0.4
+   },
+   "material": "base",
+   "position": [
+    0,
+    -0.55,
+    0
+   ]
+  },
+  {
+   "id": "thread",
+   "parent": "base",
+   "geometry": {
+    "type": "torus",
+    "ring": 0.2,
+    "pipe": 0.025
+   },
+   "material": "base",
+   "position": [
+    0,
+    -0.12,
+    0
+   ]
+  },
+  {
+   "id": "threads",
+   "parent": "base",
+   "geometry": {
+    "type": "array",
+    "part": "thread",
+    "count": 4,
+    "layout": "linear",
+    "step": [
+     0,
+     0.08,
+     0
+    ]
+   },
+   "material": "base"
+  },
+  {
+   "id": "wire_l",
+   "name": "wire",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      -0.08,
+      -0.4,
+      0
+     ],
+     [
+      -0.1,
+      0.1,
+      0
+     ],
+     [
+      -0.16,
+      0.35,
+      0
+     ]
+    ],
+    "radius": 0.012
+   },
+   "material": "wire"
+  },
+  {
+   "id": "wire_r",
+   "name": "wire",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      0.08,
+      -0.4,
+      0
+     ],
+     [
+      0.1,
+      0.1,
+      0
+     ],
+     [
+      0.16,
+      0.35,
+      0
+     ]
+    ],
+    "radius": 0.012
+   },
+   "material": "wire"
+  },
+  {
+   "id": "filament",
+   "name": "filament",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      -0.16,
+      0.35,
+      0
+     ],
+     [
+      -0.08,
+      0.42,
+      0.03
+     ],
+     [
+      0,
+      0.35,
+      -0.03
+     ],
+     [
+      0.08,
+      0.42,
+      0.03
+     ],
+     [
+      0.16,
+      0.35,
+      0
+     ]
+    ],
+    "radius": 0.018
+   },
+   "material": "filament"
+  }
+ ],
+ "labels": [
+  {
+   "text": "filament",
+   "part": "filament"
+  },
+  {
+   "text": "glass",
+   "part": "glass",
+   "point": [
+    0.5,
+    0.3,
+    0
+   ]
+  },
+  {
+   "text": "wires",
+   "part": "wire_r"
+  },
+  {
+   "text": "base",
+   "part": "base"
+  }
+ ],
+ "flows": [
+  {
+   "id": "current",
+   "path": [
+    [
+     -0.08,
+     -0.7,
+     0
+    ],
+    [
+     -0.1,
+     0.1,
+     0
+    ],
+    [
+     -0.16,
+     0.35,
+     0
+    ],
+    [
+     0.16,
+     0.35,
+     0
+    ],
+    [
+     0.1,
+     0.1,
+     0
+    ],
+    [
+     0.08,
+     -0.7,
+     0
+    ]
+   ],
+   "color": "#3D7BE5",
+   "kind": "particles"
+  }
+ ],
+ "camera": {
+  "start": [
+   20,
+   10,
+   1
+  ],
+  "orbit": 6
+ },
+ "beats": [
+  {
+   "say": "This bulb makes light by heating a tiny wire.",
+   "focus": "filament",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "filament"
+     ]
+    }
+   ],
+   "pointScreen": true
+  },
+  {
+   "say": "Electricity comes in through the metal base.",
+   "focus": "base",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "base"
+     ]
+    },
+    {
+     "do": "flow",
+     "flow": "current"
+    }
+   ]
+  },
+  {
+   "say": "Two wires carry it up to the filament.",
+   "focus": "wire_r",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "wire_r"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The filament gets so hot that it glows.",
+   "focus": "filament",
+   "actions": [
+    {
+     "do": "highlight",
+     "parts": [
+      "filament"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The glass keeps air out so the filament doesn't burn away.",
+   "focus": "glass",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "glass"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "Why do LEDs use less power?",
+  "What gas is inside?",
+  "Why do bulbs burn out?"
+ ]
+}

@@ -1,0 +1,297 @@
+{
+ "title": "how the eye sees",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "white": {
+   "color": "#F4F1EA"
+  },
+  "iris": {
+   "color": "#4C8C6A"
+  },
+  "lens": {
+   "color": "#BFE3F2",
+   "finish": "glass",
+   "opacity": 0.6
+  },
+  "retina": {
+   "color": "#E5533D"
+  },
+  "nerve": {
+   "color": "#F2C46D"
+  }
+ },
+ "parts": [
+  {
+   "id": "eyeball",
+   "name": "eyeball",
+   "geometry": {
+    "type": "lathe",
+    "profile": [
+     [
+      0,
+      -0.9
+     ],
+     [
+      0.55,
+      -0.7
+     ],
+     [
+      0.85,
+      0
+     ],
+     [
+      0.55,
+      0.7
+     ],
+     [
+      0.3,
+      0.82
+     ]
+    ],
+    "sweepAngle": 270
+   },
+   "material": "white",
+   "rotation": [
+    0,
+    0,
+    -90
+   ]
+  },
+  {
+   "id": "cornea",
+   "name": "cornea",
+   "geometry": {
+    "type": "sphere",
+    "radius": 0.33
+   },
+   "material": "lens",
+   "position": [
+    0.82,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "iris",
+   "name": "iris",
+   "geometry": {
+    "type": "torus",
+    "ring": 0.22,
+    "pipe": 0.05
+   },
+   "material": "iris",
+   "position": [
+    0.72,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    90
+   ]
+  },
+  {
+   "id": "lens",
+   "name": "lens",
+   "geometry": {
+    "type": "capsule",
+    "radius": 0.18,
+    "height": 0.4
+   },
+   "material": "lens",
+   "position": [
+    0.55,
+    0,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    90
+   ],
+   "scale": [
+    1,
+    0.6,
+    1
+   ]
+  },
+  {
+   "id": "retina",
+   "name": "retina",
+   "geometry": {
+    "type": "lathe",
+    "profile": [
+     [
+      0,
+      -0.86
+     ],
+     [
+      0.5,
+      -0.66
+     ],
+     [
+      0.7,
+      -0.3
+     ]
+    ],
+    "sweepAngle": 270
+   },
+   "material": "retina",
+   "rotation": [
+    0,
+    0,
+    -90
+   ]
+  },
+  {
+   "id": "nerve",
+   "name": "optic nerve",
+   "geometry": {
+    "type": "tube",
+    "points": [
+     [
+      -0.85,
+      0,
+      0
+     ],
+     [
+      -1.1,
+      -0.05,
+      0
+     ],
+     [
+      -1.35,
+      -0.15,
+      0
+     ]
+    ],
+    "radius": 0.1
+   },
+   "material": "nerve"
+  }
+ ],
+ "labels": [
+  {
+   "text": "cornea",
+   "part": "cornea"
+  },
+  {
+   "text": "lens",
+   "part": "lens"
+  },
+  {
+   "text": "retina",
+   "part": "retina"
+  },
+  {
+   "text": "optic nerve",
+   "part": "nerve"
+  }
+ ],
+ "flows": [
+  {
+   "id": "light",
+   "path": [
+    [
+     1.6,
+     0.3,
+     0
+    ],
+    [
+     0.9,
+     0.12,
+     0
+    ],
+    [
+     0.5,
+     0,
+     0
+    ],
+    [
+     -0.75,
+     -0.25,
+     0
+    ]
+   ],
+   "color": "#F2C23D",
+   "kind": "arrows"
+  }
+ ],
+ "camera": {
+  "start": [
+   25,
+   15,
+   1
+  ],
+  "orbit": 4
+ },
+ "beats": [
+  {
+   "say": "Light enters your eye through the clear cornea.",
+   "focus": "cornea",
+   "actions": [
+    {
+     "do": "flow",
+     "flow": "light"
+    },
+    {
+     "do": "label",
+     "parts": [
+      "cornea"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The lens bends the light so it focuses at the back.",
+   "focus": "lens",
+   "actions": [
+    {
+     "do": "cutaway",
+     "parts": [
+      "eyeball"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "lens"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The retina turns that light into nerve signals.",
+   "focus": "retina",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "retina"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The optic nerve carries them to your brain, which makes the picture.",
+   "focus": "nerve",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "nerve"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "Why is the image upside down?",
+  "What is a blind spot?",
+  "How do glasses help?"
+ ]
+}

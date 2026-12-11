@@ -1,0 +1,300 @@
+{
+ "title": "inside an electric motor",
+ "visual": "model3d",
+ "mark": {
+  "type": "outline"
+ },
+ "materials": {
+  "magnet_n": {
+   "color": "#E5533D"
+  },
+  "magnet_s": {
+   "color": "#3D7BE5"
+  },
+  "coil": {
+   "color": "#D9893B",
+   "finish": "metal"
+  },
+  "shaft": {
+   "color": "#8A8A8A",
+   "finish": "metal"
+  },
+  "case": {
+   "color": "#ECE6DA"
+  }
+ },
+ "parts": [
+  {
+   "id": "shaft",
+   "name": "shaft",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.05,
+    "height": 1.8
+   },
+   "material": "shaft",
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "armature",
+   "name": "coil",
+   "geometry": {
+    "type": "box",
+    "size": [
+     0.5,
+     0.5,
+     0.7
+    ],
+    "chamfer": 0.1
+   },
+   "material": "coil"
+  },
+  {
+   "id": "north",
+   "name": "north magnet",
+   "geometry": {
+    "type": "extrude",
+    "shape": [
+     [
+      -0.15,
+      -0.4
+     ],
+     [
+      0.1,
+      -0.45
+     ],
+     [
+      0.1,
+      0.45
+     ],
+     [
+      -0.15,
+      0.4
+     ]
+    ],
+    "depth": 0.8
+   },
+   "material": "magnet_n",
+   "position": [
+    -0.55,
+    0,
+    -0.4
+   ]
+  },
+  {
+   "id": "south",
+   "name": "south magnet",
+   "geometry": {
+    "type": "extrude",
+    "shape": [
+     [
+      -0.1,
+      -0.45
+     ],
+     [
+      0.15,
+      -0.4
+     ],
+     [
+      0.15,
+      0.4
+     ],
+     [
+      -0.1,
+      0.45
+     ]
+    ],
+    "depth": 0.8
+   },
+   "material": "magnet_s",
+   "position": [
+    0.55,
+    0,
+    -0.4
+   ]
+  },
+  {
+   "id": "commutator",
+   "name": "commutator",
+   "geometry": {
+    "type": "cylinder",
+    "radius": 0.12,
+    "height": 0.18
+   },
+   "material": "coil",
+   "position": [
+    0,
+    0,
+    0.55
+   ],
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  },
+  {
+   "id": "case",
+   "name": "case",
+   "geometry": {
+    "type": "lathe",
+    "profile": [
+     [
+      0.8,
+      -0.5
+     ],
+     [
+      0.82,
+      0
+     ],
+     [
+      0.8,
+      0.5
+     ]
+    ],
+    "sweepAngle": 240
+   },
+   "material": "case",
+   "rotation": [
+    90,
+    0,
+    0
+   ]
+  }
+ ],
+ "labels": [
+  {
+   "text": "magnet",
+   "part": "north"
+  },
+  {
+   "text": "magnet",
+   "part": "south"
+  },
+  {
+   "text": "coil",
+   "part": "armature"
+  },
+  {
+   "text": "commutator",
+   "part": "commutator"
+  }
+ ],
+ "flows": [
+  {
+   "id": "current",
+   "path": [
+    [
+     0.2,
+     -0.6,
+     0.6
+    ],
+    [
+     0.15,
+     -0.3,
+     0.35
+    ],
+    [
+     0.25,
+     0.25,
+     0.35
+    ],
+    [
+     0,
+     0.3,
+     -0.35
+    ],
+    [
+     -0.25,
+     -0.25,
+     -0.35
+    ]
+   ],
+   "color": "#F2C23D",
+   "kind": "pulse"
+  }
+ ],
+ "camera": {
+  "start": [
+   40,
+   25,
+   1
+  ],
+  "orbit": 6
+ },
+ "beats": [
+  {
+   "say": "An electric motor turns electricity into spinning.",
+   "focus": "armature",
+   "pointScreen": true
+  },
+  {
+   "say": "Two magnets face each other across the middle.",
+   "focus": "north",
+   "actions": [
+    {
+     "do": "label",
+     "parts": [
+      "north",
+      "south"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "Current flows through the coil and turns it into a magnet too.",
+   "focus": "armature",
+   "actions": [
+    {
+     "do": "flow",
+     "flow": "current"
+    },
+    {
+     "do": "label",
+     "parts": [
+      "armature"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The magnets push and pull the coil, so it spins.",
+   "focus": "armature",
+   "actions": [
+    {
+     "do": "highlight",
+     "parts": [
+      "armature"
+     ]
+    }
+   ]
+  },
+  {
+   "say": "The commutator flips the current every half turn to keep it going.",
+   "focus": "commutator",
+   "actions": [
+    {
+     "do": "reveal",
+     "parts": [
+      "commutator"
+     ]
+    },
+    {
+     "do": "label",
+     "parts": [
+      "commutator"
+     ]
+    }
+   ]
+  }
+ ],
+ "followUps": [
+  "Why does the current flip?",
+  "What makes it faster?",
+  "How is a generator different?"
+ ]
+}
