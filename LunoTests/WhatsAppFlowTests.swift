@@ -86,7 +86,7 @@ struct WhatsAppFlowTests {
 
     @Test func recipes() {
         let names = Set(AppRecipes.all.map(\.name))
-        #expect(names == ["whatsapp", "chrome", "safari", "finder", "notes", "spotify", "system-settings", "mail", "calendar"])
+        #expect(names == ["whatsapp", "chrome", "safari", "finder", "notes", "spotify", "system-settings", "mail", "calendar", "chat"])
         #expect(AppRecipes.all.allSatisfy { !$0.body.isEmpty && !$0.apps.isEmpty && $0.body.split(separator: "\n").count <= 8 })
         let finder = ScreenSummary(appName: "Finder", bundleID: "com.apple.finder", windowTitle: "Desktop", windowFrame: nil, elements: [])
         #expect(AppRecipes.recipes(goal: "make a folder called OJT on the Desktop", screen: finder).map(\.name) == ["finder"])

@@ -40,6 +40,10 @@ extension ComputerController {
         AXUIElementSetMessagingTimeout(application, 0.4)
         switch action {
         case .click(let target):
+            if case .element(let id) = target, let mark = markFrames[id] {
+                Self.postClick(at: CGPoint(x: mark.midX, y: mark.midY), button: .left, count: 1, pid: pid, windowID: windowID)
+                return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .events)
+            }
             if case .element(let id) = target {
                 let element = try element(id)
                 let role = Self.string(element, "AXRole") ?? ""
@@ -48,6 +52,25 @@ extension ComputerController {
                     if AXUIElementSetAttributeValue(element, "AXFocused" as CFString, kCFBooleanTrue) == .success {
                         return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)
                     }
+                }
+                // Prompt 12K: options, checkboxes and tabs are checked after the click, with the next method when unchanged.
+                if GroundedClick.isChecked(role: role) {
+                    let point = try await point(for: target)
+                    let name = label(of: id)
+                    if let done = try await GroundedClick.click(element, label: name, methods: [
+                        (.accessibility, { !self.clickPrefersEvents && (Self.perform("AXPress", on: element) || Self.perform("AXPick", on: element)) }),
+                        (.click, { Self.postClick(at: point, button: .left, count: 1, pid: pid, windowID: windowID); return true }),
+                        (.keyboard, {
+                            AXUIElementSetAttributeValue(element, "AXFocused" as CFString, kCFBooleanTrue)
+                            Self.postKey(try KeyCombo.parse("space"), pid: pid)
+                            return true
+                        }),
+                    ]) {
+                        return ComputerActionResult(succeeded: true, summary: "clicked \(name) (checked: it changed)",
+                                                    route: done.method == .accessibility ? .accessibility : .events)
+                    }
+                    return .failed("clicked \(name) but it didn't change",
+                                   "Accessibility, a real click and the keyboard all left it as it was. Scroll it into view, or pick its label or another element.")
                 }
                 for name in ["AXPress", "AXConfirm", "AXPick", "AXOpen"] where !clickPrefersEvents && Self.perform(name, on: element) {
                     return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)

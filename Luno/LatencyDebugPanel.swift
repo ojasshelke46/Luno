@@ -66,6 +66,8 @@ private struct LatencyDebugView: View {
     @Environment(\.lunoPalette) private var palette
     /// Prompt 12I bug 1: keep the last 10 presses' audio (exactly as sent to Sarvam) and every partial and final.
     @AppStorage(ListeningDebugRecorder.enabledKey) private var savesListeningAudio = false
+    /// Prompt 12K: flash each computer-task click target on screen.
+    @AppStorage(ClickTargetOverlay.enabledKey) private var showsClickTargets = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: LunoDS.Spacing.sm) {
@@ -80,6 +82,9 @@ private struct LatencyDebugView: View {
                     NSWorkspace.shared.open(ListeningDebugRecorder.folder)
                 }
             }
+            Toggle("Show click targets (computer tasks)", isOn: $showsClickTargets)
+                .toggleStyle(LunoToggleStyle())
+                .lunoText(.caption).foregroundStyle(palette.text)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Latency").lunoText(.title).foregroundStyle(palette.text)

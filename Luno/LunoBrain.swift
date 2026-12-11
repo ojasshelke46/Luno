@@ -21,6 +21,20 @@ struct LunoBrainRequest {
     var effort = BrainRole.quickAnswers.effort()
     /// The Worker's fast lane ("voice") or its default, stronger model (nil).
     var workerLane: String? = "voice"
+    /// The reply's output limit. 1536 fits a spoken answer or one planner step; a document
+    /// section asks for more (Prompt 12K: one 1536-token call can't hold a five-page report).
+    var maxOutputTokens = 1536
+
+    /// Planning, acting and writing use the strongest model; only the voice lane uses the fast one.
+    var wantsStrongestModel: Bool { workerLane == nil }
+
+    /// For the per-step log: model, effort, output limit and how much context goes in.
+    func limitsSummary(model: String) -> String {
+        let imageBytes = screenCaptures.reduce(0) { $0 + $1.imageData.count }
+        let historyCharacters = conversationHistory.reduce(0) { $0 + $1.userTranscript.count + $1.assistantResponse.count }
+        let contextCharacters = instructions.count + question.count + historyCharacters
+        return "model \(model) · effort \(effort) · max output \(maxOutputTokens) tokens · context ~\(contextCharacters / 4) tokens (\(contextCharacters) chars) + \(screenCaptures.count) image(s), \(imageBytes / 1024) KB"
+    }
 
     init(userTranscript: String, screenCaptures: [CompanionScreenCapture],
          conversationHistory: [(userTranscript: String, assistantResponse: String)], replyLanguageCode: String? = nil,

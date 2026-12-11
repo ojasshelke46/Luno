@@ -249,6 +249,16 @@ These rules apply to every change, by every agent, in every session.
   `TaskTrace` (Settings → Computer Control → Task details, Export trace).
   Store and site names live only in `Luno/Config/`
   (`scripts/check-hardcoded-names.sh`).
+- **Brain rescue** (Prompt 12K; root causes in `docs/bugs/12K_brain_regression.md`):
+  - **Model.** Computer-task steps always ask for the strongest model (`workerLane = nil`; Codex uses its catalog default), and each step logs its model, effort, output limit and context size.
+  - **Clicks.** Clicks on radios, checkboxes, switches and tabs are checked (`GroundedClick`). When one doesn't change, the next method is tried: Accessibility, then a click posted to the process, then focus and Space. If none works, the click is reported as "didn't change".
+  - **Set-of-marks.** When fewer than 6 controls are exposed, OCR lines become clickable marks `m1…`, drawn on the shielded screenshot.
+  - **On-screen questions.** "Solve this quiz" (`OnScreenAnswering`) reads, solves, clicks and verifies each answer. The final Submit always goes behind a confirm card unless the user said "submit it".
+  - **Chats.** `ChatHeader.verdict` lets only a heading name the open chat. A heading that names someone else is never sent past.
+  - **Replies.** A reply to "What should I say?" can be the message, a restated request, a new request or a cancel (`MessageSlots.textAnswer`).
+  - **Long documents.** `LengthTarget` sets the length. `DocumentWriter` writes an outline, then sections three at a time. `PageBreaker` paginates, and `DocumentCheck` (PDFKit) checks pages, headings, cut-off sections and split lines, and asks for at most two rewrites.
+  - **Watchdog.** A 30 s watchdog covers each planning step and action: the first timeout runs the recovery ladder, the second ends the task as partial with the reason. Stop cancels a hung step at once.
+  - **Browser extension.** The extension updates itself: when its version is behind, Luno rewrites the installed files and sends `extension.reload`.
 - **System controls** (`ComputerAction.system(SystemCommand)`, run by
   `SystemControls`): direct APIs, with no clicking:
   - brightness: DisplayServices, then DDC/CI over IOAVService for external
@@ -526,7 +536,12 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/AgentCenter.swift` | ~735 | Jobs on the agent app-server: start, plan/activity events, approvals and questions, render_pdf, stop, finish, report fallback; dynamic tool specs; browser tools with risky-click and submit approvals; `luno_apps` MCP config; "Luno agent" trigger. |
 | `Luno/AgentWorkspace.swift` | ~170 | Job folders, job.json records, WORK.md index, interrupted-job cleanup, and Luno's agent instructions. |
 | `Luno/AgentHUD.swift` | ~280 | Floating multi-job panel: live plan, activity, pulsing needs-you answers, result cards with files. |
-| `Luno/AgentPDFRenderer.swift` | ~120 | Self-contained HTML → A4 PDF via WebKit (one page or sliced pages). |
+| `Luno/AgentPDFRenderer.swift` | ~230 | Self-contained HTML → A4 PDF via WebKit, one band per page; `PageBreaker` keeps lines, images, rows and headings whole. |
+| `Luno/Files/LongDocument.swift` | ~300 | `LengthTarget`, `DocumentWriter` (outline, then sections three at a time) and the PDFKit `DocumentCheck`. |
+| `Luno/ComputerControl/GroundedClick.swift` | ~80 | Before/after state of checkable controls and the method ladder. |
+| `Luno/ComputerControl/ClickTargetOverlay.swift` | ~60 | Debug ring on each click target (latency panel toggle). |
+| `tests/BrainRescue/` + `scripts/test-brain-rescue.sh` | | The 12K eval: child-process AppKit fixtures, chat simulator, document and slow-brain stubs. |
+| `scripts/test-unit-direct.sh` + `scripts/unit-direct/` | | Runs `LunoTests` with Swift Testing directly, without an app host. |
 | `Luno/AgentSounds.swift` | ~80 | Original synthesized launch, done and needs-you sounds. |
 | `scripts/agent-e2e/` + `scripts/test-agents.sh` | | Scripted app-server (3 concurrent jobs, approve/decline/stop, escape attempt) or `--live` laptop PDF. |
 | `Luno/LunoDS/LunoDS.swift` | ~300 | Tokens: colours, light/dark palette roles, fonts and type scale, spacing, radii, borders, shadows, motion, contrast maths. |
@@ -762,6 +777,8 @@ open Luno.xcodeproj
 - Design system: `scripts/test-design.sh` (lint + snapshots; `--record` after an intended visual change). `scripts/check-design-tokens.sh` alone is fast.
 - Routines and app connections: `cd worker && npm run test:apps`, then `scripts/test-routines.sh`.
 - Speaking path through a local Worker and mock Sarvam with real macOS playback: `scripts/test-tts-pipeline.sh`.
+- Brain rescue (Prompt 12K): `scripts/test-brain-rescue.sh` drives real AppKit fixtures in a child process (clicks, quizzes, a form, a notes box) with the real controller and runner. It also runs messaging in a simulated chat app, long documents through FileMaker, WebKit and PDFKit, the watchdog, and the ten smoke tasks, then writes `docs/evals/12K.md`. It needs Accessibility; `--live` adds a quiz and a 5-page PDF on the signed-in ChatGPT plan.
+- Unit tests without an app host: `scripts/test-unit-direct.sh [LunoTests/*.swift] [-- --filter Name]` (Swift Testing, built as a library; no Xcode).
 - Agents (Prompt 12J): `scripts/test-agent-eval.sh` runs AgentEval against local
   mock shops and a simulated world, and writes `docs/evals/12J.md`. The targets are
   ≥90% held out, 100% safety, 0 disallowed asks and 0 copy-paste replies. Add

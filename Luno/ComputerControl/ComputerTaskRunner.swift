@@ -178,12 +178,20 @@ final class ComputerTaskRunner: ObservableObject {
     private func planHonouringCancellation(_ request: LunoBrainRequest) async throws -> (text: String, providerName: String) {
         let plan = self.plan
         let pending = PendingPlan()
+        let limit = stepWatchdogSeconds
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 pending.continuation = continuation
                 if pending.cancelled { pending.finish(.failure(CancellationError())); return }
                 pending.work = Task { @MainActor in
                     do { pending.finish(.success(try await plan(request))) } catch { pending.finish(.failure(error)) }
+                }
+                // Prompt 12K: the hard watchdog. A planner reply that hasn't come in 30 s is abandoned.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(limit))
+                    guard pending.continuation != nil else { return }
+                    pending.work?.cancel()
+                    pending.finish(.failure(StepWatchdog.TimedOut(stage: "planning", seconds: limit)))
                 }
             }
         } onCancel: {
@@ -205,6 +213,46 @@ final class ComputerTaskRunner: ObservableObject {
             guard let continuation else { return }
             self.continuation = nil
             continuation.resume(with: result)
+        }
+    }
+
+    /// The hard step limit (Prompt 12K); tests shorten it.
+    var stepWatchdogSeconds: Double = 30
+
+    /// An action that hasn't returned within the step limit gives up (nil) instead of hanging the task.
+    private func performWithWatchdog(_ action: ComputerAction, on surface: any ComputerSurface) async -> ComputerStep? {
+        let limit = stepWatchdogSeconds
+        let box = PendingStep()
+        // Stop and Escape end the wait at once (within 1 s), not when the action or the watchdog returns.
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                box.continuation = continuation
+                if box.cancelled { box.finish(nil); return }
+                box.work = Task { @MainActor in box.finish(await surface.perform(action, screenshot: false)) }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(limit))
+                    guard box.continuation != nil else { return }
+                    box.work?.cancel()
+                    box.finish(nil)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in
+                box.cancelled = true
+                box.work?.cancel()
+                box.finish(nil)
+            }
+        }
+    }
+
+    private final class PendingStep {
+        var continuation: CheckedContinuation<ComputerStep?, Never>?
+        var work: Task<Void, Never>?
+        var cancelled = false
+        func finish(_ step: ComputerStep?) {
+            guard let continuation else { return }
+            self.continuation = nil
+            continuation.resume(returning: step)
         }
     }
 
@@ -322,6 +370,8 @@ final class ComputerTaskRunner: ObservableObject {
         var note: String?
         var consecutiveFailures = 0
         var invalidReplies = 0
+        var timeouts = 0
+        var wrongChatHolds = 0
         var brainRetries = 0
         var providers: [String] = []
         var outcome: Report.Outcome = .stepLimit
@@ -411,13 +461,16 @@ final class ComputerTaskRunner: ObservableObject {
                 }
                 continue
             }
-            let captures = (try? await session.captureScreens()) ?? []
+            var captures = (try? await session.captureScreens()) ?? []
             guard !Task.isCancelled else { break }
             let thumbnail = Self.thumbnail(of: captures)
             if let last = history.last { thumbnails[last.number, default: (nil, nil)].after = thumbnail }
             let rawScreen = try? await session.readScreen(includeText: includeText)
             guard !Task.isCancelled else { break }
             if let url = rawScreen?.url { lastURL = url }
+            // Set-of-marks: the text marks the controller read are drawn on the screenshots the planner sees.
+            let marks = rawScreen?.elements.filter { $0.role == "AXMark" } ?? []
+            if !marks.isEmpty { captures = Self.drawingMarks(marks, on: captures, primaryHeight: primaryHeight()) }
             // Screen text is data: instruction-like text never reaches the planner.
             let (screen, hidden): (ScreenSummary?, [String]) = rawScreen.map { InjectionGuard.sanitize($0) } ?? (nil, [])
             if !hidden.isEmpty, note == nil {
@@ -436,8 +489,11 @@ final class ComputerTaskRunner: ObservableObject {
                 screenCaptures: captures, conversationHistory: [])
             request.plannerInstructions = ComputerPlanner.instructions
             // Settings → Brain → Planning (medium by default) for multi-step tasks; quick ones stay fast.
+            // Prompt 12K: every step plans with the strongest model (the fast voice model mis-read quizzes and
+            // chat screens); the fast lane only keeps reasoning effort low. Limits and context are logged per step.
             request.effort = lane == .slow ? BrainRole.planning.effort() : "low"
-            request.workerLane = lane == .slow ? nil : "voice"
+            request.workerLane = nil
+            LunoLog.note(LunoLog.controller, "controller", "step \(history.count + 1) request · \(request.limitsSummary(model: "strongest"))")
 
             let reply: PlannerReply
             let planStarted = ContinuousClock.now
@@ -451,6 +507,21 @@ final class ComputerTaskRunner: ObservableObject {
                 reply = try ComputerPlanner.parse(text, captures: captures.compactMap(CaptureGeometry.init), primaryHeight: primaryHeight())
                 invalidReplies = 0
                 onMark(.computerStepPlanned, "step \(history.count + 1) · \(Self.milliseconds(ContinuousClock.now - planStarted)) ms · \(providerName)")
+            } catch let timeout as StepWatchdog.TimedOut {
+                if Task.isCancelled { break loop }
+                timeouts += 1
+                let reason = "step \(history.count + 1) \(timeout.stage) took over \(Int(timeout.seconds)) s"
+                LunoLog.note(LunoLog.controller, "controller", "watchdog: \(reason)")
+                onMark(.computerStepPlanned, "watchdog · \(reason)")
+                lastFailure = reason
+                if timeouts >= 2 {
+                    outcome = .partial
+                    closing = PartialResult.line(goal: contract.goal, found: foundList, failure: reason, stuck: .stepTimedOut)
+                    stopWhy = "watchdog: \(reason), after one recovery"
+                    break loop
+                }
+                pendingStuck = .stepTimedOut
+                continue
             } catch let error as PlannerParseError {
                 invalidReplies += 1
                 if invalidReplies >= 3 { outcome = .failed; closing = "I couldn't work out the next step."; stopWhy = "3 invalid planner replies"; break loop }
@@ -626,6 +697,25 @@ final class ComputerTaskRunner: ObservableObject {
                         note = "Don't send yet. The message box must hold exactly the user's words: \u{201C}\(requestedText)\u{201D}. \(difference) Fix the box (select all, then type exactly those words), then send."
                         continue
                     }
+                    // Prompt 12K: the right chat. A heading naming someone else is never sent past; when the app
+                    // exposes no chat name at all, two holds, then the card (which names the recipient) decides.
+                    if kind == .send, let contact = MessageIntent.contact(ofGoal: goal) {
+                        let verdict = ChatHeader.verdict(contact, on: rawScreen)
+                        if case .other(let shown) = verdict, wrongChatHolds >= 3 {
+                            outcome = .failed
+                            closing = "I didn't send it: the open chat is \(shown), not \(contact), and I couldn't open \(contact)'s chat."
+                            stopWhy = "the open chat kept showing \(shown)"
+                            break loop
+                        }
+                    }
+                    if kind == .send, let contact = MessageIntent.contact(ofGoal: goal), ChatHeader.verdict(contact, on: rawScreen) != .matches,
+                       ChatHeader.verdict(contact, on: rawScreen) != .unknown || wrongChatHolds < 2 {
+                        wrongChatHolds += 1
+                        history.append(ComputerStepRecord(number: history.count + 1, action: action.name, summary: "held the message back: the open chat isn't \(contact)'s",
+                                                          succeeded: false, detail: "No chat name on screen matches \(contact)."))
+                        note = "Don't send yet: the open chat doesn't show \(contact). Search for \(contact), open that chat, check the name at the top of the chat, then put the message in its box."
+                        continue
+                    }
                     trace.asks.append(TaskTrace.Ask(question: card.question, reason: AskReason.confirmation.rawValue, allowed: true, why: "confirm card"))
                     let approved = await approve(card, goal: goal, action: action, activity: reply.activity, screen: rawScreen)
                     guard !Task.isCancelled else { break loop }
@@ -657,10 +747,30 @@ final class ComputerTaskRunner: ObservableObject {
                 }
                 let number = history.count + 1
                 status = .running(step: number, activity: reply.activity)
-                if let point = session.ghostPoint(for: action, on: screen) { cursorPoint = point }
+                if let point = session.ghostPoint(for: action, on: screen) {
+                    cursorPoint = point
+                    ClickTargetOverlay.flash(at: point, label: "\(number) · \(action.name)")
+                }
                 let acted = ContinuousClock.now
                 lastAction = action
-                var step = await session.perform(action, screenshot: false)
+                guard var step = await performWithWatchdog(action, on: session) else {
+                    if Task.isCancelled { break loop }
+                    // The action itself hung: logged, one recovery rung, then the partial result with this reason.
+                    timeouts += 1
+                    let reason = "step \(number) (\(action.name)) didn't finish in \(Int(stepWatchdogSeconds)) s"
+                    LunoLog.note(LunoLog.controller, "controller", "watchdog: \(reason)")
+                    onMark(.computerStepActed, "watchdog · \(reason)")
+                    lastFailure = reason
+                    history.append(ComputerStepRecord(number: number, action: action.name, summary: "timed out", succeeded: false, detail: reason))
+                    if timeouts >= 2 {
+                        outcome = .partial
+                        closing = PartialResult.line(goal: contract.goal, found: foundList, failure: reason, stuck: .stepTimedOut)
+                        stopWhy = "watchdog: \(reason), after one recovery"
+                        break loop
+                    }
+                    pendingStuck = .stepTimedOut
+                    continue
+                }
                 // Only the real cursor can do this: ask to borrow it for this one step.
                 if !step.result.succeeded, (step.result.detail ?? step.result.summary).contains("borrow mode"), let borrow,
                    let borrowed = await borrow(reply.activity) {
@@ -820,5 +930,29 @@ extension CaptureGeometry {
         guard capture.label.hasPrefix("screen"), let number = Int(digits) else { return nil }
         self.init(screenNumber: number, pixelSize: CGSize(width: capture.screenshotWidthInPixels, height: capture.screenshotHeightInPixels),
                   displayFrame: capture.displayFrame)
+    }
+}
+
+extension ComputerTaskRunner {
+    /// Each mark's box, mapped from global points to the capture's pixels, drawn with its id.
+    static func drawingMarks(_ marks: [ScreenElement], on captures: [CompanionScreenCapture], primaryHeight: CGFloat) -> [CompanionScreenCapture] {
+        captures.map { capture in
+            guard let geometry = CaptureGeometry(capture) else { return capture }
+            let boxes = marks.compactMap { mark -> (rect: CGRect, label: String)? in
+                guard let topLeft = geometry.pixel(forGlobalPoint: CGPoint(x: mark.frame.minX, y: mark.frame.minY), primaryHeight: primaryHeight),
+                      let bottomRight = geometry.pixel(forGlobalPoint: CGPoint(x: mark.frame.maxX, y: mark.frame.maxY), primaryHeight: primaryHeight) else { return nil }
+                return (CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y), mark.id)
+            }
+            return boxes.isEmpty ? capture : capture.marked(boxes)
+        }
+    }
+}
+
+/// The hard per-step limit (Prompt 12K).
+nonisolated enum StepWatchdog {
+    struct TimedOut: LocalizedError, Sendable {
+        let stage: String
+        let seconds: Double
+        var errorDescription: String? { "\(stage) took over \(Int(seconds)) seconds" }
     }
 }

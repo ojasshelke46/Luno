@@ -103,6 +103,11 @@ const commands = {
   async "ping"() {
     return { pong: true, version: VERSION };
   },
+  // Luno rewrote the extension folder with a newer version: load it (Prompt 12K, self-update).
+  async "extension.reload"() {
+    setTimeout(() => chrome.runtime.reload(), 200);
+    return { reloading: true, version: VERSION };
+  },
   async "tabs.list"() {
     const tabs = await chrome.tabs.query({});
     return { tabs: tabs.map(summarize) };

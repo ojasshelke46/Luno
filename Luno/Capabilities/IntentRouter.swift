@@ -227,6 +227,21 @@ nonisolated enum IntentRouter {
             return .message
         }
 
+        // 12K: "solve this quiz", "answer these questions and click the options": read, solve and click on screen.
+        if OnScreenAnswering.wants(transcript) { return .appTask }
+        // "write notes on recursion in Notes", "put this in my notes": writing into an app is doing it there.
+        let writeVerbs: Set<String> = ["write", "make", "create", "take", "add", "put", "jot", "save", "likho", "banao"]
+        if !all.isDisjoint(with: writeVerbs), let inIndex = list.lastIndex(where: { ["in", "into", "inside", "mein", "me"].contains($0) }),
+           list[(inIndex + 1)...].contains(where: { ["notes", "note", "pages", "textedit", "reminders", "reminder", "calendar"].contains($0) }) {
+            return .appTask
+        }
+        // "find the email from my landlord in Mail", "check my calendar in Calendar": a Mac app named after "in" is where to do it.
+        if let inIndex = list.lastIndex(where: { ["in", "inside", "mein"].contains($0) }), inIndex + 1 < list.count,
+           ["mail", "notes", "calendar", "reminders", "finder", "photos", "messages", "music", "contacts"].contains(list[inIndex + 1]),
+           !(list.first.map(questionStarts.contains) ?? false) {
+            return .appTask
+        }
+
         // Drawing never needs a tool lane: "mark the nitro group" is ink, not a click.
         if DrawingRequest.wantsDrawing(transcript) { return .point }
         if pointStarts.contains(where: { sentence.hasPrefix($0) }) { return .point }
@@ -370,5 +385,48 @@ nonisolated struct ConversationReferents: Equatable, Sendable {
     /// The message in a follow-up without one ("send another to him" → nil).
     static func messageText(in transcript: String) -> String? {
         WhatsAppRequest.parse(transcript.contains("whatsapp") || transcript.contains("WhatsApp") ? transcript : transcript + " on WhatsApp")?.message
+    }
+}
+
+/// "Solve this quiz", "answer the questions on screen", "do this MCQ test and click the answers"
+/// (Prompt 12K): one skill for quizzes, tests, forms and surveys on screen. Read every question and
+/// its options as text, solve with the reasoning model, click each answer and check it's selected.
+/// A final Submit needs the confirm card unless the user said to submit.
+nonisolated enum OnScreenAnswering {
+    static let things: Set<String> = ["quiz", "quizzes", "test", "mcq", "mcqs", "exam", "questions", "question", "questionnaire", "survey",
+                                      "worksheet", "assignment", "assessment", "poll", "form", "options", "answers", "sawal", "prashn", "प्रश्न", "सवाल"]
+    static let doing: Set<String> = ["solve", "answer", "attempt", "complete", "finish", "do", "take", "fill", "click", "select", "pick", "mark", "tick", "choose",
+                                     "karo", "kar", "hal", "करो", "हल"]
+    static let pointers: Set<String> = ["this", "these", "the", "screen", "here", "page", "all", "each", "every", "right", "correct", "is", "ye", "yeh", "isko", "इसे", "ये"]
+
+    static func wants(_ transcript: String) -> Bool {
+        let words = IntentRouter.words(transcript)
+        let all = Set(words)
+        guard !all.isDisjoint(with: things), !all.isDisjoint(with: doing) else { return false }
+        // "what is a quiz", "how do I make a survey": questions about the thing, not doing it.
+        if let first = words.first, ["what", "what's", "how", "why", "who", "explain", "define", "make", "create", "build", "design"].contains(first) { return false }
+        // A thing on screen ("this quiz", "the questions") or the clicking itself ("click the right answers").
+        let clicks = !all.isDisjoint(with: ["click", "select", "tick", "mark", "pick", "choose"])
+        return clicks || !all.isDisjoint(with: pointers)
+    }
+
+    /// Whether the user already said to submit at the end ("…and submit it").
+    static func saysSubmit(_ transcript: String) -> Bool {
+        let lower = " " + transcript.lowercased() + " "
+        guard [" submit", " send it", " finish it", " turn it in", " jama karo"].contains(where: lower.contains) else { return false }
+        return ![" don't submit", " dont submit", " do not submit", " before submit", " not submit", " without submit", " submit mat"].contains(where: lower.contains)
+    }
+
+    /// The goal the planner gets: the whole skill, so every quiz is handled the same way.
+    static func goal(for transcript: String) -> String {
+        let submit = saysSubmit(transcript)
+        return """
+        \(transcript.trimmingCharacters(in: .whitespacesAndNewlines))
+        How: read every question and all its options in full first (the elements, and scroll down until you've seen them all; \
+        read_screen when the text is cut off). Work out the correct answer yourself, carefully. Then for each question in order: \
+        click its correct option, check on the next screen that it is selected (filled radio or checked box), then move to the next \
+        question (scroll or press Next). \
+        \(submit ? "When all are answered, press Submit." : "Don't press the final Submit/Finish button: stop when every question is answered and say which options you chose.")
+        """
     }
 }

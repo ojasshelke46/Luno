@@ -21,6 +21,8 @@ nonisolated struct StuckDetector: Sendable {
         case modelUnsure = "the model said it doesn't know"
         case disallowedAsk = "the model asked something it may not ask"
         case failedTwice = "a step failed twice"
+        /// Prompt 12K: the hard watchdog. Nothing may wait silently for more than 30 seconds.
+        case stepTimedOut = "a step took over 30 seconds"
     }
 
     var unchangedLimit = 3

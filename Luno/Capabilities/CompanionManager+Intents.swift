@@ -141,6 +141,15 @@ extension CompanionManager {
             }
             return startComputerTask(resolved, source: source, chatID: chatID)
         case .appTask:
+            if OnScreenAnswering.wants(resolved) {
+                // The quiz is on the user's screen: their own tab (DOM first) when it's in Chrome, else the app in front.
+                let front = ComputerController.frontApplication()?.localizedName ?? "the app in front"
+                let inChrome = ["Google Chrome", "Chrome", "Chromium"].contains(front) && browserBridge.isConnected
+                let plan = inChrome ? EnginePlan(engine: .browser, appName: "Chrome", kind: .browser, onThisPage: true)
+                                    : EnginePlan(engine: .background, appName: front, kind: .operator)
+                LunoLog.note(LunoLog.router, "router", "on-screen answering · \(plan.engine.rawValue) · \(front)", detail: resolved)
+                return startComputerTask(OnScreenAnswering.goal(for: resolved), source: source, chatID: chatID, plan: plan)
+            }
             return startComputerTask(resolved, source: source, chatID: chatID)
         case .makeFile(let format):
             return startFileTask(resolved, format: format, source: source, chatID: chatID)
@@ -212,7 +221,8 @@ extension CompanionManager {
                 timer?.mark(.agentLaunched, detail: "file maker \(format.rawValue)")
                 fileCards.show(url)
                 let place = url.deletingLastPathComponent().lastPathComponent
-                let answer = "I made \(url.deletingPathExtension().lastPathComponent) as a \(format.displayName) in \(place)."
+                let pages = fileMaker.lastCheck.map { " (\($0.components(separatedBy: " · ").first ?? $0))" } ?? ""
+                let answer = "I made \(url.deletingPathExtension().lastPathComponent) as a \(format.displayName)\(pages) in \(place)."
                 speakWhenFree(answer)
                 chatStore?.recordFile(question: request, source: source, answer: answer, file: url, into: chatID)
                 updateReferents(for: chatID) { $0.lastFile = url }

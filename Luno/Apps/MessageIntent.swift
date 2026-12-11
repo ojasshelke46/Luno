@@ -94,6 +94,14 @@ nonisolated enum MessageIntent {
         return goal
     }
 
+    /// The person a built goal names: "send Rahul Sharma "hi" on WhatsApp" → "Rahul Sharma". nil for raw requests.
+    static func contact(ofGoal goal: String) -> String? {
+        guard goal.hasPrefix("send ") || goal.hasPrefix("draft "),
+              let quote = goal.firstIndex(where: { $0 == "\"" || $0 == "“" }) else { return nil }
+        let head = goal[..<quote].split(separator: " ").dropFirst().joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return head.isEmpty ? nil : head
+    }
+
     static let draftNote = "(type it into the message box and stop; never press Enter or Send)"
     static let lunoWroteNote = "(Luno wrote this message)"
 
@@ -172,5 +180,43 @@ nonisolated struct SentMessage: Equatable, Sendable {
     /// The goal for the Undo task.
     var undoGoal: String {
         "In \(app), in the chat with \(recipient), delete the last message I sent (\u{201C}\(text.prefix(60))\u{201D}) using Delete for everyone. Don't send or type anything. \(Self.undoMarker)"
+    }
+}
+
+/// Prompt 12K: before a send, the open chat must be the right person's. Any chat app: the name (or number)
+/// is read from the window title and the screen's labels, never from the message box.
+nonisolated enum ChatHeader {
+    static let boxRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
+    /// Chat lists name every other conversation; they never say which chat is open.
+    static let listRoles: Set<String> = ["AXCell", "AXRow", "AXOutlineRow"]
+
+    enum Verdict: Equatable {
+        /// The open chat is this contact's.
+        case matches
+        /// A chat heading names someone else.
+        case other(String)
+        /// The app exposes no chat name.
+        case unknown
+    }
+
+    static func shows(_ contact: String, on screen: ScreenSummary?) -> Bool { verdict(contact, on: screen) == .matches }
+
+    static func verdict(_ contact: String, on screen: ScreenSummary?) -> Verdict {
+        guard let screen else { return .unknown }
+        let headings = screen.elements.filter { $0.role == "AXHeading" && !$0.label.trimmingCharacters(in: .whitespaces).isEmpty }.map(\.label)
+        // A heading is the chat header: it decides on its own.
+        if !headings.isEmpty {
+            return headings.contains { names(contact, $0) } || names(contact, screen.windowTitle ?? "") ? .matches : .other(headings[0])
+        }
+        let candidates = [screen.windowTitle ?? ""] + screen.elements.filter { !boxRoles.contains($0.role) && !listRoles.contains($0.role) }.map(\.label)
+        return candidates.contains { names(contact, $0) } ? .matches : .unknown
+    }
+
+    private static func names(_ contact: String, _ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
+        let digits = contact.filter(\.isNumber)
+        if digits.count >= 8, text.filter(\.isNumber).hasSuffix(String(digits.suffix(10))) { return true }
+        // "Rahul Sharma" on screen for "Rahul"; "राहुल" for "Rahul".
+        return ContactMatcher.score(contact, String(text.prefix(60))) >= 0.75
     }
 }

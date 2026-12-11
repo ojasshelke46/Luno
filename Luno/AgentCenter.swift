@@ -553,8 +553,15 @@ final class AgentCenter: ObservableObject {
                 let rendered = try await AgentPDFRenderer.render(html: html, readAccess: base, to: pdf, onePage: arguments["one_page"] as? Bool ?? false)
                 let relative = String(pdf.path.dropFirst(base.path.count + 1))
                 let fit = rendered.scaledToFit ? " The content was scaled down to fit; if it is too small to read, shorten the HTML and render again." : ""
+                // Prompt 12K: the agent hears whether the PDF is as long as the request asked (a "report" came back as one page).
+                let target = LengthTarget.parse(job(jobID)?.task ?? "")
+                let onePage = arguments["one_page"] as? Bool ?? false
+                let short = !onePage && rendered.pageCount < target.minimumPages
+                    ? " That is shorter than the request needs (\(target.reason): at least \(target.minimumPages) pages). Expand the HTML with more real substance (full paragraphs per section, tables where they help) and call render_pdf again."
+                    : ""
+                LunoLog.note(LunoLog.tools, "tools", "render_pdf · \(rendered.pageCount) pages · target \(target.minimumPages)–\(target.maximumPages) (\(target.reason))\(short.isEmpty ? "" : " · asked the agent to expand")")
                 server.respond(to: requestID, result: ["contentItems": [["type": "inputText",
-                    "text": "Wrote \(relative): \(rendered.pageCount) A4 page\(rendered.pageCount == 1 ? "" : "s").\(fit)"]], "success": true])
+                    "text": "Wrote \(relative): \(rendered.pageCount) A4 page\(rendered.pageCount == 1 ? "" : "s").\(fit)\(short)"]], "success": true])
             } catch {
                 server.respond(to: requestID, result: ["contentItems": [["type": "inputText", "text": "render_pdf failed: \(error.localizedDescription)"]],
                                                        "success": false])

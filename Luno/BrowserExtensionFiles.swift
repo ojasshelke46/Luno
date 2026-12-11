@@ -6,7 +6,7 @@ enum BrowserExtensionFiles {
   "manifest_version": 3,
   "name": "Luno",
   "description": "Lets Luno's agents work in background tabs: open pages, read, click and type without touching your tab. Passwords are always left to you.",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8CNj9XZUHRSrbmDOABXuCg1hkPwPzBlrTlkMRDW96C1CTr8wSDj4tldKC5i217BZcjYCNIcmrIG7V2e6U+u+llIgk7fmQeBwU4cZkMyVLXkCMMbmwYKqGNe7/MBpqzfYB3LLTJuWVqXlB3EuUCAxXiaed5HyHTg6wa3KR7OKg8IkOo5vrRaM6Z+hHo5ADO2uWms/+RjtwnA8Suoq5QZtbnnZDlq+IUqBbUxAkg5WlUlHQ3OrHcmHjbB4SUu1TRe1mgIFAG0hUo7Lzb+pIkEzaNLKJp2o6qeAt9TNRpI38hjjzkAeWEXd3bJF0yC/vWIEigtGjFE5d9Pa4ealvtS0sQIDAQAB",
   "minimum_chrome_version": "116",
   "permissions": [
@@ -132,6 +132,11 @@ const commands = {
   // The app's real liveness check (2 s timeout on its side).
   async "ping"() {
     return { pong: true, version: VERSION };
+  },
+  // Luno rewrote the extension folder with a newer version: load it (Prompt 12K, self-update).
+  async "extension.reload"() {
+    setTimeout(() => chrome.runtime.reload(), 200);
+    return { reloading: true, version: VERSION };
   },
   async "tabs.list"() {
     const tabs = await chrome.tabs.query({});

@@ -39,3 +39,9 @@ log stream --level debug --predicate 'subsystem == "in.luno.app"'
 | Bug | File |
 |-----|------|
 | Agents stop and ask ("I don't know what to do"), check one site, tell the user to paste, and forget what "it" is | [12J_agent_stuck_and_memory.md](12J_agent_stuck_and_memory.md) |
+
+## Prompt 12K
+
+| Bug | File |
+|-----|------|
+| WhatsApp send stuck, quiz not solved, a 1-page "PDF", Luno stuck on simple tasks | [12K_brain_regression.md](12K_brain_regression.md) |

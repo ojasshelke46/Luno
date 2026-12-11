@@ -75,6 +75,20 @@ nonisolated struct MessageSlots: Equatable, Sendable {
     static let verbs: Set<String> = ["send", "message", "msg", "text", "ping", "tell", "write", "drop", "dm", "whatsapp", "imessage", "telegram",
                                      "draft", "type", "prepare", "compose"]
     static let connectors: Set<String> = ["a", "an", "the", "to", "on", "via", "through", "using", "in", "with", "over", "from", "my", "me", "for"]
+    /// Words that route a request ("on WhatsApp", "via Slack"), dropped only at the start of a message.
+    static let routingWords: Set<String> = ["to", "on", "via", "through", "using", "over", "pe", "par"]
+
+    /// The message as said: routing words and asking verbs come off the front, and every word after
+    /// that is kept ("the build is green", "reaching in 10 mins").
+    static func messageWords(_ words: [String]) -> [String] {
+        var index = 0
+        while index < words.count {
+            let lowered = words[index].lowercased()
+            guard routingWords.contains(lowered) || verbs.contains(lowered) || lowered == "message" || lowered == "msg" else { break }
+            index += 1
+        }
+        return Array(words[index...])
+    }
     static let hindiTrailingVerbs = ["message karo", "message kar do", "msg karo", "send karo", "send kar do", "bhej do", "bhejo", "bhejna", "bhej",
                                      "bol do", "bolo", "bata do", "batao", "likh do", "likho", "kar do", "karo", "भेज दो", "भेजो", "बोलो", "बता दो", "बताओ", "करो"]
     static let markers = [" saying ", " that says ", " which says ", " telling them ", " telling ", " to say ", " that ", " ki ", " कि ", ": ", ", ", " - ", " — "]
@@ -132,7 +146,14 @@ nonisolated struct MessageSlots: Equatable, Sendable {
         // Naming an app isn't enough ("what is WhatsApp", "check my email", "explain this Telegram
         // screenshot"): the sentence must also ask to send something.
         let sendWords: Set<String> = verbs.union(["bhejo", "bhej", "bhejna", "भेजो", "भेज", "karo", "करो", "bolo", "बोलो", "batao", "बताओ", "likho", "reply"])
-        let asksSomethingElse = content.first.map(Self.notSendingLeads.contains) ?? false
+        // "tell me what's in my mail", "show me today's messages": addressed to Luno, never a message to send.
+        // Only the instruction counts, never the message after "saying …" ("message Rahul saying tell me when you reach").
+        let instructionEnd = markers.compactMap { sentence.range(of: $0, options: .caseInsensitive)?.lowerBound }.min() ?? sentence.endIndex
+        let instructionWords = IntentRouter.words(String(sentence[..<instructionEnd]))
+        let addressedToLuno = zip(instructionWords, instructionWords.dropFirst()).contains { verb, object in
+            ["tell", "show", "give", "read", "batao", "bata", "dikhao"].contains(verb.lowercased()) && ["me", "us", "mujhe", "hume", "humein", "मुझे"].contains(object.lowercased())
+        }
+        let asksSomethingElse = (content.first.map(Self.notSendingLeads.contains) ?? false) || addressedToLuno
         let firstIsSendOrTell = content.first.map { ["tell", "send"].contains($0) } ?? false
         // "draft a message to Rahul…", "type a reply to Mom…", "write Priya a WhatsApp…" (12I: drafts are message requests too).
         let draftFirst = content.first.map(MessageIntent.draftVerbs.contains) ?? false
@@ -171,7 +192,7 @@ nonisolated struct MessageSlots: Equatable, Sendable {
             var rest = String(head[hindi.upperBound...])
             if slots.text == nil {
                 rest = stripHindiVerbs(rest)
-                let remaining = rest.split(separator: " ").filter { !connectors.contains($0.lowercased()) && !verbs.contains($0.lowercased()) && $0 != "message" }
+                let remaining = messageWords(rest.split(separator: " ").map(String.init))
                 if !remaining.isEmpty { slots.text = remaining.joined(separator: " ") }
             }
         } else {
@@ -194,13 +215,13 @@ nonisolated struct MessageSlots: Equatable, Sendable {
                 if let article = rest.firstIndex(where: { ["a", "an"].contains($0.lowercased()) }), article > 0,
                    rest.dropFirst(article + 1).first.map({ ["message", "msg", "text", "note", "whatsapp", "imessage"].contains($0.lowercased()) }) == true {
                     slots.contact = cleanName(rest[..<article].joined(separator: " "))
-                    let after = rest.dropFirst(article + 2).filter { !connectors.contains($0.lowercased()) }
+                    let after = messageWords(Array(rest.dropFirst(article + 2)))
                     if slots.text == nil, !after.isEmpty { slots.text = after.joined(separator: " ") }
                 } else if !rest.isEmpty {
                     let (name, remainder) = splitName(rest, knownNames: knownNames, wholeIsName: slots.text != nil)
                     // "send good morning on WhatsApp": after "send", words that aren't a name are the message.
                     let firstIsName = looksLikeName(rest[0]) || !ContactMatcher.rank(rest[0], in: knownNames).isEmpty
-                        || rest[0].unicodeScalars.contains { (0x0900...0x097F).contains($0.value) }
+                        || rest[0].unicodeScalars.contains(where: ContactMatcher.isIndic)
                     if slots.text == nil, tokens.first?.lowercased() == "send", !firstIsName {
                         slots.text = rest.joined(separator: " ")
                     } else {
@@ -235,6 +256,35 @@ nonisolated struct MessageSlots: Equatable, Sendable {
         return slots
     }
 
+    /// What a reply to "What should I say to …?" is (Prompt 12K). On 10 Dec the user restated the
+    /// whole request ("can you message Parth saying when are you coming?") and Luno typed that
+    /// sentence as the message; the next press ("tell me today's mail") was taken as an answer too.
+    enum TextAnswer: Equatable {
+        /// The message, word for word.
+        case words(String)
+        /// The request again, with the words in it: use its text (and its contact or app if named).
+        case restated(MessageSlots)
+        /// Something for Luno, not the message: route it normally.
+        case newRequest
+        /// "Never mind", "cancel": drop the message.
+        case cancel
+    }
+
+    static let cancelReplies: Set<String> = ["never mind", "nevermind", "cancel", "cancel it", "leave it", "forget it", "don't send", "dont send",
+                                             "don't send it", "rehne do", "rehne de", "chhodo", "chodo", "mat bhejo", "no", "nothing"]
+
+    static func textAnswer(_ reply: String, knownNames: [String]) -> TextAnswer {
+        let trimmed = reply.trimmingCharacters(in: CharacterSet(charactersIn: " .!\"'“”"))
+        if cancelReplies.contains(trimmed.lowercased()) { return .cancel }
+        if let restated = parse(trimmed, knownNames: knownNames), restated.text != nil { return .restated(restated) }
+        // "tell me today's mail", "and show me…": addressed to Luno. Message words never start that way.
+        var words = IntentRouter.words(trimmed)
+        while let first = words.first, ["and", "also", "ok", "okay", "acha", "accha", "haan", "so", "now"].contains(first) { words.removeFirst() }
+        if words.count >= 2, ["tell", "show", "give", "read", "batao", "bata", "dikhao"].contains(words[0]),
+           ["me", "us", "mujhe", "hume", "humein", "मुझे"].contains(words[1]) { return .newRequest }
+        return .words(trimmed)
+    }
+
     /// The answer to "Who should I send it to?": the whole name ("Ravi Kishan Paliwal on WhatsApp"
     /// lost "Paliwal" on 1 Dec when it was parsed as a new message), plus an app if one is named.
     static func recipientAnswer(_ reply: String) -> (contact: String?, service: Service?) {
@@ -253,21 +303,27 @@ nonisolated struct MessageSlots: Equatable, Sendable {
     }
 
     /// The contact's words from the front of `tokens`: a known name if one fits (longest first), else one word.
+    /// Connectors go only around the name: in the message after it they are the user's words
+    /// ("reaching in 10 mins" lost "in" when every connector was dropped).
     static func splitName(_ tokens: [String], knownNames: [String], wholeIsName: Bool) -> (String?, [String]) {
-        let cleaned = tokens.filter { !connectors.contains($0.lowercased()) || $0 == tokens.first }
+        if wholeIsName {
+            let named = tokens.filter { !connectors.contains($0.lowercased()) }
+            if !named.isEmpty, named.count <= 4 { return (cleanName(named.joined(separator: " ")), []) }
+        }
+        let cleaned = Array(tokens.drop { connectors.contains($0.lowercased()) })
         guard !cleaned.isEmpty else { return (nil, []) }
-        if wholeIsName, cleaned.count <= 4 { return (cleanName(cleaned.joined(separator: " ")), []) }
+        func message(after length: Int) -> [String] { messageWords(Array(cleaned[length...])) }
         for length in stride(from: min(3, cleaned.count), through: 2, by: -1) {
             let candidate = cleaned[..<length].joined(separator: " ")
             if ContactMatcher.rank(candidate, in: knownNames).first.map({ ContactMatcher.score(candidate, $0.name) >= 0.85 }) == true {
-                return (cleanName(candidate), Array(cleaned[length...]))
+                return (cleanName(candidate), message(after: length))
             }
             // Two capitalised words: a first and last name ("Aman Sharma").
             if length == 2, looksLikeName(cleaned[0]), looksLikeName(cleaned[1]), cleaned.count > 2 {
-                return (cleanName(candidate), Array(cleaned[2...]))
+                return (cleanName(candidate), message(after: 2))
             }
         }
-        return (cleanName(cleaned[0]), Array(cleaned.dropFirst()))
+        return (cleanName(cleaned[0]), message(after: 1))
     }
 
     /// A capitalised word that isn't "I", "I'll" or similar.

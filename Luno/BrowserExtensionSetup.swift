@@ -51,6 +51,20 @@ final class BrowserExtensionSetup: ObservableObject {
         isHostRegistered = json["path"] as? String == executablePath
     }
 
+    /// The unpacked copy, rewritten with this build's files, only when the user installed it before.
+    func refreshInstalledExtension() -> Bool {
+        guard FileManager.default.fileExists(atPath: extensionFolder.appendingPathComponent("manifest.json").path) else { return false }
+        do {
+            for file in BrowserExtensionFiles.all {
+                try file.contents.write(to: extensionFolder.appendingPathComponent(file.name), atomically: true, encoding: .utf8)
+            }
+            return true
+        } catch {
+            LunoLog.note(LunoLog.browser, "browser", "couldn't update the extension files: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     /// Writes the extension and host manifests. Chrome is always set up;
     /// other Chromium browsers only when they're installed.
     func install() throws {

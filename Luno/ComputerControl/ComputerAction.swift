@@ -145,7 +145,10 @@ nonisolated struct ScreenElement: Equatable, Sendable {
     var line: String {
         var parts = ["\(id) \(roleName)"]
         if !label.isEmpty { parts.append("\u{201C}\(label)\u{201D}") }
-        if isSecure { parts.append("(password field)") } else if let value, !value.isEmpty, value != label { parts.append("= \u{201C}\(value)\u{201D}") }
+        // Prompt 12K: an option's state in words, so a quiz answer can be checked ("= 1" was easy to misread).
+        if ["AXRadioButton", "AXCheckBox", "AXSwitch", "AXToggle", "AXMenuItemRadio"].contains(role), let value, ["0", "1", "2"].contains(value) {
+            parts.append(value == "1" ? "[selected]" : value == "2" ? "[partly selected]" : "[not selected]")
+        } else if isSecure { parts.append("(password field)") } else if let value, !value.isEmpty, value != label { parts.append("= \u{201C}\(value)\u{201D}") }
         if !isEnabled { parts.append("[disabled]") }
         if isFocused { parts.append("[focused]") }
         parts.append("@ \(Int(frame.midX)),\(Int(frame.midY)) \(Int(frame.width))x\(Int(frame.height))")

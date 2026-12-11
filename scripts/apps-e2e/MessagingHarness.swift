@@ -3,7 +3,7 @@
 //  Prompt 12G part 3: 20 message requests (WhatsApp, Telegram, iMessage;
 //  English, Hinglish, Devanagari) through the real CompanionManager router.
 //  Each must pick the right native app, contact and text; missing pieces are
-//  asked for one at a time; "Which Rahul?" appears when two fit; app names
+//  asked for one at a time; two Rahuls go on with the best match (named on the card); app names
 //  open the app and are never searched for. Installed apps and contacts are
 //  a fixed test list; nothing is sent and no app is opened.
 //
@@ -97,18 +97,13 @@ struct MessagingHarness {
         check(right == 20, "\(right)/20 message requests chose the right native app, contact and text (missing pieces asked one at a time)")
         check(!toolLanes.contains(.browserTask), "none of them went to a browser search")
 
-        // Two people called Rahul: the picker, answered by voice.
+        // Two people called Rahul (Prompt 12K): no question; the best match goes on, and the confirm card names it.
         contacts.append("Rahul Verma")
         plans.removeAll()
         _ = manager.routeIntent("WhatsApp Rahul see you at the station", source: .voice)
-        let deadline = ContinuousClock.now + .seconds(3)
-        while manager.computerTasks.pendingPicker == nil && ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-        let picker = manager.computerTasks.pendingPicker
-        check(picker?.question == "Which Rahul?" && Set(picker?.options ?? []) == ["Rahul Sharma", "Rahul Verma"], "two Rahuls: \"Which Rahul?\" with both (\(picker?.options ?? []))")
-        let second = picker?.options.firstIndex(of: "Rahul Verma") == 1 ? "the second one" : "the first one"
-        _ = manager.computerTasks.answer(second)
-        try? await Task.sleep(for: .milliseconds(100))
-        check(plans.first?.0.contact == "Rahul Verma" && plans.first?.1.appName == "WhatsApp", "\"\(second)\" picked Rahul Verma and the message went on")
+        try? await Task.sleep(for: .milliseconds(150))
+        check(manager.computerTasks.pendingPicker == nil && ["Rahul Sharma", "Rahul Verma"].contains(plans.first?.0.contact ?? "") && plans.first?.1.appName == "WhatsApp",
+              "two Rahuls: no picker; the best match (\(plans.first?.0.contact ?? "none")) went on to the confirm card")
 
         // App names open the app; they are never searched for.
         opened.removeAll(); toolLanes.removeAll()

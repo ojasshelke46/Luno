@@ -1045,6 +1045,32 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - Four browser harnesses looked for Chrome for Testing `chromium-1243` only and skipped every run; they now use the newest build installed.
   - The agent-loop harness had not compiled since the three-task scheduler (5938d68). It is updated, including two cases written before the draft rule.
 
+### Prompt 12K: brain rescue (2026-12-11)
+
+- **Root causes** are in [bugs/12K_brain_regression.md](bugs/12K_brain_regression.md). It was not a regression: the Luno that failed was started before any 12J change. The failures came from these classes:
+  - a restated request taken as the message;
+  - Gujarati names scoring 0;
+  - presses swallowed by a waiting task;
+  - "tell me…" parsed as a message;
+  - quiz and Notes requests sent to the voice lane;
+  - tasks running on the fast voice model with a 1,536-token cap;
+  - a PDF writer that asked for "3 to 6 short sections" and sliced lines across pages;
+  - clicks that were never checked.
+- **Fixes:**
+  - **Replies and routing.** Replies are classified (`MessageSlots.textAnswer`, `WaitingReply`), Indic scripts are normalised, and the best contact match is used. On-screen question answering and writing into a named app are both app tasks.
+  - **Model.** Tasks use the strongest model, and every step logs its limits.
+  - **Clicks.** Clicks on checkable controls are verified, with a method ladder. Set-of-marks covers apps that expose few controls. A debug toggle shows click targets.
+  - **Messaging.** Only a chat heading names the open chat, the message keeps all its words, and there is a generic chat recipe.
+  - **Long documents.** Length targets, sectioned writing, real page breaks and a PDFKit check. Rewrites ask for the measured shortfall.
+  - **Watchdog.** 30 s per step, then the recovery ladder, then a partial result with the reason. Stop ends a hung step at once.
+  - **Browser extension.** It updates itself (1.5.0).
+- **Eval** (`scripts/test-brain-rescue.sh`, [evals/12K.md](evals/12K.md)): 105/105, all 10 smoke tasks, 0 frozen.
+  - Clicks and quizzes run on real AppKit controls in a child process.
+  - Messaging runs through the real router, runner and safety code in a chat simulator.
+  - Documents go through FileMaker, WebKit and PDFKit.
+  - Smoke tasks 5–8 and 10 check routing and plans only. The harness never changes system settings or reads real mail.
+- **Checks:** 292 unit tests (`scripts/test-unit-direct.sh`, no app host), messaging, message safety, brain eval 60/60, secrets, hardcoded names.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.
@@ -1065,8 +1091,10 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 
 ## Blockers / open questions
 
-- **Browser engine on Chrome for Testing 1255:** `scripts/test-browser-engine.sh` now really runs (it used to skip). It fails 16 checks because `agent.open` times out in a headless 1255 profile. The previous commit fails the same way (19), so this predates 12J. It needs a look at what changed in that Chrome build.
-- **12J in the real app:** try "show me the cheapest PS5 I can buy online", "compare the PS5 everywhere", "write a prompt for a logo and paste it in the Claude chat", and then "paste it" on the next press. Check the notch plan lines and Settings → Computer Control → Task details.
+- **Browser engine on Chrome for Testing 1255:** the 16 failures don't reproduce. `scripts/test-browser-engine.sh` passed 3 times on 12K and also passes on the 12J commit, so they were environmental.
+- **12J and 12K in the real app:** relaunch Luno from Xcode. Then try the PS5 compare, "draft a prompt … and paste it in the Claude chat", "paste it", "solve this quiz", a WhatsApp message (stop at the card) and "make a 5 page PDF report on …". Reload the extension once to get 1.5.0; later versions reload themselves.
+- **Not re-run for 12K:** agent loop, planner, AgentEval, scheduler, agents, background, browser engine and the Xcode build-for-testing. Screen Recording isn't granted to the terminal here, so OCR set-of-marks and live screenshots weren't exercised end to end.
+- **PDF text layer:** a line next to a page break is also in the neighbouring page's hidden (clipped) text, so search or copy can find it twice. Readers see each line once.
 
 - **Composio account:** needed for app connections (sign-up steps in [backend-setup.md](backend-setup.md#4b-composio-app-connections-for-agents)). Not created: Luno asks before creating cloud accounts.
 - **Long app jobs:** the `luno_apps` MCP server carries the user's Supabase access token, which expires after about an hour. A job that runs longer loses app access. Routines are short, but a refresh path is needed for long jobs.

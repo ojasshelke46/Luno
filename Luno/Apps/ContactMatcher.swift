@@ -39,10 +39,23 @@ nonisolated enum ContactMatcher {
     private static let virama: UInt32 = 0x94D
     private static let nukta: UInt32 = 0x93C
 
-    /// Devanagari to plain Latin letters, with the inherent "a" dropped at a word's end ("राहुल" → "rahul").
+    /// True for a letter of any Indic script Luno transliterates (Devanagari through Malayalam).
+    static func isIndic(_ scalar: Unicode.Scalar) -> Bool { (0x0900...0x0D7F).contains(scalar.value) }
+
+    /// Gujarati, Bengali, Gurmukhi, Odia, Tamil, Telugu, Kannada and Malayalam
+    /// follow Devanagari's layout block by block (ISCII order), so a letter's
+    /// offset in its block is the same letter in Devanagari: "પાર્થ" → "पार्थ".
+    /// Speech-to-text writes names in whichever script it heard (12K: "Parth"
+    /// came back in Gujarati and matched nobody).
+    static func devanagari(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        guard (0x0980...0x0D7F).contains(scalar.value) else { return scalar }
+        return Unicode.Scalar(0x0900 + (scalar.value & 0x7F)) ?? scalar
+    }
+
+    /// Any Indic script to plain Latin letters, with the inherent "a" dropped at a word's end ("राहुल" → "rahul").
     static func latin(_ text: String) -> String {
         // Nukta forms (क़, ज़, ड़…) as single scalars where Unicode has them.
-        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars).filter { $0.value != nukta }
+        let scalars = Array(text.precomposedStringWithCanonicalMapping.unicodeScalars).map(devanagari).filter { $0.value != nukta }
         var out = ""
         var index = 0
         while index < scalars.count {

@@ -57,8 +57,9 @@ struct BedrockClaudeProvider: WorkerBrainProvider {
         }
         content.append(["type": "text", "text": request.question])
         messages.append(["role": "user", "content": content])
-        var body: [String: Any] = ["system": request.instructions, "messages": messages, "max_tokens": 1536, "effort": request.effort]
+        var body: [String: Any] = ["system": request.instructions, "messages": messages, "max_tokens": request.maxOutputTokens, "effort": request.effort]
         if let lane = request.workerLane { body["lane"] = lane }
+        LunoLog.note(LunoLog.lane, "lane", "bedrock turn · \(request.limitsSummary(model: request.workerLane == "voice" ? "voice lane" : "strongest (BEDROCK_MODEL)"))")
         return body
     }
 
@@ -95,7 +96,7 @@ struct GeminiProvider: WorkerBrainProvider {
         parts.append(["text": request.question])
         contents.append(["role": "user", "parts": parts])
         return ["systemInstruction": ["parts": [["text": request.instructions]]], "contents": contents,
-                "generationConfig": ["maxOutputTokens": 1536, "thinkingConfig": ["thinkingLevel": "LOW"]]]
+                "generationConfig": ["maxOutputTokens": request.maxOutputTokens, "thinkingConfig": ["thinkingLevel": request.wantsStrongestModel ? "MEDIUM" : "LOW"]]]
     }
 
     func decode(_ event: [String: Any]) throws -> (text: String, finished: Bool) {

@@ -121,11 +121,39 @@ actor ComputerController {
         summary.url = pageURL
         // The whole draft in the focused field (never a password), for confirm cards.
         if let focused, !Self.isSecure(focused), let text = Self.string(focused, "AXValue") { summary.focusedText = String(text.prefix(4000)) }
-        if includeText, let windowFrame {
-            summary.recognizedText = (try? await Self.recognizeText(inWindowOf: app.processIdentifier, frame: windowFrame, onScreenOnly: !isBackground)) ?? []
+        // Prompt 12K: set-of-marks. When Accessibility names few controls (canvas apps, unlabelled web
+        // pages), the text Vision reads becomes clickable marks m1, m2… drawn on the screenshot.
+        let actionable = collected.filter { Self.actionableRoles.contains($0.1.role) }.count
+        let wantsMarks = actionable < Self.marksBelowActionable
+        markFrames = [:]
+        if (includeText || wantsMarks), let windowFrame {
+            let lines = (try? await Self.recognizeTextLines(inWindowOf: app.processIdentifier, frame: windowFrame, onScreenOnly: !isBackground)) ?? []
+            if includeText { summary.recognizedText = lines.map(\.text) }
+            if wantsMarks {
+                let marks = Self.marks(from: lines)
+                markFrames = Dictionary(uniqueKeysWithValues: marks.map { ($0.id, $0.frame) })
+                summary.elements += marks
+                LunoLog.note(LunoLog.controller, "controller", "set-of-marks · \(actionable) actionable elements · \(marks.count) text marks")
+            }
         }
         lastSummary = summary
         return summary
+    }
+
+    /// Frames of the text marks (m1…) from the last read, in global coordinates.
+    private(set) var markFrames: [String: CGRect] = [:]
+    static let marksBelowActionable = 6
+    static let actionableRoles: Set<String> = ["AXButton", "AXPopUpButton", "AXMenuButton", "AXCheckBox", "AXRadioButton", "AXTextField",
+                                               "AXSearchField", "AXTextArea", "AXComboBox", "AXLink", "AXTab", "AXSwitch", "AXToggle", "AXCell", "AXRow"]
+
+    /// Recognized lines as mark elements, top to bottom (at most 80).
+    nonisolated static func marks(from lines: [(text: String, frame: CGRect)]) -> [ScreenElement] {
+        lines.filter { $0.frame.width > 2 && $0.frame.height > 2 }
+            .sorted { abs($0.frame.minY - $1.frame.minY) > 6 ? $0.frame.minY < $1.frame.minY : $0.frame.minX < $1.frame.minX }
+            .prefix(80).enumerated().map { index, line in
+                ScreenElement(id: "m\(index + 1)", role: "AXMark", label: String(line.text.prefix(120)), value: nil, frame: line.frame,
+                              isEnabled: true, isFocused: false, isSecure: false, actions: ["click"])
+            }
     }
 
     private static let interestingRoles: Set<String> = [
@@ -237,8 +265,31 @@ actor ComputerController {
         }
         switch action {
         case .click(let target):
+            if case .element(let id) = target, let mark = markFrames[id] {
+                Self.postClick(at: CGPoint(x: mark.midX, y: mark.midY), button: .left, count: 1)
+                return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .events)
+            }
             if case .element(let id) = target {
                 let element = try element(id)
+                // Prompt 12K: options, checkboxes and tabs are checked after the click, with the next method when unchanged.
+                if GroundedClick.isChecked(role: Self.string(element, "AXRole")) {
+                    let point = try await point(for: target)
+                    let name = label(of: id)
+                    if let done = try await GroundedClick.click(element, label: name, methods: [
+                        (.accessibility, { Self.press(element) }),
+                        (.click, { Self.postClick(at: point, button: .left, count: 1); return true }),
+                        (.keyboard, {
+                            AXUIElementSetAttributeValue(element, "AXFocused" as CFString, kCFBooleanTrue)
+                            Self.postKey(try KeyCombo.parse("space"))
+                            return true
+                        }),
+                    ]) {
+                        return ComputerActionResult(succeeded: true, summary: "clicked \(name) (checked: it changed)",
+                                                    route: done.method == .accessibility ? .accessibility : .events)
+                    }
+                    return .failed("clicked \(name) but it didn't change",
+                                   "Accessibility, a real click and the keyboard all left it as it was. Scroll it into view, or pick its label or another element.")
+                }
                 if Self.press(element) {
                     return ComputerActionResult(succeeded: true, summary: "clicked \(label(of: id))", route: .accessibility)
                 }
@@ -323,6 +374,7 @@ actor ComputerController {
     func point(for target: ActionTarget) async throws -> CGPoint {
         switch target {
         case .element(let id):
+            if let mark = markFrames[id] { return CGPoint(x: mark.midX, y: mark.midY) }
             guard let frame = Self.frame(try element(id)) else { throw Failure.unknownElement(id) }
             return CGPoint(x: frame.midX, y: frame.midY)
         case .point(let point, let label?):
@@ -543,6 +595,11 @@ actor ComputerController {
     /// Text in the given app's window (ScreenCaptureKit, then Vision), with
     /// credential-looking text redacted.
     static func recognizeText(inWindowOf processID: pid_t, frame: CGRect, onScreenOnly: Bool = true) async throws -> [String] {
+        try await recognizeTextLines(inWindowOf: processID, frame: frame, onScreenOnly: onScreenOnly).map(\.text)
+    }
+
+    /// Each recognized line with its frame in global coordinates (top-left origin), for set-of-marks.
+    static func recognizeTextLines(inWindowOf processID: pid_t, frame: CGRect, onScreenOnly: Bool = true) async throws -> [(text: String, frame: CGRect)] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenOnly)
         guard let window = content.windows.first(where: {
             $0.owningApplication?.processID == processID && $0.windowLayer == 0 && abs($0.frame.minX - frame.minX) < 4 && abs($0.frame.width - frame.width) < 4
@@ -559,8 +616,16 @@ actor ComputerController {
         request.usesLanguageCorrection = true
         request.automaticallyDetectsLanguage = true
         try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            .map(SensitiveText.redacted)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        let windowFrame = window.frame
+        return (request.results ?? []).compactMap { observation -> (text: String, frame: CGRect)? in
+            guard let text = observation.topCandidates(1).first?.string else { return nil }
+            let redacted = SensitiveText.redacted(text)
+            guard !redacted.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+            // Vision's box is normalized with its origin bottom left.
+            let box = observation.boundingBox
+            let global = CGRect(x: windowFrame.minX + box.minX * windowFrame.width, y: windowFrame.minY + (1 - box.maxY) * windowFrame.height,
+                                width: box.width * windowFrame.width, height: box.height * windowFrame.height)
+            return (redacted, global)
+        }
     }
 }

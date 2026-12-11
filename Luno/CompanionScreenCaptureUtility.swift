@@ -21,6 +21,14 @@ struct CompanionScreenCapture {
     let displayFrame: CGRect
     let screenshotWidthInPixels: Int
     let screenshotHeightInPixels: Int
+
+    /// The same capture with set-of-marks boxes drawn on it (Prompt 12K).
+    func marked(_ marks: [(rect: CGRect, label: String)]) -> CompanionScreenCapture {
+        guard let image = protectedImage.marked(marks) else { return self }
+        return CompanionScreenCapture(protectedImage: image, label: label, isCursorScreen: isCursorScreen, displayWidthInPoints: displayWidthInPoints,
+                                      displayHeightInPoints: displayHeightInPoints, displayFrame: displayFrame,
+                                      screenshotWidthInPixels: screenshotWidthInPixels, screenshotHeightInPixels: screenshotHeightInPixels)
+    }
 }
 
 @MainActor

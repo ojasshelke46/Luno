@@ -165,7 +165,8 @@ nonisolated enum ComputerPlanner {
     "check" says whether the PREVIOUS action worked, judged from the new screenshot ("first" on step 1).
     Actions:
     {"type":"click"|"double_click"|"right_click","element":"e12"}  (preferred)
-    {"type":"click","x":640,"y":388,"screen":1,"label":"Send"}  (pixels in that screenshot; only when no element fits)
+    {"type":"click","element":"m7"}  (a text mark: m-ids are words read from the screenshot, drawn there as numbered red boxes; use one when no e-element fits)
+    {"type":"click","x":640,"y":388,"screen":1,"label":"Send"}  (pixels in that screenshot; only when no element or mark fits)
     {"type":"type_text","text":"…","element":"e4"}  (element optional: types where the focus is)
     {"type":"set_value","element":"e4","text":"…"}
     {"type":"key","combo":"cmd+f"}  (enter, escape, tab, cmd+shift+s, …)
@@ -192,6 +193,9 @@ nonisolated enum ComputerPlanner {
     - When an approach fails, change approach: read the page or window text instead of the screenshot, scroll or expand sections, use the \
     site's search box or a URL with the query (…/search?q=…) instead of filters and menus, go back, or try another site. Never repeat an \
     action that just failed or didn't change anything.
+    - Something you need isn't on screen (an option below the fold, the Send button, the next question): scroll, or scroll_to its element, \
+    and look again. Never click coordinates for something you can't see.
+    - Every click is checked: a "didn't change" failure means pick a different element for it (its label, the circle beside it) or scroll it into view.
     - If you can't finish, finish anyway with the best partial result: done with what you found and what failed. Never say you don't know what to do.
     - Asked to write something whose words aren't given (a summary, a reply, a note), write it yourself from the screen, the selection and the \
     conversation; if there's nothing to go on, write a short sensible version with [placeholders] for the specifics. Never ask the user for the content.

@@ -451,6 +451,8 @@ final class TaskScheduler: ObservableObject {
     func stopAll() {
         LunoLog.note(LunoLog.tasks, "tasks", "stop everything (\(tasks.count) tasks)")
         for item in tasks { stop(item.id) }
+        // A contact picker belongs to no task: it would keep every later press waiting.
+        if externalPicker != nil { choose(nil) }
     }
 
     /// "stop the WhatsApp task": the task whose app, helper or goal matches.
@@ -545,14 +547,23 @@ final class TaskScheduler: ObservableObject {
     @discardableResult
     func answer(_ text: String) -> Bool {
         if let external = externalPicker {
-            choose(PickerCard.match(text, in: external.card.options))
-            return true
+            let match = PickerCard.match(text, in: external.card.options)
+            choose(match)
+            // "Which Rahul?" answered with a new request: the picker closes and the request still runs.
+            return match != nil || !WaitingReply.isNewRequest(text, confirming: false)
         }
         if borrowCard != nil, pendingCard == borrowCard {
             resolveBorrow(ComputerTaskRunner.isYes(text))
             return true
         }
-        return runners.values.first(where: \.isWaitingForUser)?.answer(text) ?? false
+        guard let waiting = runners.values.first(where: \.isWaitingForUser) else { return false }
+        // 12K: "tell me today's mail" said while a WhatsApp task waited became that task's answer, and
+        // the mail question was never asked. A plain new request goes to the router; the task keeps waiting.
+        if WaitingReply.isNewRequest(text, confirming: waiting.pendingCard != nil) {
+            LunoLog.note(LunoLog.tasks, "tasks", "a new request while a task waits: not taken as its answer", detail: text)
+            return false
+        }
+        return waiting.answer(text)
     }
 
     private func refreshAggregates() {
@@ -587,5 +598,28 @@ final class TaskScheduler: ObservableObject {
             let hidden = surface.isHidden
             if hidden != item.isHidden { update(item.id) { $0.isHidden = hidden } }
         }
+    }
+}
+
+/// Whether a reply said while a task waits is an answer or a new request (Prompt 12K).
+nonisolated enum WaitingReply {
+    static let leadFillers: Set<String> = ["and", "also", "ok", "okay", "acha", "accha", "haan", "so", "now", "luno", "hey"]
+
+    static func isNewRequest(_ text: String, confirming: Bool) -> Bool {
+        var words = IntentRouter.words(text)
+        while let first = words.first, leadFillers.contains(first) { words.removeFirst() }
+        guard words.count >= 2 else { return false }
+        // Addressed to Luno: "tell me…", "show me…", "can you…". Answers to a task's question don't start this way.
+        if ["tell", "show", "give", "read", "batao", "bata", "dikhao"].contains(words[0]),
+           ["me", "us", "mujhe", "hume", "humein", "मुझे"].contains(words[1]) { return true }
+        if ["can", "could", "will", "would"].contains(words[0]), words[1] == "you", words.count >= 4 { return true }
+        // A card waits for yes or no: a full request for a tool is something else.
+        // ("turn on do not disturb…" holds "not": that alone isn't a no.) A reply that starts with a no stays a no.
+        if confirming, words.count >= 4, SpokenApproval.decide(text) != .approve,
+           !["no", "nope", "nah", "nahi", "nahin", "cancel", "stop", "don't", "dont", "wait", "mat", "ruko"].contains(words[0]) {
+            let intent = IntentRouter.classify(text)
+            return intent.needsTools && intent != .answer && intent != .message
+        }
+        return false
     }
 }

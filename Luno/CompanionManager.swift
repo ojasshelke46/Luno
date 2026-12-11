@@ -490,6 +490,11 @@ final class CompanionManager: ObservableObject {
     func start() {
         // The computer controller presses keys off the main thread; the layout must be read on it.
         KeyboardLayoutCache.startObserving()
+        // Prompt 12K: an older Chrome extension is updated in place and reloads itself. Only the real
+        // app writes the unpacked folder; harnesses never touch it.
+        if Bundle.main.bundleIdentifier == "in.luno.app" {
+            browserBridge.rewriteExtensionFiles = { [weak self] in self?.browserSetup.refreshInstalledExtension() ?? false }
+        }
         // No final transcript (Prompt 12I bug 1): say so, never act on a partial guess.
         buddyDictationManager.onFinalMissing = { [weak self] _ in
             guard let self else { return }

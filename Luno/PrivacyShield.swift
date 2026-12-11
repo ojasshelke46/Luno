@@ -1,4 +1,5 @@
 import CoreImage
+import CoreText
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -58,6 +59,44 @@ nonisolated struct ShieldedJPEG: Sendable {
         self.width = width
         self.height = height
         self.regionCount = regionCount
+    }
+}
+
+extension ShieldedJPEG {
+    /// Set-of-marks (Prompt 12K): numbered boxes drawn over an already-shielded screenshot, so the model
+    /// can answer "m7" for a target the Accessibility tree doesn't name. Drawing on top keeps the shield intact.
+    func marked(_ marks: [(rect: CGRect, label: String)]) -> ShieldedJPEG? {
+        guard !marks.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let height = CGFloat(image.height)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let red = CGColor(red: 0.92, green: 0.1, blue: 0.2, alpha: 1)
+        let font = CTFontCreateWithName("Menlo-Bold" as CFString, 13, nil)
+        for mark in marks {
+            // Pixel rects come top-left; Core Graphics draws bottom-left.
+            let box = CGRect(x: mark.rect.minX, y: height - mark.rect.maxY, width: mark.rect.width, height: mark.rect.height)
+            context.setStrokeColor(red)
+            context.setLineWidth(2)
+            context.stroke(box)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: mark.label, attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 1, blue: 1, alpha: 1),
+            ]))
+            let textWidth = CTLineGetTypographicBounds(line, nil, nil, nil)
+            let tag = CGRect(x: box.minX, y: min(height - 16, box.maxY), width: CGFloat(textWidth) + 6, height: 16)
+            context.setFillColor(red)
+            context.fill(tag)
+            context.textPosition = CGPoint(x: tag.minX + 3, y: tag.minY + 4)
+            CTLineDraw(line, context)
+        }
+        guard let output = context.makeImage() else { return nil }
+        let encoded = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(encoded, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, output, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return ShieldedJPEG(data: encoded as Data, width: width, height: self.height, regionCount: regionCount)
     }
 }
 

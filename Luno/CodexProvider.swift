@@ -11,6 +11,9 @@ final class CodexProvider: ObservableObject, LLMProvider {
     private var prepared: Task<String, Error>?
     private var preparationID = UUID()
     private var voiceModel: String?
+    /// The strongest vision model in the catalog: planning, acting and writing documents (Prompt 12K).
+    /// Before 12K every computer-task step ran on the fast voice model.
+    private var strongModel: String?
     @Published private(set) var loginID: String?
     private var threadConfig: [String: Any]?
     private var streams: [String: AsyncThrowingStream<String, Error>.Continuation] = [:]
@@ -28,6 +31,7 @@ final class CodexProvider: ObservableObject, LLMProvider {
             prepared?.cancel()
             prepared = nil
             voiceModel = nil
+            strongModel = nil
             threadConfig = nil
             loginID = nil
             connecting = false
@@ -104,19 +108,22 @@ final class CodexProvider: ObservableObject, LLMProvider {
         return signedIn
     }
 
-    private func prepareThread(instructions: String = LunoBrainRequest.voiceInstructions) async throws -> String {
+    private func prepareThread(instructions: String = LunoBrainRequest.voiceInstructions, strongest: Bool = false) async throws -> String {
         try await server.connect()
         guard try await hasChatGPTAccount() else { throw BrainFailure("Connect ChatGPT in Settings") }
-        if voiceModel == nil {
+        if voiceModel == nil || strongModel == nil {
             let catalog = try await server.request("model/list", ["limit": 100])
-            let models = (catalog["data"] as? [[String: Any]] ?? []).filter { model in
+            let entries = (catalog["data"] as? [[String: Any]] ?? []).filter { model in
                 let vision = model["inputModalities"] as? [String] ?? []
                 let efforts = model["supportedReasoningEfforts"] as? [[String: Any]] ?? []
                 return vision.contains("image") && efforts.contains { $0["reasoningEffort"] as? String == "low" }
-            }.compactMap { $0["model"] as? String }
+            }
+            let models = entries.compactMap { $0["model"] as? String }
             let preferred = ["gpt-6.2-sol", "gpt-5.4-mini", "gpt-5.3-codex"]
             guard let selected = preferred.first(where: models.contains) ?? models.first else { throw BrainFailure("No vision model with low reasoning effort is available") }
             voiceModel = selected
+            strongModel = Self.strongest(in: entries) ?? selected
+            LunoLog.note(LunoLog.lane, "lane", "codex models · voice \(selected) · planning and documents \(strongModel ?? selected)")
         }
         if threadConfig == nil {
             // Inherit Codex's managed login while removing configured MCP tools
@@ -135,12 +142,21 @@ final class CodexProvider: ObservableObject, LLMProvider {
             threadConfig = ["mcp_servers": servers, "project_doc_max_bytes": 0]
         }
         guard let voiceModel else { throw BrainFailure("Codex has no voice model yet") }
-        let result = try await server.request("thread/start", ["model": voiceModel, "modelProvider": "openai",
+        let model = strongest ? (strongModel ?? voiceModel) : voiceModel
+        let result = try await server.request("thread/start", ["model": model, "modelProvider": "openai",
             "baseInstructions": instructions, "cwd": server.directory.path,
             "ephemeral": true, "sandbox": "read-only", "approvalPolicy": "never", "environments": [],
             "selectedCapabilityRoots": [], "config": threadConfig ?? [:]])
         guard let thread = (result["thread"] as? [String: Any])?["id"] as? String else { throw BrainFailure("Codex returned no thread") }
         return thread
+    }
+
+    /// The catalog's default model when it reads images, else the first that isn't a small variant.
+    nonisolated static func strongest(in entries: [[String: Any]]) -> String? {
+        let small = ["mini", "nano", "lite", "spark", "flash"]
+        let names = entries.compactMap { $0["model"] as? String }
+        if let preferredDefault = entries.first(where: { $0["isDefault"] as? Bool == true })?["model"] as? String { return preferredDefault }
+        return names.first { name in !small.contains { name.lowercased().contains($0) } } ?? names.first
     }
 
     private func preparation() -> Task<String, Error> {
@@ -165,8 +181,8 @@ final class CodexProvider: ObservableObject, LLMProvider {
             let task = Task {
                 do {
                     let thread: String
-                    if request.usesCustomInstructions {
-                        thread = try await prepareThread(instructions: request.instructions)
+                    if request.usesCustomInstructions || request.wantsStrongestModel {
+                        thread = try await prepareThread(instructions: request.instructions, strongest: request.wantsStrongestModel)
                     } else {
                         let preparation = preparation()
                         prepared = nil
@@ -190,6 +206,8 @@ final class CodexProvider: ObservableObject, LLMProvider {
                     armWatchdog(thread)
                     // Wait for the start acknowledgment even on barge-in so
                     // cleanup has a turn ID to interrupt on the server.
+                    let model = request.wantsStrongestModel ? (strongModel ?? voiceModel ?? "?") : (voiceModel ?? "?")
+                    LunoLog.note(LunoLog.lane, "lane", "codex turn · \(request.limitsSummary(model: model))")
                     let start = Task {
                         onSend(displayName, request)
                         let result = try await server.request("turn/start", ["threadId": thread, "effort": request.effort, "input": input(for: request)])

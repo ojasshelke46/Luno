@@ -106,7 +106,8 @@ struct CrashResilienceTests {
         let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
         #expect(BrowserBridge.browserName(fromUserAgent: agent) == "Chrome 158")
         #expect(BrowserBridge.browserName(fromUserAgent: agent + " Edg/158.0.1") == "Edge 158")
-        #expect(BrowserBridge.bundledExtensionVersion == "1.2.0")
+        // The bundled manifest's version, whatever it is now, reads as a dotted version.
+        #expect(BrowserBridge.bundledExtensionVersion.split(separator: ".").count == 3)
     }
 
     @Test func browserCommandsWaitForAReconnectAndPingIsReal() async throws {

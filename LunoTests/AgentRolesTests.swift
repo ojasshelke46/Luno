@@ -49,7 +49,8 @@ struct AgentRolesTests {
         #expect(IntentRouter.classify("what's the capital of Japan") == .answer)
         // A lyric isn't shopping: "under" only counts before a price.
         #expect(IntentRouter.classify("dancing all night under the city lights") == .answer)
-        #expect(IntentRouter.classify("best laptops under 80k") == .job)
+        // 12J: "best X under a budget" ranks shop prices: the compare skill.
+        #expect(IntentRouter.classify("best laptops under 80k") == .compare)
         // The helper for each.
         #expect(SubagentKind.classify(task: "Can you do some research on Chrome using browser control and make a PDF of how AI is affecting our daily lives?") == .browser)
         #expect(SubagentKind.classify(task: "plan a 3 day itinerary for Jaipur") == .research)

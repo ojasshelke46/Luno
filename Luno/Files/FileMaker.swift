@@ -27,7 +27,7 @@ final class FileMaker {
         case .pptx: "Write 5 to 8 slides in \"slides\": a clear title and 3 to 5 short bullets each (no paragraphs on slides)."
         case .xlsx, .csv: "Put the data in \"table\" with clear column names and one row per item; numbers as plain digits."
         case .png: "Put the numbers in \"chart\" (kind bar, line or pie; labels and one or more series)."
-        case .pdf, .docx, .markdown: "Write 3 to 6 sections with headings, short paragraphs and bullets; add a table when comparing things."
+        case .pdf, .docx, .markdown: "Write the sections with headings, full paragraphs and bullets; add a table when comparing things. Fill one page well."
         }
         return """
         You write the content of a file Luno will save on the user's Mac as a \(format.displayName). Reply with one JSON object and nothing else:
@@ -37,20 +37,86 @@ final class FileMaker {
         """
     }
 
+    /// The last PDF's or long document's check ("5 pages · …"), for the spoken answer and the logs.
+    private(set) var lastCheck: String?
+
     /// Writes the file and returns where it went.
     func make(request: String, format: FileFormat) async throws -> URL {
+        lastCheck = nil
+        let target = LengthTarget.parse(request)
+        let folder = Self.folder(for: request, home: home)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Prompt 12K: PDFs, Word files and Markdown longer than a page are written from an outline, a call per section.
+        if [.pdf, .docx, .markdown].contains(format), target.minimumPages > 1 {
+            return try await makeLong(request: request, format: format, target: target, folder: folder)
+        }
         var brainRequest = LunoBrainRequest(userTranscript: request, screenCaptures: [], conversationHistory: [])
         brainRequest.plannerInstructions = Self.instructions(for: format)
         brainRequest.effort = "medium"
         brainRequest.workerLane = nil
+        brainRequest.maxOutputTokens = 4096
         let reply = try await complete(brainRequest)
         let document = try LunoDocument.parse(reply.text)
-        let folder = Self.folder(for: request, home: home)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = Self.uniqueURL(in: folder, name: document.title, fileExtension: format.fileExtension)
         try await Self.write(document, format: format, to: url)
-        LunoLog.note(LunoLog.tools, "tools", "file maker wrote \(format.rawValue) via \(reply.providerName)", detail: url.path)
+        // Every PDF gets the same page check, short ones too.
+        if format == .pdf { lastCheck = DocumentCheck.check(pdf: url, document: document).summary }
+        LunoLog.note(LunoLog.tools, "tools", "file maker wrote \(format.rawValue) via \(reply.providerName) · \(lastCheck ?? "")", detail: url.path)
         return url
+    }
+
+    /// Outline → sections → render → check with PDFKit; sections are expanded and the file
+    /// re-rendered (twice at most) when it's short, a heading is missing or a section was cut off.
+    private func makeLong(request: String, format: FileFormat, target: LengthTarget, folder: URL) async throws -> URL {
+        let writer = DocumentWriter(complete: complete)
+        var written = try await writer.write(request: request, target: target)
+        let url = Self.uniqueURL(in: folder, name: written.document.title, fileExtension: format.fileExtension)
+        // Words asked of each section, to measure how closely the model follows a length.
+        let askedEach = max(150, target.targetWords / max(1, written.document.sections.count))
+        var asked = Dictionary(uniqueKeysWithValues: written.document.sections.indices.map { ($0, askedEach) })
+        for round in 0..<3 {
+            try await Self.write(written.document, format: format, to: url)
+            let check: DocumentCheck
+            if format == .pdf {
+                check = DocumentCheck.check(pdf: url, document: written.document)
+            } else {
+                // Word and Markdown have no fixed pages: count words against the same target.
+                let words = written.document.sections.flatMap { ($0.paragraphs ?? []) + ($0.bullets ?? []) }.joined(separator: " ").split(separator: " ").count
+                check = DocumentCheck(pageCount: max(1, Int((Double(words) / Double(LengthTarget.wordsPerPage)).rounded())),
+                                      missingHeadings: [], missingEndings: [], splitLines: [])
+            }
+            lastCheck = check.summary
+            LunoLog.note(LunoLog.tools, "tools", "long document check (round \(round + 1)) · \(check.summary) · target \(target.minimumPages)–\(target.maximumPages) · repaired \(written.repairedSections.count)", detail: url.path)
+            guard !check.passes(target), round < 2 else { break }
+            // Rewrite what failed: cut-off sections, and the shortest sections when pages are missing.
+            var redo = Set(check.missingEndings)
+            if check.pageCount < target.minimumPages {
+                let missing = target.minimumPages - check.pageCount
+                let shortest = written.document.sections.enumerated().sorted { Self.words(in: $0.element) < Self.words(in: $1.element) }
+                for entry in shortest.prefix(max(2, missing * 2)) { redo.insert(entry.element.heading ?? "") }
+            }
+            guard !redo.isEmpty else { break }
+            // Models write shorter than asked, and pages hold more or fewer words than the estimate: measure
+            // both from this round and ask for what actually closes the gap.
+            let totalWords = written.document.sections.reduce(0) { $0 + Self.words(in: $1) }
+            let compliance = min(1, max(0.3, Double(totalWords) / Double(max(1, asked.values.reduce(0, +)))))
+            let density = format == .pdf && check.pageCount > 0 ? Double(totalWords) / Double(check.pageCount) : Double(LengthTarget.wordsPerPage)
+            let missingWords = check.pageCount < target.minimumPages ? (Double(target.minimumPages) + 0.5) * density - Double(totalWords) : 0
+            let extra = max(0, missingWords) / Double(redo.count)
+            for (index, section) in written.document.sections.enumerated() where redo.contains(section.heading ?? "") {
+                let wanted = Double(Self.words(in: section)) + extra
+                let ask = min(2400, max(200, Int(wanted / compliance)))
+                asked[index] = ask
+                if let (rewritten, _, _) = try? await writer.writeSection(index, of: written.outline, request: request, words: ask) {
+                    written.document.sections[index] = rewritten
+                }
+            }
+        }
+        return url
+    }
+
+    static func words(in section: LunoDocument.Section) -> Int {
+        ((section.paragraphs ?? []) + (section.bullets ?? [])).joined(separator: " ").split(separator: " ").count
     }
 
     static func write(_ document: LunoDocument, format: FileFormat, to url: URL) async throws {
@@ -147,6 +213,7 @@ final class FileMaker {
         th { background: \(accent); text-align: left; }
         th, td { border: 1.5px solid \(ink); padding: 6px 8px; vertical-align: top; }
         tr { break-inside: avoid; }
+        pre, code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
         figure { margin: 18px 0; text-align: center; break-inside: avoid; }
         figure img { max-width: 100%; border: 1.5px solid \(rule); }
         .sources li { color: \(muted); font-size: 12.5px; overflow-wrap: anywhere; }

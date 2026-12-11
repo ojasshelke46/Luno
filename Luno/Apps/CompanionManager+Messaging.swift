@@ -35,8 +35,28 @@ extension CompanionManager {
                     pending.contact = answer.contact
                     if let service = answer.service { pending.service = service }
                 }
-            } else {
-                // "What should I say?": the answer is the message, word for word ("…, don't send it" makes it a draft).
+                return handleMessage(pending, source: source, chatID: chatID)
+            }
+            // "What should I say?"
+            switch MessageSlots.textAnswer(reply, knownNames: ContactDirectory.shared.names()) {
+            case .cancel:
+                speakWhenFree("Okay, I won't send it.")
+                return true
+            case .restated(let restated):
+                // The request again: its words, and its person or app when it names them.
+                LunoLog.note(LunoLog.router, "router", "message answer restated the request: using its words")
+                if let contact = restated.contact { pending.contact = contact }
+                if let phone = restated.phone { pending.phone = phone }
+                if let service = restated.service { pending.service = service }
+                pending.text = restated.text
+                pending.mode = restated.mode
+                pending.textSource = restated.textSource
+                return handleMessage(pending, source: source, chatID: chatID)
+            case .newRequest:
+                // Not the message: Luno drops the question and handles this like any request.
+                LunoLog.note(LunoLog.router, "router", "message answer was a new request: dropped the message", detail: reply)
+            case .words:
+                // The answer is the message, word for word ("…, don't send it" makes it a draft).
                 let (kept, held) = MessageIntent.strippingTrailingHold(reply)
                 if held { pending.mode = .draft }
                 guard !MessageIntent.isPlaceholder(kept) else {
@@ -45,8 +65,8 @@ extension CompanionManager {
                     return true
                 }
                 pending.text = kept
+                return handleMessage(pending, source: source, chatID: chatID)
             }
-            return handleMessage(pending, source: source, chatID: chatID)
         }
         if let app = appResolver.openRequest(transcript) {
             openApp(app)
@@ -86,16 +106,12 @@ extension CompanionManager {
             case .unknown:
                 break
             case .ambiguous(let options):
-                Task { [weak self] in
-                    guard let self else { return }
-                    guard let index = await self.computerTasks.pickOutsideTask("Which \(spoken)?", options: options), options.indices.contains(index) else {
-                        self.speakWhenFree("Okay, I won't send it.")
-                        return
-                    }
-                    slots.contact = options[index]
-                    self.handleMessage(slots, source: source, chatID: chatID)
-                }
-                return true
+                // Prompt 12K: pick the best match and name it on the confirm card; ask only when nobody matches.
+                // Someone the user messaged through Luno before wins a tie.
+                let messagedBefore = Set(ContactDirectory.shared.extraNames())
+                let chosen = options.first(where: messagedBefore.contains) ?? options[0]
+                LunoLog.note(LunoLog.router, "router", "contact \(spoken): \(options.count) close matches; picked \(chosen), the card names it")
+                slots.contact = chosen
             }
         }
 

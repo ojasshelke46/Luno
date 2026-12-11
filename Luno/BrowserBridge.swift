@@ -78,8 +78,21 @@ final class BrowserBridge: ObservableObject {
         return Self.isVersion(extensionVersion, olderThan: Self.bundledExtensionVersion)
     }
 
+    /// Writes this build's extension files over the unpacked copy; set by the app (tests leave it nil).
+    var rewriteExtensionFiles: (() -> Bool)?
+    private var askedToReloadVersion: String?
+
+    /// Prompt 12K: an older extension connected. Luno rewrites the unpacked folder Chrome loads from and
+    /// asks the extension to reload itself (1.5.0 and later understand it; 1.4.0 needs one manual reload).
+    private func updateExtension() {
+        guard let rewriteExtensionFiles, askedToReloadVersion != extensionVersion, rewriteExtensionFiles() else { return }
+        askedToReloadVersion = extensionVersion
+        LunoLog.note(LunoLog.browser, "browser", "extension \(extensionVersion ?? "?") is older than \(Self.bundledExtensionVersion): rewrote its files, asking it to reload")
+        Task { [weak self] in _ = try? await self?.send("extension.reload", timeout: .seconds(3), waitsForReconnect: false) }
+    }
+
     var outdatedExtensionMessage: String {
-        "Chrome is running Luno extension \(extensionVersion ?? "?"), and this Luno needs \(Self.bundledExtensionVersion). Open chrome://extensions and click the reload arrow on Luno."
+        "Chrome is running Luno extension \(extensionVersion ?? "?"), and this Luno needs \(Self.bundledExtensionVersion). Luno updated the files; versions from 1.5.0 reload by themselves. For this one, open chrome://extensions and click the reload arrow on Luno once."
     }
 
     private let server: BrowserSocketServer
@@ -225,6 +238,7 @@ final class BrowserBridge: ObservableObject {
             }
             Self.logger.info("🌐 browser connected · extension \(self.extensionVersion ?? "?", privacy: .public)")
             LunoLog.note(LunoLog.browser, "browser", "extension connected · \(connectedBrowser ?? "?") \(extensionVersion ?? "?")")
+            if isExtensionOutdated { updateExtension() }
         case "heartbeat":
             heardFromExtension()
         case "response":
