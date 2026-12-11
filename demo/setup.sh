@@ -22,17 +22,17 @@ if [[ ! -f demo/config.json ]]; then
     cp demo/config.example.json demo/config.json
     ok "made demo/config.json from the example (git-ignored)"
 fi
-cfg() { python3 -c "import json,sys; d=json.load(open('demo/config.json')); v=d
+cfg() { python3 -c "import json,sys; d=json.load(open('$ROOT/demo/config.json')); v=d
 for k in sys.argv[1].split('.'): v=v[k]
 print(v)" "$1"; }
-set_cfg() { python3 - "$1" "$2" <<'PY'
+set_cfg() { python3 - "$1" "$2" "$ROOT/demo/config.json" <<'PY'
 import json, sys
-path, value = sys.argv[1].split('.'), sys.argv[2]
-data = json.load(open('demo/config.json'))
+path, value, file = sys.argv[1].split('.'), sys.argv[2], sys.argv[3]
+data = json.load(open(file))
 node = data
 for key in path[:-1]: node = node.setdefault(key, {})
 node[path[-1]] = int(value) if value.isdigit() else value
-json.dump(data, open('demo/config.json', 'w'), indent=2, ensure_ascii=False)
+json.dump(data, open(file, 'w'), indent=2, ensure_ascii=False)
 PY
 }
 
@@ -56,7 +56,7 @@ if [[ "$only" == all || "$only" == github ]]; then
     bold "2. Demo GitHub repo"
     owner="$(cfg github.owner)"; repo="$(cfg github.demo_repo)"; slug="$owner/$repo"
     if gh repo view "$slug" >/dev/null 2>&1; then
-        ok "$slug already exists (left as it is)"
+        ok "$slug exists"
     else
         mkdir -p demo/.work
         rm -rf demo/.work/demo-repo
@@ -73,19 +73,33 @@ if [[ "$only" == all || "$only" == github ]]; then
         sed -i '' 's/A tiny user service./A tiny user service for the demo./' README.md && commit "$today 02:15:00" "please work"
         sed -i '' 's/(dev)/(dev build)/' main.go && commit "$today 03:07:00" "why"
         gh repo create "$slug" --private --source . --push >/dev/null && ok "created private $slug with the late-night history"
-        git switch -qc add-auth-middleware
-        cp "$ROOT/demo/fixtures/pr_a/auth.go" . && sed -i '' 's|http.HandleFunc("/me", meHandler)|http.HandleFunc("/me", requireAuth(meHandler))|' main.go
-        git add -A && git commit -qm "Add auth middleware" && git push -q -u origin add-auth-middleware
-        pr_a="$(gh pr create --repo "$slug" --base main --head add-auth-middleware --title "$(cfg github.pr_a_title)" --body "Adds JWT bearer auth in front of /me.")"
-        git switch -q main && git switch -qc add-health-check
-        cp "$ROOT/demo/fixtures/pr_b/health.go" . && perl -0pi -e 's|http.HandleFunc\("/me", meHandler\)|http.HandleFunc("/me", meHandler)\n\thttp.HandleFunc("/healthz", healthHandler)|' main.go
-        git add -A && git commit -qm "Add health check endpoint" && git push -q -u origin add-health-check
-        pr_b="$(gh pr create --repo "$slug" --base main --head add-health-check --title "$(cfg github.pr_b_title)" --body "GET /healthz reports status and uptime.")"
         cd "$ROOT"
-        set_cfg github.pr_a_number "${pr_a##*/}"
-        set_cfg github.pr_b_number "${pr_b##*/}"
-        ok "PR A #${pr_a##*/} and PR B #${pr_b##*/} opened"
     fi
+    # A local clone to branch from (kept in demo/.work, git-ignored).
+    if [[ ! -d demo/.work/demo-repo/.git ]]; then
+        mkdir -p demo/.work
+        gh repo clone "$slug" demo/.work/demo-repo -- -q
+    fi
+    # Each PR is made only if it isn't open already.
+    make_pr() { # branch title body change
+        local branch="$1" title="$2" body="$3" change="$4" number
+        number="$(gh pr list -R "$slug" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+        if [[ -z "$number" ]]; then
+            (cd demo/.work/demo-repo && git fetch -q origin && git switch -q main && git reset -q --hard origin/main && git switch -q -C "$branch" \
+                && eval "$change" && git add -A && git commit -qm "$title" && git push -q -f -u origin "$branch")
+            number="$(gh pr create -R "$slug" --base main --head "$branch" --title "$title" --body "$body" | sed 's|.*/||')"
+            ok "opened #$number $title"
+        else
+            ok "#$number $title is open"
+        fi
+        echo "$number"
+    }
+    pr_a="$(make_pr add-auth-middleware "$(cfg github.pr_a_title)" "Adds JWT bearer auth in front of /me." \
+        "cp '$ROOT/demo/fixtures/pr_a/auth.go' . && sed -i '' 's|http.HandleFunc(\"/me\", meHandler)|http.HandleFunc(\"/me\", requireAuth(meHandler))|' main.go" | tee /dev/stderr | tail -1)"
+    pr_b="$(make_pr add-health-check "$(cfg github.pr_b_title)" "GET /healthz reports status and uptime." \
+        "cp '$ROOT/demo/fixtures/pr_b/health.go' . && perl -0pi -e 's|http.HandleFunc\\(\"/me\", meHandler\\)|http.HandleFunc(\"/me\", meHandler)\\n\\thttp.HandleFunc(\"/healthz\", healthHandler)|' main.go" | tee /dev/stderr | tail -1)"
+    set_cfg github.pr_a_number "$pr_a"
+    set_cfg github.pr_b_number "$pr_b"
     gh label create "$(cfg github.ready_label)" --repo "$slug" --color FFD22E --force >/dev/null && ok "label \"$(cfg github.ready_label)\" exists"
     set_cfg github.pr_a_comment_path "auth.go"
     set_cfg github.pr_a_comment_line "$(grep -n 'token accepted' demo/fixtures/pr_a/auth.go | cut -d: -f1)"
