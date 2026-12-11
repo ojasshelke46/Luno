@@ -1042,6 +1042,8 @@ final class CompanionManager: ObservableObject {
                             // "How does this work?": the explainer window (12L), ink or no ink, before the circle card.
                             // Demo Day: "what can you do?" starts the show, only while Demo Mode is on.
                             if self.demo.startIfTriggered(finalTranscript) { self.captureTask = nil; self.voiceState = .idle; route("demo day"); return }
+                            // The show is on: another press doesn't start a second answer over it.
+                            if self.demo.isRunning { self.captureTask = nil; self.voiceState = .idle; route("ignored, demo running"); return }
                             if self.routeExplain(finalTranscript, screens: screens) { route("explain mode"); return }
                             // Circled while asking: the question is about the circle.
                             if self.pendingCircle != nil { route("circle query"); self.runCircleQuery(question: finalTranscript); return }

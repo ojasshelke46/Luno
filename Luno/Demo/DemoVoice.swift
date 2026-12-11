@@ -118,6 +118,26 @@ final class DemoVoice {
 
     func warmUp() { player.warmUp() }
 
+    /// What goes to Sarvam for one line: the whole line, or for a long one, sentences packed into chunks of
+    /// up to `limit` characters. Tiny sentences ("'fix'.") sent alone came back with no audio and stalled the socket.
+    nonisolated static func chunks(of text: String, limit: Int = 450) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > limit else { return trimmed.isEmpty ? [] : [trimmed] }
+        var chunker = SpeechSentenceChunker()
+        var result: [String] = []
+        var current = ""
+        for sentence in chunker.append(trimmed) + chunker.finish() {
+            if !current.isEmpty && current.count + sentence.count + 1 > limit {
+                result.append(current)
+                current = sentence
+            } else {
+                current = current.isEmpty ? sentence : current + " " + sentence
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+
     /// The line from the cache, else from Sarvam (asked up to 1 + `retries` times). Nil when Sarvam can't:
     /// the caller then shows the words and stays silent. `fresh` skips the cache (prewarm regenerates).
     func render(_ text: String, language: String, allowNetwork: Bool = true, fresh: Bool = false) async -> Rendered? {
@@ -145,8 +165,7 @@ final class DemoVoice {
         settings.bulbulV4FlashSpeaker = voice.speaker
         player.voiceSettingsDidChange(settings)
         recorder.reset()
-        var chunker = SpeechSentenceChunker()
-        let sentences = chunker.append(text) + chunker.finish()
+        let sentences = Self.chunks(of: text)
         final class Once { var done = false }
         let once = Once()
         return await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in

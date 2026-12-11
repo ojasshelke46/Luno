@@ -199,6 +199,16 @@ struct DemoDayTests {
         #expect(finished && started == 1 && otherVoices.isEmpty)
     }
 
+    @Test("Lines go to Sarvam whole, never as tiny sentences")
+    func linesGoWhole() throws {
+        let roast = try #require(try Self.script().beats.first { $0.id == "roast" }?.lines.first?.text)
+        #expect(DemoVoice.chunks(of: roast) == [roast])
+        let long = Array(repeating: "This sentence is here to make a long line.", count: 25).joined(separator: " ")
+        let chunks = DemoVoice.chunks(of: long)
+        #expect(chunks.count > 1 && chunks.allSatisfy { $0.count <= 450 && $0.count > 100 })
+        #expect(chunks.joined(separator: " ") == long)
+    }
+
     @Test("No other speech engine anywhere in the app's code")
     func noOtherVoiceInTheApp() throws {
         let banned = ["AVSpeechSynthesizer", "AVSpeechUtterance", "NSSpeechSynthesizer", "/usr/bin/say"]

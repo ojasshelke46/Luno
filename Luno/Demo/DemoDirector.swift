@@ -45,6 +45,7 @@ final class DemoDirector: ObservableObject {
         didSet {
             UserDefaults.standard.set(isDemoMode, forKey: Self.modeDefaultsKey)
             applySpeechLanguage()
+            warmVoiceCache()
         }
     }
     static let pinsEnglishDefaultsKey = "demoPinsEnglish"
@@ -111,6 +112,34 @@ final class DemoDirector: ObservableObject {
         composio = DemoComposio(backend: manager.backendClient)
         hotkeys.onKey = { [weak self] key in self?.hotkey(key) }
         applySpeechLanguage()
+        warmVoiceCache()
+    }
+
+    private var voiceCacheTask: Task<Void, Never>?
+    /// True once a prewarm (full or quick) has filled the variables and voiced the lines this session.
+    private(set) var isPrewarmed = false
+
+    /// With Demo Mode on, every line that needs no live data is made with Sarvam in the background and kept
+    /// on disk, so saying the line starts a show that speaks at once, prewarm or not.
+    func warmVoiceCache() {
+        guard isDemoMode, voiceCacheTask == nil else { return }
+        voiceCacheTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, let voice = self.voice else { return }
+            if self.script == nil { try? self.reload() }
+            voice.voice = self.sarvamVoice
+            DemoVoice.purgeCache(keeping: self.sarvamVoice)
+            var made = 0
+            for (text, language) in self.soundCheckLines() where self.rendered[text] == nil {
+                guard !self.isRunning else { break }
+                if let line = await voice.render(text, language: language) {
+                    self.rendered[text] = line
+                    made += 1
+                }
+            }
+            LunoLog.note(LunoLog.tasks, "demo", "voice cache ready: \(made) lines in Sarvam (\(self.sarvamVoice.model.rawValue) · \(self.sarvamVoice.speaker))")
+            self.voiceCacheTask = nil
+        }
     }
 
     /// In Demo Mode speech is heard as English: "auto" sometimes writes English in another script
@@ -256,6 +285,7 @@ final class DemoDirector: ObservableObject {
         for (id, title, granted) in DemoStageMode.permissions() { check("perm-\(id)", title, granted ? .ok : .failed) }
         // Every line, rendered.
         if renderVoice { await renderAllLines() }
+        isPrewarmed = true
     }
 
     private func timed(_ work: @escaping () async -> Bool) async -> (Bool, Double) {
@@ -466,8 +496,31 @@ final class DemoDirector: ObservableObject {
         Task { [weak self] in await self?.watchFrames() }
     }
 
+    /// What a run needs when nobody pressed Prewarm: sounds in memory, the live numbers, every line voiced.
+    /// Runs while the first beat plays.
+    private func quickPrewarm() async {
+        guard let config, let folder = DemoPaths.folder else { return }
+        if audio.buffers.isEmpty { audio.preload(folder: folder) }
+        await prewarmScreen()
+        await prewarmInbox(config)
+        if quiz == nil { await prewarmQuiz(folder) }
+        let nodes = diagramNodes()
+        if diagram.scene == nil { diagram.prepare(nodes: nodes, title: diagramTitle()) }
+        if coder?.backupRequest == nil, let coder {
+            _ = try? await coder.ensureBackupPR { folder in try Self.applyKnownFix(in: folder) }
+        }
+        voice?.voice = sarvamVoice
+        for (text, language) in soundCheckLines() where rendered[text] == nil {
+            if let line = await voice?.render(text, language: language) { rendered[text] = line }
+        }
+        isPrewarmed = true
+    }
+
     private func run(onlyBeat: String?) async {
         guard let script, let config else { finishRun(); return }
+        voiceCacheTask?.cancel()
+        voiceCacheTask = nil
+        let essentials: Task<Void, Never>? = isPrewarmed || mode == .offline ? nil : Task { [weak self] in await self?.quickPrewarm() }
         // The closing line needs {{ojas_words}}: render it while the show runs.
         if let closing = script.beats.first(where: { $0.closing != nil })?.closing {
             let text = DemoText.fill(closing, variables)
@@ -484,6 +537,8 @@ final class DemoDirector: ObservableObject {
         for beat in script.beats where config.isBeatEnabled(beat.id) && (onlyBeat == nil || beat.id == onlyBeat) {
             guard isRunning, !Task.isCancelled else { break }
             if !first { try? await Task.sleep(for: .milliseconds(Int(script.gapBetweenBeatsMilliseconds))) }
+            // After the opening, each beat waits for the quick prewarm (it's usually done by then).
+            if !first, let essentials { await essentials.value }
             first = false
             await play(beat)
         }
@@ -648,6 +703,10 @@ final class DemoDirector: ObservableObject {
             var filled = line
             filled.text = DemoText.fill(line.text, variables)
             return filled
+        }.filter { line in
+            let missing = DemoText.unfilledVariables(in: line.text)
+            if !missing.isEmpty { LunoLog.note(LunoLog.tasks, "demo", "skipping a line with no \(missing.joined(separator: ", "))", detail: line.text) }
+            return missing.isEmpty
         }
     }
 
