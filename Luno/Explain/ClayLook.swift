@@ -14,14 +14,9 @@ import SceneKit
 
 enum ClayLook {
     /// The window's canvas: warm off-white, like the LunoDS cream.
-    static let canvas = NSColor(red: 0.984, green: 0.965, blue: 0.933, alpha: 1)
+    static let canvas = LunoDS.Explain.canvas
 
-    static func color(_ hex: String) -> NSColor {
-        let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        let value = UInt32(digits, radix: 16) ?? 0xD8CFC0
-        return NSColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
-    }
+    static func color(_ hex: String) -> NSColor { LunoDS.Explain.color(hex: hex) }
 
     static func material(_ spec: SceneSpec.Material) -> SCNMaterial {
         let material = SCNMaterial()
@@ -94,12 +89,12 @@ enum ClayLook {
         let key = SCNLight()
         key.type = .directional
         key.intensity = 1150
-        key.color = NSColor(white: 1, alpha: 1)
+        key.color = LunoDS.Explain.keyLight
         key.castsShadow = true
         key.shadowMode = .deferred
         key.shadowSampleCount = 16
         key.shadowRadius = 6
-        key.shadowColor = NSColor(white: 0, alpha: 0.32)
+        key.shadowColor = LunoDS.Explain.keyShadow
         key.orthographicScale = CGFloat(max(radius, 0.5) * 2.4)
         key.automaticallyAdjustsShadowProjection = true
         let keyNode = SCNNode()
@@ -111,7 +106,7 @@ enum ClayLook {
         let fill = SCNLight()
         fill.type = .directional
         fill.intensity = 420
-        fill.color = NSColor(red: 0.85, green: 0.9, blue: 1, alpha: 1)
+        fill.color = LunoDS.Explain.fillLight
         let fillNode = SCNNode()
         fillNode.name = "light.fill"
         fillNode.light = fill
@@ -121,7 +116,7 @@ enum ClayLook {
         let ambient = SCNLight()
         ambient.type = .ambient
         ambient.intensity = 380
-        ambient.color = NSColor(red: 1, green: 0.97, blue: 0.92, alpha: 1)
+        ambient.color = LunoDS.Explain.ambientLight
         let ambientNode = SCNNode()
         ambientNode.name = "light.ambient"
         ambientNode.light = ambient

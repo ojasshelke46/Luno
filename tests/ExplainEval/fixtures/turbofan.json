@@ -128,7 +128,8 @@
      0
     ]
    },
-   "material": "comp"
+   "material": "comp",
+   "hidden": true
   },
   {
    "id": "combustor",
@@ -144,7 +145,8 @@
     0,
     0.0,
     0
-   ]
+   ],
+   "hidden": true
   },
   {
    "id": "tdisc",
@@ -176,7 +178,8 @@
      0
     ]
    },
-   "material": "turb"
+   "material": "turb",
+   "hidden": true
   },
   {
    "id": "core",

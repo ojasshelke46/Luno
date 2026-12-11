@@ -452,10 +452,23 @@ nonisolated extension SceneSpec {
 
 nonisolated extension SceneSpec {
     /// Fixes what can be fixed in place. See the design doc's repair list.
+    /// Repaired for building while beats still stream: parts declared hidden stay hidden (a later beat may reveal them).
+    func repairedWhileStreaming() -> SceneSpec {
+        let declared = Set(parts.filter(\.startsHidden).map(\.id))
+        var copy = self
+        copy.repair()
+        for index in copy.parts.indices where declared.contains(copy.parts[index].id) { copy.parts[index].startsHidden = true }
+        return copy
+    }
+
+    /// A title as the window shows it: trimmed, at most 48 characters, lowercase.
+    static func displayTitle(_ raw: String) -> String {
+        String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Limits.titleLength)).lowercased()
+    }
+
     mutating func repair() {
-        title = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Limits.titleLength))
-        if title.isEmpty { title = parts.first?.name ?? "explainer" }
-        title = title.lowercased()
+        title = Self.displayTitle(title)
+        if title.isEmpty { title = Self.displayTitle(parts.first?.name ?? "explainer") }
 
         // Parts: unique ids, at most 60, known parents (else root), known materials (else a default), no cycles.
         var seen: Set<String> = []
@@ -555,9 +568,14 @@ nonisolated extension SceneSpec {
                 }
             }
         }
-        // A part revealed by a beat starts hidden; the rest are there from the start.
+        // A part revealed by a beat starts hidden; the rest are there from the start. A part
+        // declared hidden stays hidden only if some beat shows it (reveal or label), or it would never appear.
         let revealed = Set(beats.flatMap { $0.actions.filter { $0.kind == .reveal }.flatMap(\.targets) })
-        for index in parts.indices { parts[index].startsHidden = revealed.contains(parts[index].id) }
+        let shownLater = revealed.union(beats.flatMap { $0.actions.filter { $0.kind == .label }.flatMap(\.targets) })
+        for index in parts.indices {
+            let id = parts[index].id
+            parts[index].startsHidden = revealed.contains(id) || (parts[index].startsHidden && shownLater.contains(id))
+        }
 
         followUps = Array(followUps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3))
         if let box = mark?.box, box.count < 4 || box[2] <= box[0] || box[3] <= box[1] { mark?.box = nil }
@@ -773,7 +791,7 @@ nonisolated struct SceneSpecAssembler: Sendable {
             }
             let part = SceneSpec.Part(id: SceneSpec.safeID(id), name: object["name"]?.string ?? object["label"]?.string ?? "",
                                       parent: object["parent"]?.string, geometry: geometry, material: materialID,
-                                      transform: SceneSpec.transform(object))
+                                      transform: SceneSpec.transform(object), startsHidden: object["hidden"]?.bool ?? false)
             guard spec.parts.count < SceneSpec.Limits.parts else { return .ignored }
             spec.parts.append(part)
             return .part(part)

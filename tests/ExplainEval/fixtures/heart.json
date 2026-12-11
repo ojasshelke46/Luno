@@ -130,7 +130,8 @@
     ],
     "radius": 0.11
    },
-   "material": "vessel_red"
+   "material": "vessel_red",
+   "hidden": true
   },
   {
    "id": "pulmonary",
@@ -161,7 +162,8 @@
     ],
     "radius": 0.09
    },
-   "material": "vessel_blue"
+   "material": "vessel_blue",
+   "hidden": true
   },
   {
    "id": "septum",

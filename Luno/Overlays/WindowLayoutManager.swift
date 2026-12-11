@@ -55,7 +55,7 @@ final class WindowLayoutManager {
         case .responseCard, .pinnedCard, .diagramCard, .transcriptBubble: .screenSaver
         case .confirmCard: NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
         case .toast, .responseBubble, .dictationPill, .ghostCursor, .takeOverBorder, .walkthroughCard: .statusBar
-        case .helpers, .helpersPill, .preview, .fileCard, .circleCard: .floating
+        case .helpers, .helpersPill, .preview, .fileCard, .circleCard, .explainer: .floating
         }
     }
 

@@ -24,4 +24,13 @@ nonisolated enum ExplainPhrases {
         default: "I didn't catch that. Hold the keys while you talk, then let go."
         }
     }
+
+    /// Nothing usable came back.
+    static func couldNotExplain(languageCode: String?) -> String {
+        switch baseLanguage(languageCode) {
+        case "hi": "मैं इसे अभी समझा नहीं पाया। फिर से पूछिए।"
+        case "mr": "मला हे आत्ता समजावता आलं नाही. पुन्हा विचारा."
+        default: "I couldn't put this explanation together. Try asking again."
+        }
+    }
 }

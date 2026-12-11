@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Prompt 12L: Explain Mode. snapshots: 10 fixed subjects at each beat end
+# beats: streamed sessions with speech, window and controls; all: both
 # (frames in $LUNO_EXPLAIN_OUTPUT or a temp folder; final states in
 # docs/evals/12L-snapshots/).
 set -euo pipefail

@@ -42,7 +42,7 @@ enum ExplainRender {
     }
 
     /// The scene at `time` seconds of its animations, with labels, as an image.
-    static func image(of explainScene: ExplainScene, size: CGSize, time: TimeInterval = 0, scale: CGFloat = 2) -> (image: NSImage, labels: [LabelLayout.Placed])? {
+    static func image(of explainScene: ExplainScene, size: CGSize, time: TimeInterval = 0, scale: CGFloat = 2, drawsLabels: Bool = true) -> (image: NSImage, labels: [LabelLayout.Placed])? {
         guard let renderer = renderer() else { return nil }
         renderer.scene = explainScene.scene
         renderer.pointOfView = explainScene.cameraNode
@@ -57,8 +57,8 @@ enum ExplainRender {
             base.draw(in: rect, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
             let context = NSGraphicsContext.current?.cgContext
             context?.scaleBy(x: scale, y: scale)
-            let ink = NSColor(red: 0.07, green: 0.07, blue: 0.07, alpha: 1)
-            for label in labels {
+            let ink = LunoDS.Explain.labelInk
+            for label in labels where drawsLabels {
                 let line = NSBezierPath()
                 line.lineWidth = 1.4
                 line.lineCapStyle = .round

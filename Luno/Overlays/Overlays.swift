@@ -19,7 +19,7 @@ import SwiftUI
 /// Every kind of floating surface Luno shows.
 nonisolated enum OverlayKind: String, CaseIterable, Sendable {
     case helpers, helpersPill, responseCard, pinnedCard, diagramCard, fileCard, circleCard, walkthroughCard, preview, toast, responseBubble,
-         transcriptBubble, confirmCard, dictationPill, ghostCursor, takeOverBorder, drawing
+         transcriptBubble, confirmCard, dictationPill, ghostCursor, takeOverBorder, drawing, explainer
 
     var title: String {
         switch self {
@@ -40,6 +40,7 @@ nonisolated enum OverlayKind: String, CaseIterable, Sendable {
         case .ghostCursor: "Ghost cursors"
         case .takeOverBorder: "Take-over border"
         case .drawing: "Drawings and ink"
+        case .explainer: "Explainer window"
         }
     }
 
@@ -60,6 +61,7 @@ nonisolated enum OverlayKind: String, CaseIterable, Sendable {
         case .confirmCard: .untilAnswered(timeoutSeconds: 90)
         case .dictationPill: .whileListening
         case .drawing: .untilNextQuestion
+        case .explainer: .untilDismissed
         }
     }
 

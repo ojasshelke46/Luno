@@ -3,6 +3,8 @@
 //  Prompt 12L: Explain Mode end to end without a live brain.
 //
 //    explain-harness <repo> snapshots <output dir>   10 fixed subjects at each beat end
+//    explain-harness <repo> beats <output dir>       streamed sessions, speech sync, window and controls
+//    explain-harness <repo> all <output dir>
 //
 //  Reads tests/ExplainEval/fixtures/*.json. Never touches the user's data:
 //  no database, Keychain, network or real windows other than its own.
@@ -26,6 +28,9 @@ struct ExplainHarness {
         var failures = 0
         switch mode {
         case "snapshots": failures = snapshots(repo: repo, output: output)
+        case "beats": failures = await beats(repo: repo)
+        case "window": failures = windowSnapshot(repo: repo, output: output)
+        case "all": failures = snapshots(repo: repo, output: output) + (await beats(repo: repo)) + windowSnapshot(repo: repo, output: output)
         default: print("unknown mode \(mode)"); exit(2)
         }
         print(failures == 0 ? "All explain checks passed" : "\(failures) explain check(s) failed")

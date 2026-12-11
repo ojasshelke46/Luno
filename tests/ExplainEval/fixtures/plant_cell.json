@@ -104,7 +104,8 @@
     "count": 7,
     "layout": "radial"
    },
-   "material": "chloro"
+   "material": "chloro",
+   "hidden": true
   },
   {
    "id": "mito",

@@ -36,7 +36,7 @@ nonisolated enum ExplainInstructions {
             "hatch": {"type": "boolean"}}}},
         "parts": {"type": "array", "maxItems": 60, "items": {"type": "object", "required": ["id", "geometry"],
           "properties": {
-            "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"},
+            "id": {"type": "string"}, "name": {"type": "string"}, "parent": {"type": "string"}, "hidden": {"type": "boolean"},
             "material": {"type": "string"},
             "position": {"$ref": "#/$defs/vec3"}, "rotation": {"$ref": "#/$defs/vec3"},
             "scale": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/vec3"}]},
@@ -128,6 +128,7 @@ nonisolated enum ExplainInstructions {
         - A beat's actions happen when its sentence starts: reveal the parts it introduces, label what it names,
           run the flow it describes, cut away to show what's inside, move the camera to a named pose.
         - Every part that a beat reveals stays hidden until then; parts no beat reveals are there from the start.
+          Set "hidden": true on each part a later beat reveals, so the window can show the opening view before the beats arrive.
         - "focus" is the part the pointer moves to while the beat is spoken. Set pointScreen when the sentence refers to
           what's on the user's screen.
         - Never state a fact you're unsure of. Prefer a simpler true sentence to a detailed doubtful one.

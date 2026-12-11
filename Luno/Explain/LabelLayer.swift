@@ -127,7 +127,7 @@ nonisolated enum LabelLayout {
 enum ExplainLabelFont {
     static let size: CGFloat = 16
     static var nsFont: NSFont {
-        NSFont(name: "Noteworthy-Bold", size: size) ?? NSFont(name: "ChalkboardSE-Bold", size: size) ?? .systemFont(ofSize: size, weight: .semibold)
+        LunoDS.Explain.handwriting(size: size)
     }
     static var font: Font { Font(nsFont) }
 

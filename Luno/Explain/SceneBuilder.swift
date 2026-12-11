@@ -35,8 +35,13 @@ final class ExplainScene {
     static let revealDuration = 0.5
     static let cameraMoveDuration = 0.9
 
-    init(spec: SceneSpec) {
+    /// Beats are still arriving: labels and flows wait until a beat names them.
+    private(set) var isStreaming: Bool
+
+    init(spec: SceneSpec, streaming: Bool = false) {
         self.spec = spec
+        isStreaming = streaming
+        partsEverLabelled = streaming ? Set(spec.labels.map(\.part)) : Self.labelledByBeats(spec.beats)
         currentPose = spec.camera.start
         scene.background.contents = ClayLook.canvas
         objectRoot.name = "object"
@@ -150,7 +155,7 @@ final class ExplainScene {
             return nil
         case .text3d(let text, let size, let depth):
             let shape = SCNText(string: text, extrusionDepth: CGFloat(depth / max(size, 0.01)))
-            shape.font = NSFont.systemFont(ofSize: 1, weight: .bold)
+            shape.font = LunoDS.Explain.lettering
             shape.flatness = 0.005
             shape.chamferRadius = 0.02
             shape.materials = [surface]
@@ -185,7 +190,7 @@ final class ExplainScene {
     }
 
     private func buildFlows() {
-        let runByBeat = Set(spec.beats.flatMap { $0.actions.filter { $0.kind == .flow }.flatMap(\.targets) })
+        let runByBeat = isStreaming ? Set(spec.flows.map(\.id)) : Set(spec.beats.flatMap { $0.actions.filter { $0.kind == .flow }.flatMap(\.targets) })
         for flow in spec.flows {
             let node = FlowArrows.node(for: flow)
             node.name = "flow.\(flow.id)"
@@ -334,7 +339,7 @@ final class ExplainScene {
             content.runAction(.sequence([up, down]), forKey: "highlight")
             let materials = content.geometry?.materials ?? []
             let previous = materials.map { $0.emission.contents }
-            for material in materials { material.emission.contents = NSColor(white: 0.22, alpha: 1) }
+            for material in materials { material.emission.contents = LunoDS.Explain.highlightGlow }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(700))
                 for (material, emission) in zip(materials, previous) { material.emission.contents = emission }
@@ -406,7 +411,26 @@ final class ExplainScene {
 
     /// Parts a label action has named so far.
     private(set) var labelledParts: Set<String> = []
-    private lazy var partsEverLabelled = Set(spec.beats.flatMap { $0.actions.filter { $0.kind == .label }.flatMap(\.targets) })
+    private var partsEverLabelled: Set<String>
+
+    private static func labelledByBeats(_ beats: [SceneSpec.Beat]) -> Set<String> {
+        Set(beats.flatMap { $0.actions.filter { $0.kind == .label }.flatMap(\.targets) })
+    }
+
+    /// The last beat has arrived: whatever no beat shows (labels, flows, hidden parts) appears now.
+    func finishStreaming(beats: [SceneSpec.Beat]) {
+        guard isStreaming else { return }
+        isStreaming = false
+        partsEverLabelled = Self.labelledByBeats(beats)
+        let runByBeat = Set(beats.flatMap { $0.actions.filter { $0.kind == .flow }.flatMap(\.targets) })
+        runFlows(spec.flows.map(\.id).filter { !runByBeat.contains($0) })
+        let shownByBeat = Set(beats.flatMap { $0.actions.filter { $0.kind == .reveal || $0.kind == .label }.flatMap(\.targets) })
+        let neverShown = spec.parts.map(\.id).filter { !templateParts.contains($0) && !isVisible($0) && !shownByBeat.contains($0) }
+        if !neverShown.isEmpty {
+            reveal(neverShown)
+            if !isUserSteering { frameVisible(animated: true) }
+        }
+    }
 
     func perform(_ action: SceneSpec.Action, animated: Bool) {
         switch action.kind {

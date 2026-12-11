@@ -66,7 +66,7 @@ struct ExplainMeshTests {
 
     @Test(arguments: 0..<25)
     func labelsNeverOverlapOrLeaveTheWindow(seed: Int) {
-        var generator = SeededGenerator(seed: UInt64(seed) &+ 11)
+        var generator = MeshSeededGenerator(seed: UInt64(seed) &+ 11)
         let bounds = CGRect(x: 0, y: 0, width: 640, height: 420)
         let count = 1 + Int(generator.next() % 9)
         let inputs = (0..<count).map { index in
@@ -83,7 +83,7 @@ struct ExplainMeshTests {
     }
 }
 
-private struct SeededGenerator: RandomNumberGenerator {
+private struct MeshSeededGenerator: RandomNumberGenerator {
     var state: UInt64
     init(seed: UInt64) { state = seed == 0 ? 0x9E3779B97F4A7C15 : seed }
     mutating func next() -> UInt64 {

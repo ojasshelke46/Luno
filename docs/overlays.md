@@ -33,6 +33,7 @@
 | Ghost cursors | `ghostCursor` | tasks | A computer task acts | Follow the task | When the task ends | Until its task ends | **Yes** (shows what's being driven) |
 | Take-over border | `takeOverBorder` | tasks | Luno borrows your real cursor | Full screen, click-through | When the borrowed step ends; moving your mouse stops it | Until its task ends | **Yes** |
 | Drawings and ink | `drawing` | voice | Visual walkthroughs, hand ink | Click-through layer | Escape; the next question | Until the next question | No |
+| Explainer window | `explainer` | explain | "How does this work?" about something on screen (Explain Mode) | On the emptiest half of the screen; drag the title bar | ✕; Escape twice; the next explanation replaces it | Until closed | No |
 
 ## Tests
 

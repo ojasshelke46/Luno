@@ -122,7 +122,8 @@
      ]
     ]
    },
-   "material": "ash"
+   "material": "ash",
+   "hidden": true
   },
   {
    "id": "crust",
