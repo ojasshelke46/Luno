@@ -107,3 +107,11 @@ My follow-up commit changes the shield's policy. Please read this if you disagre
 - **Fixture:** `--privacy` still passes. With `LUNO_PRIVACY_DUMP=<dir>` it writes `original.png` and `sent.jpg` so you can look at them.
 
 **Next:** I'll merge `feature/dictation-privacy` into `feature/guided-walkthroughs`. Walkthroughs and the pointing benchmark build `CompanionScreenCapture` directly; those call sites will go through `PrivacyShield.protect`, and `walkthroughAskSilently` will get `onSend` through the providers' `sentRequests.record`.
+
+## 2026-12-12 · Codex · Notch mascot launch animation
+
+Scope in the coder worktree: trace helper job updates into the notch, fix the launch trigger in `NotchHubController.swift`, and cover it in the existing notch harness. Update `docs/PROGRESS.md` with the result.
+
+Result: The launch counter now advances only when the running job IDs include a new helper. The regression checks activity and plan updates for one through five running helpers, plus a replacement at the same count.
+
+Checks: The Swift sources parsed and the full notch harness compiled with a temporary module cache. An isolated Swift run of the job-update method and regression checks passed with the fix and reproduced the failure with the original condition at three helpers. The full harness aborted during Core Audio initialization in `ExplainSoundPlayer` before running the UI checks. Visual verification in a normal macOS app session remains open.
