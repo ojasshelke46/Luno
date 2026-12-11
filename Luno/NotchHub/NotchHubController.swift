@@ -580,7 +580,8 @@ final class NotchHubController {
             if let job = jobs.first(where: { justFinished.contains($0.id) }) { showNotice(for: job) }
         }
         let running = Set(jobs.filter(\.isRunning).map(\.id))
-        if !running.subtracting(knownRunningJobIDs).isEmpty { model.helperLaunchCount += 1 }
+        // A big launch gets an extra squish so the mascot feels busy.
+        if !running.subtracting(knownRunningJobIDs).isEmpty || running.count >= 3 { model.helperLaunchCount += 1 }
         knownRunningJobIDs = Set(jobs.filter(\.isRunning).map(\.id))
         let asking = Set(jobs.filter { $0.needsYou != nil }.map(\.id))
         if !asking.subtracting(knownQuestionJobIDs).isEmpty {
