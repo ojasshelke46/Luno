@@ -367,14 +367,15 @@ final class ResponseCardController {
     }
 
     private func present(_ view: some View, in panel: NSPanel, frame: CGRect) {
-        panel.contentView = CardHostingView(rootView: view)
+        panel.contentView = CardHostingView(rootView: AnyView(view))
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
     }
 }
 
 
-private final class CardHostingView<Content: View>: NSHostingView<Content> {
+/// Not generic: Swift 6.3's optimizer crashes inlining a generic NSHostingView subclass's deinit in Release builds.
+private final class CardHostingView: NSHostingView<AnyView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 

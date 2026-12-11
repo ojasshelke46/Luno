@@ -52,7 +52,7 @@ final class DiagramCardController: ObservableObject {
         renderer.render(spec, stepByStep: stepByStep)
         let panel = makePanel()
         panel.identifier = NSUserInterfaceItemIdentifier("LunoDiagramCard")
-        panel.contentView = CardHostingFirstMouseView(rootView: DiagramCardView(controller: self, dragger: dragger).lunoThemed())
+        panel.contentView = CardHostingFirstMouseView(rootView: AnyView(DiagramCardView(controller: self, dragger: dragger).lunoThemed()))
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
         let area = (screen?.visibleFrame ?? .zero).insetBy(dx: 12, dy: 12)
         let height = min(area.height, diagramHeight + 150)
@@ -239,7 +239,8 @@ private struct DiagramCardView: View {
     }
 }
 
-/// Takes the first click without the panel becoming key first.
-private final class CardHostingFirstMouseView<Content: View>: NSHostingView<Content> {
+/// Takes the first click without the panel becoming key first. Not generic: Swift 6.3's optimizer
+/// crashes inlining a generic NSHostingView subclass's deinit in Release builds.
+private final class CardHostingFirstMouseView: NSHostingView<AnyView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
