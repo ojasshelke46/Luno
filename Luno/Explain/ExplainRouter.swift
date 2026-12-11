@@ -47,6 +47,25 @@ nonisolated enum ExplainRouter {
         #"समझाओ"#, #"समझा\s+(दो|दीजिए)"#, #"समझाइए"#, #"समजाव"#, #"समजावून"#,
     ]
 
+    /// Asking what a thing is made of: its structure, anatomy or parts.
+    static let structurePatterns = [
+        #"\b(structure|anatomy|cross[\s-]?section|cut\s?away|internal\s+parts|inner\s+parts|parts\s+of|components\s+of|made\s+up\s+of)\b"#,
+        #"\bhow\s+(is|are)\b.{1,60}\bbuilt\b"#,
+        #"\b(banawat|banavat|sanrachna|rachna|dhancha|dhacha)\b"#,
+        #"संरचना"#, #"बनावट"#, #"ढांचा"#, #"ढाँचा"#, #"रचना"#,
+    ]
+
+    /// Asking for a diagram or a labelled drawing.
+    static let diagramPatterns = [
+        #"\b(diagram|diagrams|schematic|labell?ed\s+(drawing|sketch|picture))\b"#, #"डायग्राम"#, #"आरेख"#,
+    ]
+
+    /// Drawing on what's already on screen ("mark it on this picture"): the voice answer draws there.
+    static let onScreenPatterns = [
+        #"\b(on|over)\s+(this|the|my|that)\s+(screen|image|picture|photo|screenshot|page|pic)\b"#,
+        #"\b(mark|circle|annotate|highlight|underline)\s+(it|this|that|them|the|on)\b"#, #"\bdraw\s+on\b"#,
+    ]
+
     /// Using an app, or reading text: the voice answer (pointing, underlining) fits better.
     static let interfacePatterns = [
         #"\bhow\s+(do|can|should)\s+i\b"#, #"\bhow\s+to\b"#, #"\bwhere\s+(is|are|do|can)\b"#,
@@ -69,6 +88,10 @@ nonisolated enum ExplainRouter {
         if visual { return true }
         let aboutInterface = matches(text, interfacePatterns)
         if matches(text, mechanismPatterns) { return !aboutInterface && !matches(text, notMechanism) }
+        // "Tell me this windmill's structure in a diagram", "explain it with a diagram": the explainer draws it.
+        // Drawing on the screenshot itself, and app or text questions, stay with the voice answer.
+        let structure = matches(text, structurePatterns), diagram = matches(text, diagramPatterns)
+        if (structure || (diagram && matches(text, explainPatterns))) && !aboutInterface && !matches(text, onScreenPatterns) { return true }
         // "Explain this" alone needs something inked, and something that isn't a control or text.
         return hasInk && matches(text, explainPatterns) && !aboutInterface
     }

@@ -30,6 +30,13 @@ struct ExplainRouterTests {
         "show me how a lock works",
         "explain gears in 3D",
         "समझाओ और दिखाओ कैसे बिजली बनती है",
+        "Tell me this windmill structure and in diagram draw diagram of it",
+        "what is the structure of a wind turbine",
+        "anatomy of the human eye",
+        "explain a transformer with a diagram",
+        "show the parts of a flower",
+        "is windmill ki banawat batao",
+        "पवनचक्की की संरचना बताओ",
     ])
     func opens(_ question: String) {
         #expect(ExplainRouter.wants(question))
@@ -48,6 +55,10 @@ struct ExplainRouterTests {
         "how do these two compare",
         "what time is it",
         "explain this",
+        "what's the structure of this page",
+        "draw a diagram on this screenshot",
+        "make a flowchart of my morning routine",
+        "highlight the structure on the screen",
     ])
     func staysOut(_ question: String) {
         #expect(!ExplainRouter.wants(question))

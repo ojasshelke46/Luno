@@ -184,8 +184,9 @@ private struct AnimatedScreenMark: View {
                 Text(verbatim: number)
                     .font(LunoDS.headingFont(size: 16)).foregroundStyle(LunoDS.Colors.onAccent)
                     .frame(width: 30, height: 30)
-                    .background(Circle().fill(outline).offset(x: 3, y: 3))
+                    // The first background sits nearest the text: the colour, then the hard shadow behind it.
                     .background(Circle().fill(nib))
+                    .background(Circle().fill(outline).offset(x: 3, y: 3))
                     .overlay(Circle().strokeBorder(outline, lineWidth: LunoDS.Border.small))
                     .position(mark.start)
                     .scaleEffect(progress, anchor: .center)
@@ -195,8 +196,10 @@ private struct AnimatedScreenMark: View {
                         .font(LunoDS.bodyFont(size: 13, weight: .bold))
                         .foregroundStyle(LunoDS.Colors.onAccent).lineLimit(1)
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule(style: .circular).fill(outline).offset(x: 3, y: 4))
+                        // The colour first (nearest the text), the hard shadow behind it; the other way
+                        // round the shadow covers the pill and the label reads as a black blob.
                         .background(Capsule(style: .circular).fill(nib))
+                        .background(Capsule(style: .circular).fill(outline).offset(x: 3, y: 4))
                         .overlay(Capsule(style: .circular).strokeBorder(outline, lineWidth: LunoDS.Border.small))
                         .frame(maxWidth: max(64, geometry.size.width - mark.start.x), alignment: .leading)
                         .offset(x: min(mark.start.x, max(0, geometry.size.width - 64)),

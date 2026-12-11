@@ -1182,6 +1182,16 @@ The second live run explained the turbofan, but there were two problems.
   - The speaking look now follows playback: on while a beat is heard, off on pause, stop or end.
   - The player watches the voice's reply number. If its reply was replaced, it finishes (all text sent) or pauses, and leaves the new line playing.
 
+### Prompt 12L: "this windmill's structure in a diagram", and black labels on screen (2026-12-11)
+
+**The windmill request never reached Explain Mode.** "Tell me this windmill structure and in diagram draw diagram…" matched none of its patterns, which were only "how does … work", "show me how", "in 3D" and "animate". It went to the voice answer, which drew on the screenshot instead.
+- `ExplainRouter` now also takes:
+  - structure or anatomy questions ("structure", "anatomy", "parts of", "cross-section", "banawat", "संरचना");
+  - "explain … with a diagram".
+- Still left to the voice answer: drawing on the screenshot itself ("on this picture", "mark it"), app or text questions ("structure of this page"), and flowcharts.
+
+**The labels drawn on screen were black blobs.** The label pill's hard shadow was added as the first `.background`, and SwiftUI layers each later background behind the earlier ones. The shadow covered the yellow pill and its dark text. The numbered badges had the same order. Both are fixed.
+
 - Checks:
   - unit tests: 376 pass, including the new `ExplainVisibilityTests`;
   - `test-explain.sh all` passes, and the turbofan snapshot now shows every stage through the opening;
