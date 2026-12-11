@@ -171,6 +171,7 @@ final class DemoDirector: ObservableObject {
         let script = try DemoScript.load(from: folder.appendingPathComponent("demo_day.json"))
         self.config = config
         self.script = script
+        fillDefaultValues(config)
         composio?.multiExecuteTool = config.string("composio.multi_execute_tool", default: "COMPOSIO_MULTI_EXECUTE_TOOL")
         audio.levels = .init(master: Float(config.number("audio.master", default: 0.9)), voice: Float(config.number("audio.voice", default: 1)),
                              music: Float(config.number("audio.music", default: 0.32)), sfx: Float(config.number("audio.sfx", default: 0.75)),
@@ -186,6 +187,21 @@ final class DemoDirector: ObservableObject {
                                           branchPrefix: config.string("github.coder_branch_prefix", default: "demo/coder-live"),
                                           title: config.string("github.pr_title", default: "Fix notch stutter when 3+ agents launch")))
         return (config, script)
+    }
+
+    /// Details a line needs before live data arrives (or when it never does): the crash's line from the real
+    /// Go file, and the config's "fallback_values" (vague words, never made-up numbers), so no line is dropped.
+    private func fillDefaultValues(_ config: DemoConfig) {
+        if variables["error_line"] == nil, let source = DemoPaths.folder?.appendingPathComponent("fixtures/crashy_api/main.go"),
+           let text = try? String(contentsOf: source, encoding: .utf8),
+           let index = text.components(separatedBy: "\n").firstIndex(where: { $0.contains("user.Name") }) {
+            variables["error_line"] = String(index + 1)
+        }
+        if case .object(let defaults)? = config.value("fallback_values") {
+            for (key, value) in defaults where variables[key] == nil {
+                if case .string(let text) = value { variables[key] = text }
+            }
+        }
     }
 
     var demoRepo: String { (config?.string("github.owner") ?? "") + "/" + (config?.string("github.demo_repo") ?? "") }
@@ -319,7 +335,8 @@ final class DemoDirector: ObservableObject {
                 check("email-\(key)", "Email from \(card.sender)", .ok, card.subject)
             } catch { check("email-\(key)", "Email: \(key)", .failed, error.localizedDescription) }
         }
-        variables["deck_sender_line"] = config.string("senders.deck.spoken_line")
+        let spoken = config.string("senders.deck.spoken_line")
+        if !spoken.isEmpty && !spoken.hasPrefix("FILL_ME") { variables["deck_sender_line"] = spoken }
         // The reply draft: saved, never sent.
         if let deck = emails.first, ledger["draft_id"] == nil {
             do {
@@ -520,7 +537,7 @@ final class DemoDirector: ObservableObject {
         guard let script, let config else { finishRun(); return }
         voiceCacheTask?.cancel()
         voiceCacheTask = nil
-        let essentials: Task<Void, Never>? = isPrewarmed || mode == .offline ? nil : Task { [weak self] in await self?.quickPrewarm() }
+        if !isPrewarmed && mode != .offline { Task { [weak self] in await self?.quickPrewarm() } }
         // The closing line needs {{ojas_words}}: render it while the show runs.
         if let closing = script.beats.first(where: { $0.closing != nil })?.closing {
             let text = DemoText.fill(closing, variables)
@@ -537,8 +554,7 @@ final class DemoDirector: ObservableObject {
         for beat in script.beats where config.isBeatEnabled(beat.id) && (onlyBeat == nil || beat.id == onlyBeat) {
             guard isRunning, !Task.isCancelled else { break }
             if !first { try? await Task.sleep(for: .milliseconds(Int(script.gapBetweenBeatsMilliseconds))) }
-            // After the opening, each beat waits for the quick prewarm (it's usually done by then).
-            if !first, let essentials { await essentials.value }
+            // The quick prewarm runs alongside; no beat waits for it (lines are voiced ahead, details have defaults).
             first = false
             await play(beat)
         }
@@ -593,13 +609,19 @@ final class DemoDirector: ObservableObject {
         stage.model.timer = DemoTimerInfo(beat: beat.id, target: beat.start, actual: started.timeIntervalSince(runStarted))
         if isPaused { await waitWhilePaused() }
 
-        let offline = mode == .offline
+        var offline = mode == .offline
+        // With a recording, a failure plays it ("the one I made earlier"). Without one, Luno keeps talking:
+        // the beat's lines are said and only the live steps that failed are left out, so the show never goes quiet.
+        let hasRecording = fallbackURL(beat.id) != nil
         if beat.isLive && !offline, let problem = await networkProblem(for: beat) {
             errors.append(problem)
-            await playFallback(beat, sayFallbackLine: true)
-            records.append(BeatRecord(id: beat.id, start: started.timeIntervalSince(runStarted), end: Date().timeIntervalSince(runStarted),
-                                      live: false, fallback: true, errors: errors))
-            return
+            if hasRecording {
+                await playFallback(beat, sayFallbackLine: true)
+                records.append(BeatRecord(id: beat.id, start: started.timeIntervalSince(runStarted), end: Date().timeIntervalSince(runStarted),
+                                          live: false, fallback: true, errors: errors))
+                return
+            }
+            offline = true
         }
         if beat.isLive && offline {
             // Offline: the recording plays, Luno talks over it as if live.
@@ -618,9 +640,11 @@ final class DemoDirector: ObservableObject {
             guard let at = cueTime(cue, lines: lines, timeline: timeline) else { continue }
             children.append(Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(Int(max(0, at))))
-                guard let self, !Task.isCancelled, failure.message == nil else { return }
+                guard let self, !Task.isCancelled, failure.message == nil || !hasRecording else { return }
                 do { try await self.perform(cue, beat: beat, offline: offline) } catch {
-                    failure.message = "\(cue.step ?? cue.sound ?? "cue"): \(error.localizedDescription)"
+                    let message = "\(cue.step ?? cue.sound ?? "cue"): \(error.localizedDescription)"
+                    failure.message = message
+                    failure.all.append(message)
                 }
             })
         }
@@ -634,13 +658,13 @@ final class DemoDirector: ObservableObject {
         let deadline = Date().addingTimeInterval(beat.maxDuration)
         // Checked every 50 ms, so a stuck step can't hold the run past the beat's deadline.
         while let task = beatTask, !task.isCancelled {
-            if failure.message != nil || beatFallbackRequested || skipRequested || Date() > deadline || completion.message != nil { break }
+            if (failure.message != nil && hasRecording) || beatFallbackRequested || skipRequested || Date() > deadline || completion.message != nil { break }
             try? await Task.sleep(for: .milliseconds(50))
         }
         let overran = Date() > deadline
-        if let message = failure.message { errors.append(message) }
+        errors += failure.all
         if overran { errors.append("over \(Int(beat.maxDuration)) s") }
-        if failure.message != nil || beatFallbackRequested || (overran && beat.isLive) {
+        if hasRecording && (failure.message != nil || (overran && beat.isLive)) || beatFallbackRequested {
             cancelBeat()
             audio.stopVoice()
             await playFallback(beat, sayFallbackLine: true)
@@ -1135,6 +1159,7 @@ final class DemoDirector: ObservableObject {
 @MainActor
 final class DemoBeatFailure {
     var message: String?
+    var all: [String] = []
 }
 
 // MARK: - Hotkeys

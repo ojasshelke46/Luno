@@ -199,6 +199,22 @@ struct DemoDayTests {
         #expect(finished && started == 1 && otherVoices.isEmpty)
     }
 
+    @Test("Before any setup, every line of the show is still said: nothing dropped, no FILL_ME, no {{braces}}")
+    func everyLineIsSaidBeforeSetup() throws {
+        let director = DemoDirector()
+        try director.reload()
+        let script = try Self.script()
+        let lines = director.soundCheckLines()
+        #expect(lines.count == script.beats.flatMap(\.lines).count + 1)
+        for (text, _) in lines {
+            #expect(!text.contains("{{") && !text.contains("FILL_ME"), "\(text.prefix(60))")
+        }
+        #expect(lines.contains { $0.0.contains("line 28") })
+        let speech = lines.map(\.0).joined(separator: " ").split(separator: " ").count
+        // About 3:30 of speech at Sarvam's pace (2.6 to 2.8 words a second), music and gaps around it.
+        #expect((480...650).contains(speech), "\(speech) words")
+    }
+
     @Test("Lines go to Sarvam whole, never as tiny sentences")
     func linesGoWhole() throws {
         let roast = try #require(try Self.script().beats.first { $0.id == "roast" }?.lines.first?.text)

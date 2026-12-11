@@ -128,5 +128,11 @@
     "_readme": "For Ojas only. Filled by setup.sh when it plants the bug; the Coder is never told.",
     "file": "",
     "line": 0
+  },
+  "fallback_values": {
+    "_readme": "Said when live data isn't there yet, so no line is dropped. Vague words only, never invented numbers. Live data replaces these at prewarm.",
+    "unread_count": "a lot of",
+    "deck_sender_line": "someone",
+    "source_count": "several"
   }
 }
