@@ -619,6 +619,7 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
 - **Tests:** the notch suite now checks the pulse, the notice and its fold-away, and the Focus dot. There are new `notch-notice` and `notch-needs-you` snapshots. Notch, voice, drawing, agents and design all pass, and so does the Xcode build.
 - **To check on your Mac:** macOS may only grant Focus status to apps with the Communication Notifications capability. If Settings never asks, the dot mode stays off. Everything else still works.
 - **12C is complete.** Not done: syncing chats and memories to Supabase. It needs new tables and a decision on who holds the encryption key.
+- **2026-12-12 mascot fix:** The Home mascot squishes only when a new helper starts. The notch harness covers progress updates with one through five running helpers and a new helper replacing one at the same running count.
 
 ### Fix: hub resizing and the stuck menu panel (2026-11-30)
 

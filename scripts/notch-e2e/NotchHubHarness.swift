@@ -278,6 +278,8 @@ struct NotchHubHarness {
         model.isFocusOn = false
         print("PASS  jobs: needs-you pulses the pill, a click opens Home at the question; finishing flashes a check and a notice that folds away; Focus keeps it to a dot")
 
+        try checkHelperLaunchAnimation(hub: hub, model: model, folder: folder)
+
         model.onClickPill()
         model.onTogglePopOut()
         try check(model.isPoppedOut && window.isMovableByWindowBackground, "pops out into a movable window")
@@ -367,6 +369,42 @@ struct NotchHubHarness {
         print("PASS  menu panel: \(Int(tall.fittingSize.height)) pt of content scrolls inside a 500 pt limit")
         UserDefaults.standard.removeObject(forKey: "notchHubSize")
         hub.stop()
+    }
+
+    static func checkHelperLaunchAnimation(hub: NotchHubController, model: NotchHubModel, folder: URL) throws {
+        defer { hub.jobsChanged([]) }
+        let tasks = [
+            "Compare train routes", "Summarise meeting notes", "कल की तैयारी करो",
+            "Write a release checklist", "Find the latest invoice",
+        ]
+        let jobs = tasks.enumerated().map { index, task in
+            AgentCenter.Job(id: "launch-\(index)", title: task, task: task, folder: folder, startedAt: Date())
+        }
+
+        for count in 1...jobs.count {
+            hub.jobsChanged([])
+            var running = Array(jobs.prefix(count))
+            let beforeLaunch = model.helperLaunchCount
+            hub.jobsChanged(running)
+            try check(model.helperLaunchCount == beforeLaunch + 1, "launching \(count) helpers triggers one squish")
+
+            running[0].activity = "Reading results"
+            hub.jobsChanged(running)
+            try check(model.helperLaunchCount == beforeLaunch + 1 && model.jobs.first?.activity == "Reading results",
+                      "activity updates with \(count) helpers refresh the hub without another squish")
+
+            running[0].plan = [.init(text: "Gather sources", status: .completed)]
+            hub.jobsChanged(running)
+            try check(model.helperLaunchCount == beforeLaunch + 1 && model.jobs.first?.stepsDone == 1,
+                      "plan updates with \(count) helpers refresh the hub without another squish")
+        }
+
+        let beforeReplacement = model.helperLaunchCount
+        let replacement = AgentCenter.Job(id: "replacement", title: "Review the schedule", task: "Review the schedule",
+                                          folder: folder, startedAt: Date())
+        hub.jobsChanged(Array(jobs.dropFirst()) + [replacement])
+        try check(model.helperLaunchCount == beforeReplacement + 1, "a new helper triggers a squish when the running count stays the same")
+        print("PASS  mascot: launch batches and replacement trigger the squish, activity and plan updates do not")
     }
 
     struct Failure: Error, CustomStringConvertible { let description: String; init(_ text: String) { description = text } }
