@@ -226,8 +226,12 @@ nonisolated enum DemoText {
             .components(separatedBy: CharacterSet.letters.union(.whitespaces).inverted).joined(separator: " ")
             .split(separator: " ").joined(separator: " ") + " "
         if phrases.contains(where: { normalised.contains(" " + $0.lowercased() + " ") }) { return true }
-        // "what … can you do", "show … what you can do", with a word or two between.
-        let loose = [#"\bwhat\b(\s+\w+){0,2}\s+can\s+you\s+do\b"#, #"\bshow\b(\s+\w+){0,2}\s+what\s+you\s+can\s+do\b"#, #"\bwhat\s+are\s+you\s+capable\s+of\b"#]
+        // "what … can you do", "tell me what you can do", "show … what you can", with a word or two between.
+        // Speech recognition often drops the last word when the key comes up early, so a line that
+        // ends on "what can you" or "what you can" counts too.
+        let loose = [#"\bwhat\b(\s+\w+){0,2}\s+can\s+you\s+do\b"#, #"\bwhat\s+you\s+can\s+do\b"#,
+                     #"\b(tell|show)\b(\s+\w+){0,2}\s+what\s+you\s+can\b"#, #"\bwhat\b(\s+\w+){0,2}\s+(can\s+you|you\s+can)\s*$"#,
+                     #"\bwhat\s+are\s+you\s+capable\s+of\b"#]
         return loose.contains { normalised.range(of: $0, options: .regularExpression) != nil }
     }
 

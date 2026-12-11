@@ -79,7 +79,9 @@ struct DemoDayTests {
     @Test("The trigger is loose about wording and strict about meaning", arguments: [
         ("Hey Luno, what can you do?", true), ("what all can you do", true), ("Luno, show them what you can do", true),
         ("show us what you can do", true), ("so what exactly can you do", true), ("what are you capable of", true),
+        ("Hey Luna, tell me what you can", true), ("tell me what you can do", true), ("so what can you", true),
         ("what can I do about this error", false), ("can you do my homework", false), ("what time is it", false),
+        ("what can you see on my screen", false),
     ])
     func trigger(_ transcript: String, _ expected: Bool) throws {
         #expect(DemoText.isTrigger(transcript, phrases: try Self.config().strings("trigger_phrases")) == expected)
