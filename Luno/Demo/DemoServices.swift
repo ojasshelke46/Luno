@@ -247,7 +247,7 @@ final class DemoComposio {
                 "thought": "Luno demo step", "current_step": "DEMO",
             ]], timeout: timeout)
         }
-        if (result["isError"] as? Bool) == true { throw DemoError("\(slug) failed: \(Self.text(of: result).prefix(200))") }
+        if (result["isError"] as? Bool) == true { throw DemoError("\(slug) failed: \(DemoJSON.failureReason(in: Self.text(of: result)))") }
         let text = Self.text(of: result)
         return JSONValue.parse(text) ?? .string(text)
     }
@@ -260,6 +260,21 @@ final class DemoComposio {
 // MARK: - Reading Composio results
 
 nonisolated enum DemoJSON {
+    /// What a failed tool call actually said. Composio nests the reason (`message` or `error`) a few levels
+    /// down in a JSON envelope, and the checklist only has room for a line, so the envelope is dropped.
+    static func failureReason(in text: String) -> String {
+        if let parsed = JSONValue.parse(text) {
+            for key in ["message", "error"] {
+                let reasons = all(key, in: parsed).compactMap { value -> String? in
+                    if case .string(let reason) = value, !reason.isEmpty { return reason }
+                    return nil
+                }
+                if let reason = reasons.first { return String(reason.prefix(300)) }
+            }
+        }
+        return String(text.prefix(200))
+    }
+
     /// Every value under `key`, anywhere in the tree (Composio wraps results differently per tool).
     static func all(_ key: String, in value: JSONValue) -> [JSONValue] {
         switch value {

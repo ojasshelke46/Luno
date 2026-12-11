@@ -85,6 +85,8 @@ final class DemoDirector: ObservableObject {
     private(set) var script: DemoScript?
     /// {{name}} values, filled at prewarm (and ojas_words at the trigger).
     private(set) var variables: [String: String] = [:]
+    /// Said in place of the unread count when Gmail can't give one.
+    static let unreadCountFallback = "dozens of"
     private var rendered: [String: DemoVoice.Rendered] = [:]
     private var emails: [DemoEmailCard] = []
     private var quiz: DemoQuiz?
@@ -275,10 +277,11 @@ final class DemoDirector: ObservableObject {
         case "config": return "Fill every FILL_ME in demo/config.json, then Prewarm again."
         case "audio", "sounds": return "Run: swift demo/tools/make_audio.swift demo (it writes demo/sfx and demo/music)."
         case "github", "pr_a_number", "pr_b_number", "commits": return "Run: gh auth status; then demo/setup.sh github."
-        case "composio", "unread", "draft": return "Sign in to Luno and connect Gmail and Google Calendar in Settings → Integrations."
+        case "composio", "draft": return "Sign in to Luno and connect Gmail and Google Calendar in Settings → Integrations."
+        case "unread": return "Click Prewarm again. If it still fails, check Gmail is connected in Settings → Integrations; meanwhile the lines say \"dozens of\" instead of a number."
         case "backup", "coder": return "Run: demo/setup.sh bug (it pushes demo/notch_stutter), then Prewarm again."
         case "fallbacks": return "Optional: Record Fallbacks in this window."
-        case "notion": return "Set notion.parent_page_id in demo/config.json, click Make Notion demo page, then Prewarm."
+        case "notion": return "In Notion, open the parent page › ••• › Connections and add Composio; check notion.parent_page_id is that page's id. Then Make Notion demo page and Prewarm."
         case "quiz": return "Run demo/setup.sh (it makes demo/fixtures/lecture.pdf)."
         case "diagram", "windows": return "Quit and reopen Luno, then Prewarm again."
         case "voice": return "Sign in to Luno, then Prewarm again (lines are made with Sarvam)."
@@ -366,12 +369,27 @@ final class DemoDirector: ObservableObject {
     private func prewarmInbox(_ config: DemoConfig) async {
         guard let composio else { return }
         do {
-            let unread = try await composio.call(config.string("composio.fetch_emails", default: "GMAIL_FETCH_EMAILS"),
-                                                 ["query": "is:unread in:inbox", "max_results": 500, "include_payload": false])
-            let count = DemoJSON.firstNumber("resultSizeEstimate", in: unread).map { Int($0) } ?? DemoJSON.messages(in: unread).count
+            // Ids only: 500 messages with their headers came back too large for Composio to return. If ids
+            // aren't accepted, one message is enough for Gmail's own estimate of the total.
+            let fetch = config.string("composio.fetch_emails", default: "GMAIL_FETCH_EMAILS")
+            let unread: JSONValue
+            do {
+                unread = try await composio.call(fetch, ["query": "is:unread in:inbox", "max_results": 500, "ids_only": true,
+                                                         "include_payload": false, "verbose": false])
+            } catch {
+                unread = try await composio.call(fetch, ["query": "is:unread in:inbox", "max_results": 1, "include_payload": false, "verbose": false])
+            }
+            let listed = DemoJSON.messages(in: unread).count
+            let estimate = DemoJSON.firstNumber("resultSizeEstimate", in: unread).map { Int($0) }
+            let count = (listed > 1 && listed < 500) ? listed : (estimate ?? listed)
             variables["unread_count"] = String(count)
             check("unread", "Unread count", .ok, "\(count)")
-        } catch { check("unread", "Unread count", .failed, error.localizedDescription) }
+        } catch {
+            // Without a count the inbox line and the closing would be skipped (they say {{unread_count}}): say
+            // "dozens of" instead of dropping them.
+            variables["unread_count"] = Self.unreadCountFallback
+            check("unread", "Unread count", .failed, error.localizedDescription)
+        }
         emails = []
         for key in ["deck", "hackathon", "mom"] {
             let sender = config.string("senders.\(key).email"), subject = config.string("senders.\(key).subject_contains")

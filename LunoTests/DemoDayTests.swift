@@ -282,4 +282,14 @@ struct DemoDayTests {
             try png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("luno-demo-final.png"))
         }
     }
+
+    @Test("A failed Composio call shows its reason, not the JSON envelope round it")
+    func composioFailureReason() {
+        let notion = #"{"successful":false,"data":{"results":[{"response":{"successful":false,"data":{"message":"No Notion page or database found with exact title 'FILL_ME'."}}}]}}"#
+        #expect(DemoJSON.failureReason(in: notion) == "No Notion page or database found with exact title 'FILL_ME'.")
+        let gmail = #"{"successful":false,"data":{"results":[{"error":"The tool response payload is too large"}]}}"#
+        #expect(DemoJSON.failureReason(in: gmail) == "The tool response payload is too large")
+        #expect(DemoJSON.failureReason(in: "plain words") == "plain words")
+        #expect(DemoDirector.unreadCountFallback == "dozens of")
+    }
 }
