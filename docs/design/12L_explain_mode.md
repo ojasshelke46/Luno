@@ -46,8 +46,9 @@ Luno/Explain/
   InkTrail.swift              fading Catmull-Rom trail on the overlay; strokes with timestamps
   ExplainRequest.swift        what goes to the brain: shot, shot+ink, crop (+20%), strokes, word alignment
   ExplainRouter.swift         when a turn is an explainer (IntentRouter rule; no topic words)
-  SceneSpec.swift             Codable spec, validation, repair, streaming decoder
-  SceneSpec.schema.json       the schema given to the model
+  ExplainJSON.swift           lenient JSON values and the streaming decoder (fields and array elements as they close)
+  SceneSpec.swift             spec types, parsing with repair, limits, validation, stream assembler
+  ExplainInstructions.swift   the JSON Schema and instructions given to the model
   SceneBuilder.swift          spec → SceneKit nodes (primitives, lathe, extrude, tube, blob, array, text3d)
   ClayLook.swift              materials, lights, AO, contact shadow, cutaway clip + hatch
   ExplainerWindow.swift       floating non-activating panel, title, hover controls, captions
@@ -96,7 +97,7 @@ Geometry types: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`
 | Slice | Contents | Done when |
 |---|---|---|
 | L1 ✅ | Ink trail, cursor badge, notch words + indicators, Clear chip, toast | Matches frames 01, 05, 06 and 07 side by side |
-| L2 | Spec, validation, repair, streaming decoder, schema | Unit tests for 40 generated specs and malformed input |
+| L2 ✅ | Spec, validation, repair, streaming decoder, schema | Unit tests for 40 generated specs and malformed input |
 | L3 | SceneKit builder, clay look, cutaway, labels, flows, camera | Snapshot of 10 fixed subjects at each beat end |
 | L4 | Beat player with speech, ghost pointer, screen marks (outline, target, arrow, underline, label) | Beats and audio stay within 300 ms in the harness |
 | L5 | Brain instructions, routing, resolve "this", verifier, web check, follow-ups, languages | ExplainEval routing and resolution graders |
