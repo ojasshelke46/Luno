@@ -276,6 +276,44 @@ enum DemoStageMode {
         }
     }
 
+    /// The apps Luno drives during the run, by bundle id and path.
+    static let automationTargets: [(bundle: String, name: String, path: String)] = [
+        ("com.apple.Terminal", "Terminal", "/System/Applications/Utilities/Terminal.app"),
+        ("com.google.Chrome", "Google Chrome", "/Applications/Google Chrome.app"),
+        ("com.apple.systemevents", "System Events", "/System/Library/CoreServices/System Events.app"),
+    ]
+
+    /// Opens each app (macOS only asks about a running one), then asks for permission to control it.
+    /// macOS shows its own "Luno wants to control …" dialog for each; only the user can say OK.
+    static func requestAutomation() async -> [String: Bool] {
+        var results: [String: Bool] = [:]
+        for target in automationTargets {
+            guard FileManager.default.fileExists(atPath: target.path) else { results[target.name] = false; continue }
+            if NSRunningApplication.runningApplications(withBundleIdentifier: target.bundle).isEmpty {
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = false
+                _ = try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: target.path), configuration: configuration)
+                for _ in 0..<20 where NSRunningApplication.runningApplications(withBundleIdentifier: target.bundle).isEmpty {
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+            }
+            // The call waits for the user's answer, so it runs off the main thread.
+            let bundle = target.bundle
+            results[target.name] = await Task.detached { askToAutomate(bundle) }.value
+        }
+        return results
+    }
+
+    nonisolated private static func askToAutomate(_ bundle: String) -> Bool {
+        var target = AEAddressDesc()
+        let status: OSStatus = bundle.withCString { pointer in
+            AECreateDesc(typeApplicationBundleID, pointer, strlen(pointer), &target) == noErr
+                ? AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, true) : -1
+        }
+        AEDisposeDesc(&target)
+        return status == noErr
+    }
+
     static func openSettings(for permission: String) {
         let pane = switch permission {
         case "accessibility": "Privacy_Accessibility"

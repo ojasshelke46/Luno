@@ -187,6 +187,8 @@ struct DemoControlView: View {
     @State private var emails: [String: Bool] = [:]
     @State private var notionMessage = ""
     @State private var permissions = DemoStageMode.permissions()
+    @State private var automationAnswers: [String: Bool] = [:]
+    @State private var askingAutomation = false
     private let poll = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -211,8 +213,19 @@ struct DemoControlView: View {
                     }
                     ForEach(permissions, id: \.0) { permission in
                         HStack {
-                            row(permission.2, permission.1, "")
-                            if !permission.2 { Button("Open") { DemoStageMode.openSettings(for: permission.0) } }
+                            row(permission.2, permission.1, permission.0 == "automation" ? automationDetail : "")
+                            if !permission.2 && permission.0 == "automation" {
+                                Button(askingAutomation ? "Asking…" : "Ask macOS") {
+                                    askingAutomation = true
+                                    Task {
+                                        automationAnswers = await DemoStageMode.requestAutomation()
+                                        permissions = DemoStageMode.permissions()
+                                        askingAutomation = false
+                                    }
+                                }
+                                .disabled(askingAutomation)
+                            }
+                            if !permission.2 { Button("Open Settings") { DemoStageMode.openSettings(for: permission.0) } }
                         }
                     }
                     Button("Check permissions again") { permissions = DemoStageMode.permissions() }
@@ -256,6 +269,12 @@ struct DemoControlView: View {
         .frame(minWidth: 520, minHeight: 600)
         .onReceive(poll) { _ in Task { emails = await demo.checkSeededEmails() } }
         .task { emails = await demo.checkSeededEmails() }
+    }
+
+    /// Which apps said no, after asking.
+    private var automationDetail: String {
+        let refused = automationAnswers.filter { !$0.value }.map(\.key).sorted()
+        return refused.isEmpty ? "" : "not allowed yet: " + refused.joined(separator: ", ")
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
