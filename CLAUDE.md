@@ -684,8 +684,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/ExplainRequest.swift` | ~245 | 12L: resolving "this" (ink, element under the pointer, front window, screen), `[ink]` alignment, and the brain request with the inked screenshot and the enlarged target. |
 | `Luno/Explain/ExplainVerifier.swift` | ~110 | 12L: structure issues, when to fact-check or web-check, the checker's prompt and reply, spoken corrections. |
 | `Luno/Explain/CompanionManager+Explain.swift` | ~170 | 12L: routes a question to Explain Mode, streams the spec into a session, records the turn and runs the check. |
+| `Luno/Explain/ExplainFollowUp.swift` | ~210 | 12L: part questions merged onto the built scene, simpler/deeper instructions, the quiz and its scoring, the chat record of an explanation. |
+| `Luno/Explain/ExplainSave.swift` | ~215 | 12L: captioned export frames, PNG, GIF, silent H.264 MP4, and the Notes HTML and AppleScript. |
+| `Luno/Explain/CompanionManager+ExplainFollowUp.swift` | ~250 | 12L: click a part, Simpler, Deeper, Quiz me, Save, and Play again from the chat. |
 | `Luno/LunoDS/LunoExplainTokens.swift` | ~50 | 12L: the explainer's canvas, lights, label ink and handwritten face. |
-| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift`, `ExplainRoutingTests.swift` | | 12L: routing, resolving "this", the checker; spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
+| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift`, `ExplainRoutingTests.swift`, `ExplainFollowUpTests.swift` | | 12L: follow-ups, saving and history; routing, resolving "this", the checker; spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
 | `scripts/explain-e2e/ExplainHarness.swift`, `scripts/test-explain.sh` | | 12L: renders the fixed subjects in `tests/ExplainEval/fixtures/` at every beat end and grades the frames. |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
@@ -791,7 +794,7 @@ open Luno.xcodeproj
 - Point-before-speech test on a controlled editor image: `scripts/test-brain-pipeline.sh` or `scripts/test-brain-pipeline.sh --live` for the user’s signed-in ChatGPT plan.
 - Privacy and dictation fixture: `scripts/test-brain-pipeline.sh --privacy` uses a local WebKit login page, actual AX and OCR, a mock provider and real keyboard delivery. Requires Accessibility access.
 - Drawing and cards on the controlled settings fixture: `scripts/test-brain-pipeline.sh --drawing`. Add `--live` to use the signed-in ChatGPT plan.
-- Explain Mode: `scripts/test-explain.sh all` renders the fixed subjects offscreen and grades each beat, streams each into a real session (speech sync, window, controls, one run on the system voice at volume 0) and writes the window snapshot. Modes `snapshots`, `beats`, `window` run one part. No app launch.
+- Explain Mode: `scripts/test-explain.sh all` renders the fixed subjects offscreen and grades each beat, streams each into a real session (speech sync, window, controls, clicking parts, drag, zoom and the PNG/GIF/MP4 saves, one run on the system voice at volume 0) and writes the window snapshot. Modes `snapshots`, `beats`, `window` run one part. No app launch.
 - Pointing accuracy: `bench/pointing/capture.sh` (labelled screenshots), then
   `bench/pointing/run.sh` (raw vs snapped hit rate → `docs/pointing-benchmark.md`);
   `bench/pointing/run.sh --self-test` needs no captures.

@@ -1111,6 +1111,15 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 345 pass (new `ExplainRoutingTests`: 15 positive and 12 negative question classes across four languages, the resolution order, ink shapes and boxes, `[ink]` alignment, the checker's reply parsing, claim and currency detection). `scripts/test-explain.sh beats` passes with the one-beat lookahead.
 - Next: L6, rotating, zooming and asking about a part; simpler/deeper; quiz me; saving; hub history.
 
+### Prompt 12L, slice L6: turning it, asking about a part, simpler or deeper, quiz, save and history (2026-12-11)
+
+- **Hands on the model.** Drag turns it, scroll or pinch zooms it (the camera then stops reframing on its own), and a click on a part highlights it, points at it and asks "What does the … do?" in the explanation's language. The answer is two or three new beats on the scene already built: the brain writes only beats, with the part, flow and pose ids it's given; any other id is dropped.
+- **After the narration.** Simpler, Deeper and Quiz me appear under the scene. Simpler and Deeper explain the same subject again in the same window (3 to 5 beats for a ten-year-old; 6 to 10 with the inner parts and correct terms). Quiz me asks three spoken multiple-choice questions, points at the part each is about, says right or not and why, and ends with the score.
+- **Save.** The save menu in the header: PNG (the frame on screen with its labels and title), GIF and MP4 (the beats replayed off screen with a slow turn per beat and the narration as captions; the video is silent), or Add to Notes (title, picture, narration, sources) through Apple Events. Files go where the user picks (Downloads first).
+- **Chat history.** An explanation's chat message keeps the brain's reply and the checker's fixes inside the encrypted message extras. **Play again** reopens it in the window. The turn is now recorded after the fact check, so the saved copy includes the corrections.
+- Checks: unit tests 353 (new `ExplainFollowUpTests`: merging part answers, quiz parsing and scoring, the chat record round trip including older messages, the player taking new beats, Notes HTML and AppleScript escaping, and exported frames becoming a GIF and an MP4 of the right length). The beats harness now also clicks every visible turbofan part, drags, zooms and writes the PNG, GIF and MP4. One older timing test (`ListeningTests.watchdogEndsAPressWhoseKeyUpWasLost`) failed once while the suite was rendering video in parallel and passed on reruns.
+- Next: L7, the 2D renderers (diagram, math stepper, chart, code trace, timeline) and the fallback after two validation failures.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

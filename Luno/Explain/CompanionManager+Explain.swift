@@ -69,41 +69,49 @@ extension CompanionManager {
                 busy.hard.append(CGRect(x: target.rect.minX, y: primaryHeight - target.rect.maxY,
                                         width: target.rect.width, height: target.rect.height))
             }
-            let session = ExplainSession(speaker: self.speechOutput, languageCode: languageCode, window: self.explainer, screen: screen,
-                                         busy: busy, drawings: self.screenDrawings, screenPointer: self.explainPointer,
-                                         captures: built.markCaptures, fallbackRegion: built.targetPixels)
-            self.explainSession = session
-            session.onFirstVisible = { timer?.mark(.explainWindowShown) }
-            session.onFirstBeat = { [weak self] in
-                timer?.mark(.explainFirstBeat)
-                self?.voiceState = .responding
-            }
-            session.onPlaybackFinished = { [weak self, weak session] in
-                guard let self, let session, self.explainSession === session else { return }
-                if self.voiceState == .responding { self.voiceState = .idle }
-            }
-            session.onFinished = { [weak self, weak session] spec in
-                guard let self, let session else { return }
-                self.explainFinished(spec, question: question, languageCode: languageCode, session: session)
-            }
-
-            do {
-                let reply = try await self.brainRouter.streamPlain(built.brainRequest,
-                    onFirstToken: { timer?.mark(.brainFirstToken, detail: $0) },
-                    onRestart: { [weak session] in session?.restartStream() },
-                    onChunk: { [weak session] in session?.feed($0) })
-                timer?.mark(.brainComplete, detail: reply.providerName)
-            } catch {
-                if Task.isCancelled || self.explainSession !== session { return }
-                timer?.mark(.turnFailed, detail: error.localizedDescription)
-            }
-            guard self.explainSession === session else { return }
-            // Whatever arrived is shown: a scene, text in the window, or a spoken apology.
-            session.finish()
+            let origin = ExplainOrigin(question: question, languageCode: languageCode, brainRequest: built.brainRequest, screen: screen, busy: busy)
+            await self.runExplain(origin, captures: built.markCaptures, fallbackRegion: built.targetPixels, timer: timer)
         }
     }
 
-    /// The reply is complete: chips, history, then the fact check.
+    /// Streams one explanation into a new session (the window is reused when it's already up).
+    func runExplain(_ origin: ExplainOrigin, captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil, timer: LunoTurnTimer?) async {
+        let session = ExplainSession(speaker: speechOutput, languageCode: origin.languageCode, window: explainer, screen: origin.screen,
+                                     busy: origin.busy, drawings: screenDrawings, screenPointer: explainPointer,
+                                     captures: captures, fallbackRegion: fallbackRegion)
+        session.origin = origin
+        explainSession = session
+        wireExplainFollowUps(session)
+        session.onFirstVisible = { timer?.mark(.explainWindowShown) }
+        session.onFirstBeat = { [weak self] in
+            timer?.mark(.explainFirstBeat)
+            self?.voiceState = .responding
+        }
+        session.onPlaybackFinished = { [weak self, weak session] in
+            guard let self, let session, self.explainSession === session else { return }
+            if self.voiceState == .responding { self.voiceState = .idle }
+        }
+        session.onFinished = { [weak self, weak session] spec in
+            guard let self, let session else { return }
+            self.explainFinished(spec, question: origin.question, languageCode: origin.languageCode, session: session)
+        }
+
+        do {
+            let reply = try await brainRouter.streamPlain(origin.brainRequest,
+                onFirstToken: { timer?.mark(.brainFirstToken, detail: $0) },
+                onRestart: { [weak session] in session?.restartStream() },
+                onChunk: { [weak session] in session?.feed($0) })
+            timer?.mark(.brainComplete, detail: reply.providerName)
+        } catch {
+            if Task.isCancelled || explainSession !== session { return }
+            timer?.mark(.turnFailed, detail: error.localizedDescription)
+        }
+        guard explainSession === session else { return }
+        // Whatever arrived is shown: a scene, text in the window, or a spoken apology.
+        session.finish()
+    }
+
+    /// The reply is complete: chips and history now; the fact check, then the chat (with what it fixed).
     private func explainFinished(_ spec: SceneSpec, question: String, languageCode: String?, session: ExplainSession) {
         guard explainSession === session else { return }
         if spec.beats.isEmpty {
@@ -113,23 +121,28 @@ extension CompanionManager {
         }
         showFollowUps(spec.followUps)
         let narration = spec.beats.map(\.say).joined(separator: " ")
-        chatStore?.recordTurn(question: question, source: .voice, answer: narration, card: nil, chips: ["explained: \(spec.title)"], screenshots: [])
         conversationHistory.append((userTranscript: question, assistantResponse: narration))
-        guard ExplainVerifier.needsFactCheck(spec) || ExplainVerifier.needsWebCheck(question) else { return }
+        let checks = ExplainVerifier.needsFactCheck(spec) || ExplainVerifier.needsWebCheck(question)
         Task { [weak self, weak session] in
             guard let self else { return }
-            let evidence = ExplainVerifier.needsWebCheck(question) ? await self.explainWebEvidence(for: question) : nil
-            guard let session, self.explainSession === session else { return }
-            var request = LunoBrainRequest(userTranscript: ExplainVerifier.factCheckPrompt(question: question, spec: spec, webEvidence: evidence),
-                                           screenCaptures: [], conversationHistory: [])
-            request.plannerInstructions = ExplainVerifier.factCheckInstructions
-            request.effort = "low"
-            request.maxOutputTokens = 1200
-            guard let reply = try? await self.brainRouter.complete(request), self.explainSession === session else { return }
-            let report = ExplainVerifier.parse(reply.text, beatCount: spec.beats.count)
-            LunoLog.note(LunoLog.router, "router", "explain check \(report.fixes.count) fixes, \(report.sources.count) sources")
-            session.apply(report, languageCode: languageCode)
+            if checks, let session { await self.checkExplanation(spec, question: question, languageCode: languageCode, session: session) }
+            self.chatStore?.recordTurn(question: question, source: .voice, answer: narration, card: nil, chips: ["explained: \(spec.title)"],
+                                       screenshots: [], explanation: session?.record)
         }
+    }
+
+    private func checkExplanation(_ spec: SceneSpec, question: String, languageCode: String?, session: ExplainSession) async {
+        let evidence = ExplainVerifier.needsWebCheck(question) ? await explainWebEvidence(for: question) : nil
+        guard explainSession === session else { return }
+        var request = LunoBrainRequest(userTranscript: ExplainVerifier.factCheckPrompt(question: question, spec: spec, webEvidence: evidence),
+                                       screenCaptures: [], conversationHistory: [])
+        request.plannerInstructions = ExplainVerifier.factCheckInstructions
+        request.effort = "low"
+        request.maxOutputTokens = 1200
+        guard let reply = try? await brainRouter.complete(request), explainSession === session else { return }
+        let report = ExplainVerifier.parse(reply.text, beatCount: spec.beats.count)
+        LunoLog.note(LunoLog.router, "router", "explain check \(report.fixes.count) fixes, \(report.sources.count) sources")
+        session.apply(report, languageCode: languageCode)
     }
 
     /// A background web search's summary, or nil if it doesn't come in time.
@@ -155,6 +168,15 @@ extension CompanionManager {
             session.close()
         }
     }
+}
+
+/// What an explanation was asked with: enough to ask again, simpler or deeper.
+struct ExplainOrigin {
+    var question: String
+    var languageCode: String?
+    var brainRequest: LunoBrainRequest
+    var screen: NSScreen
+    var busy: BusyRegion
 }
 
 /// Where the web search's summary lands while the check waits for it.

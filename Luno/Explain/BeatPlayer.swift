@@ -155,6 +155,15 @@ final class BeatPlayer {
         setState(.idle)
     }
 
+    /// New beats on the same scene (an answer about a clicked part): played from the start.
+    func replace(with newBeats: [SceneSpec.Beat]) {
+        stop()
+        beats = newBeats
+        beatsComplete = true
+        currentIndex = -1
+        play(from: 0)
+    }
+
     // MARK: Queue
 
     private func queueMore() {

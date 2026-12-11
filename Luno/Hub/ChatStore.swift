@@ -37,6 +37,8 @@ struct ChatMessage: Identifiable, Equatable {
         var steps: [StepLog]?
         /// A UI event ("Stopped…"), shown in the chat but never sent to the model.
         var isStatus: Bool?
+        /// An explanation (12L) that can be played again from the chat.
+        var explanation: ExplainRecord?
     }
 
     struct StepLog: Codable, Equatable {
@@ -207,14 +209,14 @@ final class ChatStore: ObservableObject {
 
     /// Saves one exchange: the user's words and Luno's answer.
     func recordTurn(question: String, source: ChatMessage.Source, answer: String, card: String?, chips: [String], screenshots: [Data],
-                    into requestedChatID: String? = nil) {
+                    into requestedChatID: String? = nil, explanation: ExplainRecord? = nil) {
         let kind: ChatSummary.Kind = source == .typed ? .typed : (source == .agent ? .agent : .voice)
         let chatID = requestedChatID ?? activeChatID(kind: kind, firstText: question)
         let time = now()
         insertMessage(chatID: chatID, role: .user, source: source, text: question, extras: .init(),
                       attachments: screenshots.map { (.screenshot, nil, $0) }, at: time)
         insertMessage(chatID: chatID, role: .assistant, source: source, text: answer,
-                      extras: .init(chips: chips, card: card), attachments: [], at: time.addingTimeInterval(0.001))
+                      extras: .init(chips: chips, card: card, explanation: explanation), attachments: [], at: time.addingTimeInterval(0.001))
         touch(chatID, at: time)
     }
 

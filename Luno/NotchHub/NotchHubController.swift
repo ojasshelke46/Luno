@@ -319,6 +319,7 @@ final class NotchHubController {
         }
         model.chatActions.beginTalking = { [weak self] in self?.companionManager.beginHoldToTalk() }
         model.chatActions.liftRule = { [weak self] rule in self?.companionManager.liftSessionRule(rule) }
+        model.chatActions.playExplanation = { [weak self] record in self?.companionManager.playExplanation(record) }
         // Rule chips follow the rules and the selected chat.
         companionManager.$sessionRulesByChat.combineLatest(companionManager.chatStore?.$currentChatID.eraseToAnyPublisher() ?? Just(nil).eraseToAnyPublisher())
             .receive(on: DispatchQueue.main)

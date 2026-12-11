@@ -32,6 +32,8 @@ final class ChatTabActions: ObservableObject {
     /// The current chat's standing rules ("Your tab only"), shown as chips.
     @Published var sessionRules: [SessionRule] = []
     var liftRule: (SessionRule) -> Void = { _ in }
+    /// Opens a saved explanation in the explainer window again (12L).
+    var playExplanation: (ExplainRecord) -> Void = { _ in }
 }
 
 struct ChatTabView: View {
@@ -176,7 +178,7 @@ private struct ChatConversationView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: LunoDS.Spacing.md) {
-                            ForEach(messages) { message in ChatMessageView(message: message).id(message.id) }
+                            ForEach(messages) { message in ChatMessageView(message: message, onPlayExplanation: actions.playExplanation).id(message.id) }
                             if actions.isAnswering {
                                 ChatStreamingBubble(text: actions.streamingAnswer).id("streaming")
                             }
@@ -314,6 +316,7 @@ private struct HoldToTalkButton: View {
 
 private struct ChatMessageView: View {
     let message: ChatMessage
+    var onPlayExplanation: (ExplainRecord) -> Void = { _ in }
     @Environment(\.lunoPalette) private var palette
 
     var body: some View {
@@ -358,6 +361,11 @@ private struct ChatMessageView: View {
                         }
                         if let card = message.extras.card {
                             CardBlocksView(blocks: CardBlock.parse(card))
+                        }
+                        if let explanation = message.extras.explanation {
+                            LunoButton(title: "Play again", systemImage: "play.rectangle", size: .small) { onPlayExplanation(explanation) }
+                                .lunoPointerCursor()
+                                .help("Open this explanation in the explainer window")
                         }
                         ForEach(message.extras.files, id: \.self) { path in ChatFileCard(url: URL(fileURLWithPath: path)) }
                         if let report = message.extras.report {

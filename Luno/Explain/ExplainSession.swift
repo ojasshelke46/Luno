@@ -54,6 +54,16 @@ final class ExplainSession {
     var onFinished: (SceneSpec) -> Void = { _ in }
     /// The last beat finished speaking (again after a replay).
     var onPlaybackFinished: () -> Void = {}
+    /// The brain's reply as it arrived (kept in the chat to play again) and the checker's fixes.
+    private(set) var rawReply = ""
+    private(set) var fixes: [ExplainRecord.Fix] = []
+    /// What was asked, for Simpler, Deeper and the part questions (L6).
+    var origin: ExplainOrigin?
+    let languageCode: String?
+
+    var record: ExplainRecord? {
+        rawReply.isEmpty ? nil : ExplainRecord(reply: rawReply, fixes: fixes, languageCode: languageCode)
+    }
 
     static let previewInterval: Duration = .milliseconds(250)
 
@@ -61,6 +71,8 @@ final class ExplainSession {
          busy: BusyRegion = BusyRegion(), drawings: ScreenDrawingController? = nil, screenPointer: ExplainScreenPointer? = nil,
          captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil) {
         self.window = window
+        self.languageCode = languageCode
+        window.model.languageCode = languageCode
         self.player = BeatPlayer(speaker: speaker, languageCode: languageCode)
         self.screen = screen
         self.busy = busy
@@ -87,6 +99,7 @@ final class ExplainSession {
 
     /// A chunk of the brain's reply.
     func feed(_ text: String) {
+        rawReply += text
         for event in stream.feed(text) {
             apply(assembler.apply(event))
         }
@@ -105,6 +118,7 @@ final class ExplainSession {
     func restartStream() {
         stream = ExplainJSONStream()
         assembler = SceneSpecAssembler()
+        rawReply = ""
         beatsToSkip = player.beats.count
         beatsSeen = 0
     }
@@ -112,6 +126,7 @@ final class ExplainSession {
     /// A correction from the verifier: silently if the beat hasn't reached the voice, else said at the end.
     func apply(_ report: ExplainVerifier.Report, languageCode: String?) {
         for fix in report.fixes {
+            fixes.append(.init(beat: fix.beat, say: fix.say))
             if let count = finalSpec?.beats.count, fix.beat < count { finalSpec?.beats[fix.beat].say = fix.say }
             if !player.revise(fix.beat, say: fix.say) {
                 player.appendLate(SceneSpec.Beat(say: ExplainVerifier.correction(fix, languageCode: languageCode)))
@@ -259,6 +274,21 @@ final class ExplainSession {
             window.setScene(rebuilt)
         }
         player.replay()
+    }
+
+    /// An answer about a clicked part: new beats on the scene already built.
+    func continueWith(_ spec: SceneSpec) {
+        finalSpec = spec
+        window.model.beatCount = spec.beats.count
+        window.model.beatIndex = 0
+        player.replace(with: spec.beats)
+    }
+
+    /// Stops this explanation but leaves the window up for the next one (Simpler, Deeper).
+    func retire() {
+        player.stop()
+        previewTask?.cancel()
+        screenPointer?.hide()
     }
 
     func close() {

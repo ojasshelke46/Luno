@@ -120,7 +120,7 @@ extension ExplainHarness {
         }
     }
 
-    static func beats(repo: URL) async -> Int {
+    static func beats(repo: URL, output: URL) async -> Int {
         var failures = 0
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { print("FAIL  no screen"); return 1 }
         for (name, text) in fixtureTexts(repo) {
@@ -191,7 +191,10 @@ extension ExplainHarness {
             if window.model.caption != repaired.beats.last?.say { problems.append("caption isn't the last beat") }
 
             // Controls.
-            if name == "turbofan" { problems += await controlChecks(session: session, speaker: speaker) }
+            if name == "turbofan" {
+                problems += await controlChecks(session: session, speaker: speaker)
+                problems += await interactionChecks(session: session, output: output)
+            }
             session.close()
             if problems.isEmpty {
                 print("PASS  \(name): \(repaired.beats.count) beats in order, window in \(Int((session.firstVisibleAt?.timeIntervalSince(started) ?? 0) * 1000)) ms")
@@ -228,6 +231,43 @@ extension ExplainHarness {
         session.window.model.controls.setSpeed(1.5)
         if !(await waitUntil(1) { speaker.lastPace == 1.5 }) || session.window.model.speed != 1.5 { problems.append("speed didn't reach the voice") }
         player.stop()
+        return problems
+    }
+
+    /// L6: a click on a part names it, a drag turns the model, scroll zooms it, and the saves are written.
+    static func interactionChecks(session: ExplainSession, output: URL) async -> [String] {
+        var problems: [String] = []
+        let window = session.window
+        guard let scene = session.scene, let spec = session.finalSpec else { return ["no scene to interact with"] }
+        var clicked: [String] = []
+        window.onPartClicked = { clicked.append($0) }
+        var matched = 0
+        for id in spec.parts.map(\.id) where scene.isVisible(id) {
+            guard let centre = scene.worldCentre(of: id) else { continue }
+            let projected = window.sceneView.projectPoint(centre)
+            window.sceneView.onClick(CGPoint(x: CGFloat(projected.x), y: CGFloat(projected.y)))
+            if clicked.last == id { matched += 1 }
+        }
+        if clicked.isEmpty { problems.append("clicking parts named none") } else if matched == 0 { problems.append("no click named the part under it") }
+        if window.model.pointer == nil { problems.append("the pointer didn't go to the clicked part") }
+
+        let before = scene.cameraNode.worldPosition
+        window.sceneView.onDrag(CGSize(width: 60, height: 10))
+        let after = scene.cameraNode.worldPosition
+        if abs(before.x - after.x) + abs(before.y - after.y) + abs(before.z - after.z) < 0.01 { problems.append("drag didn't turn the model") }
+        let distance = scene.cameraNode.position.z
+        window.sceneView.onZoom(0.8)
+        if scene.cameraNode.position.z >= distance { problems.append("zoom didn't move closer") }
+
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        guard let image = window.currentImage()?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let png = ExplainSave.pngData(image) else { return problems + ["no picture to save"] }
+        try? png.write(to: output.appending(path: "turbofan.png"))
+        let frames = ExplainSave.frames(of: spec, size: CGSize(width: 480, height: 360))
+        if frames.count != spec.beats.count * ExplainSave.framesPerBeat { problems.append("\(frames.count) export frames") }
+        if let gif = ExplainSave.gif(frames) { try? gif.write(to: output.appending(path: "turbofan.gif")) } else { problems.append("no GIF") }
+        do { try await ExplainSave.mp4(frames, to: output.appending(path: "turbofan.mp4")) } catch { problems.append("MP4 failed: \(error)") }
+        if problems.isEmpty { print("PASS  interaction: \(matched) parts named by a click, drag, zoom, PNG, GIF and MP4 written") }
         return problems
     }
 

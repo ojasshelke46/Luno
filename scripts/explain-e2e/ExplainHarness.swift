@@ -28,9 +28,9 @@ struct ExplainHarness {
         var failures = 0
         switch mode {
         case "snapshots": failures = snapshots(repo: repo, output: output)
-        case "beats": failures = await beats(repo: repo)
+        case "beats": failures = await beats(repo: repo, output: output)
         case "window": failures = windowSnapshot(repo: repo, output: output)
-        case "all": failures = snapshots(repo: repo, output: output) + (await beats(repo: repo)) + windowSnapshot(repo: repo, output: output)
+        case "all": failures = snapshots(repo: repo, output: output) + (await beats(repo: repo, output: output)) + windowSnapshot(repo: repo, output: output)
         default: print("unknown mode \(mode)"); exit(2)
         }
         print(failures == 0 ? "All explain checks passed" : "\(failures) explain check(s) failed")
