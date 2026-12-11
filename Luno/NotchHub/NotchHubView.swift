@@ -19,7 +19,7 @@ struct NotchHubRootView: View {
         if model.isPoppedOut { return model.hubSize }
         switch model.mode {
         case .collapsed:
-            let wings = model.showsStatusWings ? 2 * NotchGeometry.statusWingWidth : 0
+            let wings = model.showsStatusWings ? 2 * model.collapsedWingWidth : 0
             return CGSize(width: model.notchSize.width + wings, height: model.notchSize.height)
         case .peek: return NotchGeometry.peekSize
         case .notice: return NotchGeometry.noticeSize
@@ -37,7 +37,7 @@ struct NotchHubRootView: View {
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: topRadius, bottomLeadingRadius: bottomRadius,
                                            bottomTrailingRadius: bottomRadius, topTrailingRadius: topRadius, style: .continuous)
-        ZStack(alignment: .top) {
+        VStack(spacing: NotchGeometry.chipStripHeight - NotchChipStrip.chipHeight) {
             ZStack(alignment: .top) {
                 shape.fill(isOpen ? palette.background : LunoDS.Colors.notchBlack)
                 content
@@ -59,11 +59,20 @@ struct NotchHubRootView: View {
                 if model.mode == .collapsed { model.onHoverPill(hovering) } else { model.onHoverPanel(hovering) }
             }
             .onTapGesture { if model.mode == .collapsed { model.onClickPill() } }
+            // "× Clear" and follow-ups hang under the collapsed pill (12L).
+            if !isOpen && model.showsChipStrip {
+                NotchChipStrip(model: model)
+                    .transition(.opacity.combined(with: .offset(y: -6)))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, model.isPoppedOut ? NotchGeometry.windowMargin / 2 : 0)
         .animation(reduceMotion ? LunoDS.Motion.reducedMotionFade : .spring(response: 0.35, dampingFraction: 0.78), value: model.mode)
         .animation(LunoDS.Motion.stateChange, value: model.showsStatusWings)
+        // The pill's width glides between narrow job wings and wide voice wings.
+        .animation(reduceMotion ? LunoDS.Motion.reducedMotionFade : .spring(response: 0.38, dampingFraction: 0.82), value: model.voiceStatus)
+        .animation(LunoDS.Motion.stateChange, value: model.showsChipStrip)
+        .animation(LunoDS.Motion.stateChange, value: model.followUps)
     }
 
     @ViewBuilder private var content: some View {
@@ -105,7 +114,7 @@ private struct NotchStatusWings: View {
     @ObservedObject var model: NotchHubModel
 
     var body: some View {
-        if model.isFocusOn {
+        if model.isFocusOn && model.voiceStatus == .idle {
             // Focus: just a quiet dot when something wants attention.
             HStack {
                 Spacer()
@@ -120,16 +129,39 @@ private struct NotchStatusWings: View {
         }
     }
 
-    private var wings: some View {
+    @ViewBuilder private var wings: some View {
+        if model.voiceStatus != .idle {
+            voiceWings
+        } else {
+            jobWings
+        }
+    }
+
+    /// "Listening" / "Thinking" / "Speaking" on the left, its indicator on the right (12L).
+    private var voiceWings: some View {
         HStack(spacing: 0) {
-            ZStack {
-                switch model.voiceStatus {
-                case .listening, .answering: LunoEyes(color: LunoDS.Colors.lunoYellow, height: 12, isLively: true)
-                case .thinking: LunoWorkingDots().foregroundStyle(LunoDS.Colors.lunoYellow)
-                case .idle: EmptyView()
-                }
-            }
-            .frame(width: NotchGeometry.statusWingWidth)
+            Text(NotchVoiceIndicator.word(for: model.voiceStatus))
+                .font(LunoDS.headingFont(size: 13))
+                .foregroundStyle(LunoDS.Colors.white)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.leading, 14)
+                .frame(width: model.collapsedWingWidth, alignment: .leading)
+                .id(model.voiceStatus)
+                .transition(.opacity)
+            Spacer(minLength: 0)
+            NotchVoiceIndicator(status: model.voiceStatus, level: model.audioLevel)
+                .padding(.trailing, 14)
+                .frame(width: model.collapsedWingWidth, alignment: .trailing)
+        }
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(NotchVoiceIndicator.word(for: model.voiceStatus))
+    }
+
+    private var jobWings: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: NotchGeometry.statusWingWidth)
             Spacer(minLength: 0)
             ZStack {
                 if !model.jobsNeedingYou.isEmpty {
@@ -150,6 +182,153 @@ private struct NotchStatusWings: View {
             .frame(width: NotchGeometry.statusWingWidth)
         }
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// The right wing's indicator while a voice turn runs: teal bars that follow
+/// the microphone while listening, purple dots while thinking, orange bars
+/// while speaking. Each colour sits on a small chip with an ink border so it
+/// reads on the black pill without a glow.
+struct NotchVoiceIndicator: View {
+    let status: NotchHubModel.VoiceStatus
+    let level: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func word(for status: NotchHubModel.VoiceStatus) -> String {
+        switch status {
+        case .listening: "Listening"
+        case .thinking: "Thinking"
+        case .answering: "Speaking"
+        case .idle: ""
+        }
+    }
+
+    static func color(for status: NotchHubModel.VoiceStatus) -> Color {
+        switch status {
+        case .listening: LunoDS.Colors.coderCyan
+        case .thinking: LunoDS.Colors.browserPurple
+        case .answering, .idle: LunoDS.Colors.workflowOrange
+        }
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                switch status {
+                case .listening:
+                    // Follows the voice; a slow idle ripple so silence still looks alive.
+                    ForEach(0..<4, id: \.self) { index in
+                        let ripple = reduceMotion ? 0 : (sin(time * 5 + Double(index) * 0.9) + 1) / 2
+                        let height = 4 + 10 * max(min(1, level * 1.8) * [0.7, 1, 0.85, 0.6][index], ripple * 0.25)
+                        Capsule(style: .circular).frame(width: 3, height: height)
+                    }
+                case .thinking:
+                    ForEach(0..<3, id: \.self) { index in
+                        let phase = (time * 1.8 - Double(index) * 0.22).truncatingRemainder(dividingBy: 1)
+                        let pulse = reduceMotion ? 1 : 0.35 + 0.65 * max(0, sin(phase * .pi))
+                        Circle().frame(width: 5, height: 5).opacity(pulse)
+                    }
+                case .answering, .idle:
+                    ForEach(0..<4, id: \.self) { index in
+                        let wave = reduceMotion ? 0.6 : (sin(time * 7 + Double(index) * 1.3) + 1) / 2
+                        Capsule(style: .circular).frame(width: 3, height: 4 + 10 * wave * [0.6, 1, 0.8, 0.5][index])
+                    }
+                }
+            }
+            .foregroundStyle(Self.color(for: status))
+            .frame(height: 16)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// "× Clear" and up to three follow-up questions under the collapsed pill.
+/// Neo-brutal chips: cream fill, ink border, a hard shadow that sinks on press.
+struct NotchChipStrip: View {
+    @ObservedObject var model: NotchHubModel
+    static let chipHeight: CGFloat = 28
+    static let spacing: CGFloat = 6
+    static let horizontalPadding: CGFloat = 10
+    static let iconWidth: CGFloat = 12
+    static let iconSpacing: CGFloat = 5
+    static let shadowOffset: CGFloat = 2
+
+    static let clearTitle = "Clear"
+
+    /// The strip's width for these labels, so the window can be exactly that wide.
+    @MainActor static func width(followUps: [String], showsClear: Bool) -> CGFloat {
+        let font = LunoDS.nsBodyFont(size: 12, weight: .semibold)
+        var labels = followUps
+        if showsClear { labels.insert(clearTitle, at: 0) }
+        guard !labels.isEmpty else { return 0 }
+        let chips = labels.map { label -> CGFloat in
+            let text = (label as NSString).size(withAttributes: [.font: font]).width
+            return ceil(text) + iconWidth + iconSpacing + 2 * horizontalPadding + shadowOffset
+        }
+        return chips.reduce(0, +) + spacing * CGFloat(chips.count - 1)
+    }
+
+    var body: some View {
+        HStack(spacing: Self.spacing) {
+            if model.showsClearChip {
+                NotchChip(title: Self.clearTitle, systemImage: "xmark", fill: LunoDS.Colors.white) { model.onClearMarks() }
+                    .accessibilityLabel("Clear the marks on screen")
+            }
+            ForEach(model.followUps.prefix(3), id: \.self) { question in
+                NotchChip(title: question, systemImage: "bubble.left.fill", fill: LunoDS.Colors.lunoYellow) { model.onFollowUp(question) }
+                    .accessibilityLabel("Ask: \(question)")
+            }
+        }
+        .fixedSize()
+    }
+}
+
+private struct NotchChip: View {
+    let title: String
+    let systemImage: String
+    let fill: Color
+    let action: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: NotchChipStrip.iconSpacing) {
+                Image(systemName: systemImage)
+                    .font(LunoDS.bodyFont(size: 10, weight: .bold))
+                    .frame(width: NotchChipStrip.iconWidth)
+                Text(title)
+                    .font(LunoDS.bodyFont(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(LunoDS.Colors.ink)
+            .padding(.horizontal, NotchChipStrip.horizontalPadding)
+            .frame(height: NotchChipStrip.chipHeight - NotchChipStrip.shadowOffset)
+        }
+        .buttonStyle(NotchChipStyle(fill: fill, isHovered: isHovered))
+        .onHover { isHovered = $0 }
+        .lunoPointerCursor()
+    }
+}
+
+/// The chip sits on a hard ink shadow and drops onto it when pressed.
+private struct NotchChipStyle: ButtonStyle {
+    let fill: Color
+    let isHovered: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = Capsule(style: .circular)
+        let sink = configuration.isPressed ? NotchChipStrip.shadowOffset : (isHovered ? -0.5 : 0)
+        configuration.label
+            .background(shape.fill(fill))
+            .overlay(shape.strokeBorder(LunoDS.Colors.ink, lineWidth: 2))
+            .offset(x: sink, y: sink)
+            .background(shape.fill(LunoDS.Colors.ink).offset(x: NotchChipStrip.shadowOffset, y: NotchChipStrip.shadowOffset))
+            .padding(.trailing, NotchChipStrip.shadowOffset)
+            .padding(.bottom, NotchChipStrip.shadowOffset)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(.easeOut(duration: 0.15), value: isHovered)
     }
 }
 

@@ -40,6 +40,11 @@ nonisolated struct NotchScreenInfo: Equatable, Sendable {
 nonisolated enum NotchGeometry {
     /// Width of the collapsed pill's status wings on each side of the notch.
     static let statusWingWidth: CGFloat = 34
+    /// While Luno listens, thinks or speaks the wings widen to hold the word
+    /// on the left and its indicator on the right (12L).
+    static let voiceWingWidth: CGFloat = 112
+    /// The chips under the collapsed pill ("× Clear", follow-ups): gap plus chip height.
+    static let chipStripHeight: CGFloat = 40
     /// Without a notch, the collapsed pill is this size at the top centre.
     static let fallbackPillSize = CGSize(width: 190, height: 28)
     static let defaultHubSize = CGSize(width: 760, height: 560)
@@ -91,8 +96,14 @@ nonisolated enum NotchGeometry {
         return CGRect(x: x, y: screen.frame.maxY - height, width: width, height: height)
     }
 
-    /// Collapsed: the notch plus a status wing on each side.
-    static func collapsedWindowFrame(notch: CGRect, screen: NotchScreenInfo) -> CGRect {
-        hangingWindowFrame(contentSize: CGSize(width: notch.width + 2 * statusWingWidth, height: notch.height), notch: notch, screen: screen)
+    /// Collapsed: the notch plus a wing on each side, and room for the chip
+    /// strip under it when it shows. Only as big as what's drawn, so the
+    /// window never covers clickable tabs it doesn't need.
+    static func collapsedWindowFrame(notch: CGRect, screen: NotchScreenInfo,
+                                     wingWidth: CGFloat = statusWingWidth, chipStripWidth: CGFloat = 0) -> CGRect {
+        let pillWidth = notch.width + 2 * wingWidth
+        let strip = chipStripWidth > 0 ? chipStripHeight : 0
+        return hangingWindowFrame(contentSize: CGSize(width: max(pillWidth, chipStripWidth), height: notch.height + strip),
+                                  notch: notch, screen: screen)
     }
 }

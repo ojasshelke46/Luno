@@ -98,6 +98,11 @@ struct NotchHubHarness {
             ("notch-notice", sampleModel { $0.mode = .notice; $0.notice = .init(jobID: "c", title: "Three laptops under 80k", helper: .research, succeeded: true) },
              CGSize(width: 480, height: 150)),
             ("notch-needs-you", sampleModel { $0.jobs = [sampleJobs[0]] }, CGSize(width: 320, height: 60)),
+            ("notch-voice-listening", sampleModel { $0.voiceStatus = .listening; $0.audioLevel = 0.5 }, CGSize(width: 460, height: 60)),
+            ("notch-voice-thinking", sampleModel { $0.voiceStatus = .thinking }, CGSize(width: 460, height: 60)),
+            ("notch-voice-speaking", sampleModel { $0.voiceStatus = .answering }, CGSize(width: 460, height: 60)),
+            ("notch-chips", sampleModel { $0.showsClearChip = true
+                $0.followUps = ["गाने का मुखड़ा सुनाओ", "Why two pumps?", "What do the valves do?"] }, CGSize(width: 620, height: 90)),
             ("notch-driving", sampleModel { $0.mode = .driving; $0.driving = .init(step: 3, activity: "typing the message") }, CGSize(width: 480, height: 130)),
             ("notch-picker", sampleModel { $0.mode = .picker; $0.picker = PickerCard(question: "Which Rahul?", options: ["Rahul Verma", "Rahul Sharma", "Rahul (College)"]) },
              CGSize(width: 460, height: 280)),
@@ -208,14 +213,39 @@ struct NotchHubHarness {
         hub.collapse()
         print("PASS  pin: a pinned hub stays open")
 
+        // 12L: the pill itself widens and says what Luno is doing; no panel drops down.
         hub.voiceStateChanged(.listening)
-        try check(model.mode == .peek && window.frame.height < 160, "hotkey shows the small peek panel")
+        let voiceWidth = collapsedFrame.width + 2 * (NotchGeometry.voiceWingWidth - NotchGeometry.statusWingWidth)
+        try check(model.mode == .collapsed && model.voiceStatus == .listening, "hotkey keeps the pill collapsed and says Listening")
+        try check(abs(window.frame.width - voiceWidth) < 0.5 && window.frame.height == collapsedFrame.height,
+                  "the window widens for the voice wings at once (\(window.frame.width) vs \(voiceWidth))")
         hub.voiceStateChanged(.processing)
-        try check(model.voiceStatus == .thinking, "peek shows thinking")
+        try check(model.voiceStatus == .thinking, "the pill says Thinking")
+        hub.voiceStateChanged(.responding)
+        try check(model.voiceStatus == .answering, "the pill says Speaking")
         hub.voiceStateChanged(.idle)
-        try await Task.sleep(for: .milliseconds(1500))
-        try check(model.mode == .collapsed && window.frame == collapsedFrame, "peek folds back after the answer")
-        print("PASS  hotkey: peek with the live transcript, then folds back")
+        try await Task.sleep(for: .milliseconds(400))
+        try check(model.voiceStatus == .answering, "a short pause before folding back, so turns don't flicker")
+        try await Task.sleep(for: .milliseconds(1200))
+        try check(model.mode == .collapsed && model.voiceStatus == .idle && window.frame == collapsedFrame, "the pill folds back after the answer")
+        print("PASS  hotkey: the pill widens with Listening, Thinking and Speaking, then folds back")
+
+        // The chips under the pill: the window grows for them and shrinks after.
+        manager.screenDrawings.hasMarksOnScreen.send(true)
+        try await Task.sleep(for: .milliseconds(100))
+        try check(model.showsClearChip && window.frame.height == collapsedFrame.height + NotchGeometry.chipStripHeight, "× Clear hangs under the pill")
+        manager.showFollowUps(["Why two pumps?", "What do valves do?", "दिल कैसे धड़कता है?"])
+        try await Task.sleep(for: .milliseconds(100))
+        try check(model.followUps.count == 3 && window.frame.width > collapsedFrame.width, "follow-ups widen the strip")
+        var cleared = false
+        model.onClearMarks = { cleared = true }
+        model.onClearMarks()
+        try check(cleared, "the Clear chip has an action")
+        manager.screenDrawings.hasMarksOnScreen.send(false)
+        manager.clearFollowUps()
+        try await Task.sleep(for: .milliseconds(700))
+        try check(!model.showsChipStrip && window.frame == collapsedFrame, "the window shrinks back once the chips go")
+        print("PASS  chips: × Clear and follow-ups under the pill, sized to fit")
 
         let folder = root.appendingPathComponent("jobs/x")
         var asking = AgentCenter.Job(id: "x", title: "Delete old downloads", task: "delete", folder: folder, startedAt: Date())

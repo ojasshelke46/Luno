@@ -303,6 +303,9 @@ final class ScreenDrawingController {
     var onRedraw: (() -> Void)?
     private var acceptsModelDrawings = true
     var marks: [ScreenMark] { displays.flatMap { $0.surface.marks } }
+    /// True while any mark or hand stroke is on a screen: the notch shows "× Clear" (12L).
+    let hasMarksOnScreen = CurrentValueSubject<Bool, Never>(false)
+    private var surfaceObservers: [AnyCancellable] = []
 
     /// Luno's arrows and boxes describe the screen at the moment it answered.
     /// Once the user moves to another app, or after this long, they point at
@@ -385,6 +388,13 @@ final class ScreenDrawingController {
         isInking = false
         for display in displays { display.window.close() }
         displays.removeAll()
+        surfaceObservers.removeAll()
+        if hasMarksOnScreen.value { hasMarksOnScreen.send(false) }
+    }
+
+    private func updateMarksPresence() {
+        let present = displays.contains { !$0.surface.marks.isEmpty || !$0.surface.strokes.isEmpty }
+        if present != hasMarksOnScreen.value { hasMarksOnScreen.send(present) }
     }
 
     private func otherAppActivated(_ bundleIdentifier: String?) {
@@ -582,6 +592,10 @@ final class ScreenDrawingController {
             done: { [weak self] in self?.toggleInk() }))
         let display = Display(window: window, surface: surface)
         displays.append(display)
+        // @Published fires before the value is stored: read the surfaces on the next turn.
+        surfaceObservers.append(surface.$marks.map { _ in () }.merge(with: surface.$strokes.map { _ in () })
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.updateMarksPresence() })
         window.orderFrontRegardless()
         return display
     }

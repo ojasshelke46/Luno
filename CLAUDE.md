@@ -199,9 +199,13 @@ These rules apply to every change, by every agent, in every session.
 - **Notch Hub** (`Luno/NotchHub/`, Prompt 12C): a borderless panel above
   the menu bar on the notched display (else the one with the pointer). The
   collapsed state is a black pill the size of the notch, with status wings
-  for listening, thinking, running jobs, a finished check and needs-you.
-  Holding the talk hotkey shows a small cream "peek" with the live
-  transcript and mic level. Hovering the notch for 300 ms, clicking it, or a
+  for running jobs, a finished check and needs-you. During a voice turn the
+  wings widen (12L) to a word on the left (Listening, Thinking, Speaking)
+  and an animated indicator on the right (teal mic bars, purple dots, orange
+  bars); the cream "peek" with the live transcript now shows only when
+  answering Luno's question mid-task. A chip strip hangs under the pill:
+  "× Clear" while drawings or ink are on screen, and up to three follow-up
+  questions that go after 20 s or on the next press. Hovering the notch for 300 ms, clicking it, or a
   job needing the user morphs it into the cream hub (760×560, resizable,
   remembered), with Home and Chat tabs, pin, pop-out and settings. It
   collapses on Escape, a click outside, or 8 s idle unless pinned or popped
@@ -557,7 +561,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/LunoDS/LunoGallery.swift` | ~330 | The Luno Gallery window. |
 | `Luno/NotchHub/NotchGeometry.swift` | ~95 | Notch rect from the menu bar halves, display choice, hub sizing and window frames (pure, tested). |
 | `Luno/NotchHub/NotchHubModel.swift` | ~150 | Hub view state: mode, tab, voice status, job summaries, size; the actions the views call. |
-| `Luno/NotchHub/NotchHubView.swift` | ~570 | The morphing shape, collapsed status wings, needs-you pulse, peek, notice, the hub's top bar, Home and Chat tabs, resize grip. |
+| `Luno/NotchHub/NotchHubView.swift` | ~920 | The morphing shape, collapsed status wings, voice word and indicator, the Clear and follow-up chip strip, needs-you pulse, peek, notice, the hub's top bar, Home and Chat tabs, resize grip. |
 | `Luno/NotchHub/FocusMonitor.swift` | ~40 | Whether a macOS Focus is on (asked only from the real app bundle). |
 | `Luno/NotchHub/NotchHubGallery.swift` | ~75 | Every hub state, with sample content, registered in the Luno Gallery. |
 | `Luno/NotchHub/NotchHubController.swift` | ~460 | The window, open/close rules, hover/idle/outside-click/Escape, pop-out, resize, companion and job observation. |
@@ -609,7 +613,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Hub/MicrophoneDevices.swift` | ~75 | Core Audio input list; points the mic engine at the chosen device, noise suppression. |
 | `Luno/SettingsPages.swift` | ~420 | Integrations, Routines and Memory pages (shown in the hub's Settings); `SettingsTab`. |
 | `Luno/Hub/ChatTabView.swift` | ~380 | The hub's Chat tab: rail, conversation with rich results, input bar with hold-to-talk. |
-| `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, peek, needs-you pulse, notice, Focus dot, pop-out, resize). |
+| `scripts/test-notch.sh` + `scripts/notch-e2e/` | | Notch state snapshots and the real window's behaviour (hover, idle, pin, voice wings, chip strip, needs-you pulse, notice, Focus dot, pop-out, resize). |
 | `scripts/test-design.sh` + `scripts/design-e2e/` | | Design lint, then gallery/toast/panel snapshots in light and dark against `docs/design/snapshots/`. |
 | `Luno/BrowserNativeHost.swift` | ~160 | Native messaging host mode of the Luno binary: framing, socket path, stdin/stdout ⇄ socket relay with reconnect. |
 | `Luno/BrowserBridge.swift` | ~330 | App-side socket server and `send(command, params)` with ids and timeouts. A quiet connection gets a real 2 s ping; two misses make `isAlive` false until the extension speaks (12G part 6). Records reconnects. |
@@ -657,7 +661,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `browser-extension/agent-engine.js` | ~270 | Agent tabs: tab groups, chrome.debugger input, snapshots, screenshots, in-page ghost, one task per tab. |
 | `scripts/test-background.sh`, `test-browser-engine.sh`, `test-scheduler.sh` | | 12E Part D: the background engine against a covered app, the browser engine in a throwaway Chrome for Testing profile, the scheduler. |
 | `Luno/Circle/CircleGesture.swift` | ~140 | Circle to Search: the gesture path (`CirclePath`), crop and small whole-screen captures (shielded), on-device OCR, the prompt. |
-| `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail, its 1.5 s fade and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). |
+| `Luno/Circle/CircleUI.swift` | ~330 | The red marker trail (drawn with `InkTrail`) and the highlight; the answer card (Search on Google, Explain, Translate, Copy text, Ask follow up, Save to chat). Keeps the last press's stroke, circle or not, for Explain Mode. |
+| `Luno/Explain/InkTrail.swift` | ~105 | 12L: the 4 pt trail's Catmull-Rom smoothing, the 1.2 s per-point fade and opacity runs. |
+| `Luno/Explain/ExplainPhrases.swift` | ~25 | 12L: fixed on-screen sentences in the last spoken language (English, Hindi, Marathi). |
+| `Luno/Explain/CompanionManager+ExplainChrome.swift` | ~65 | 12L: follow-up chips (clean-up, 20 s lifetime, click asks out loud) and the Clear chip's action. |
+| `LunoTests/ExplainChromeTests.swift` | ~140 | 12L: trail fade and smoothing, notch window sizing for voice wings and chips, follow-ups, translated hint. |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
 | `scripts/test-circle.sh` | | Circle to Search through the real pipeline with a stub brain. |
 | `Luno/Apps/` | | `AppResolver` (installed apps and aliases; app names never become web searches), `MessageSlots` (app, contact, text, draft/send and whose words, from speech), `MessageIntent` (draft vs send, placeholders, "Luno wrote this", `SpokenApproval`, `MessageReadBack`, `SentMessage` for Undo), `MessagingPreferences` (app → web → ask, Settings → Apps), `ContactMatcher` (Devanagari and fuzzy matching, Contacts). |

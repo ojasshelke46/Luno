@@ -34,6 +34,8 @@ final class NotchHubController {
     private var resizeStart: (size: CGSize, pointer: CGPoint)?
     private var knownRunningJobIDs: Set<String> = []
     private var knownQuestionJobIDs: Set<String> = []
+    /// The newest voice state reported, so a delayed fold-back can tell whether a new turn began.
+    private var latestVoiceState: CompanionVoiceState = .idle
 
     static let hoverDelay: Duration = .milliseconds(300)
     /// Collapses after this long without the pointer on it (Settings → General; tests shorten it).
@@ -243,7 +245,10 @@ final class NotchHubController {
         let notch = NotchGeometry.notchRect(on: info)
         let frame: CGRect
         switch mode {
-        case .collapsed: frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info)
+        case .collapsed:
+            // Wide enough for whichever wings the pill may still be animating out of.
+            frame = NotchGeometry.collapsedWindowFrame(notch: notch, screen: info, wingWidth: model.collapsedWingWidth,
+                                                       chipStripWidth: model.chipStripWidth)
         case .peek: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.peekSize, notch: notch, screen: info)
         case .notice: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.noticeSize, notch: notch, screen: info)
         case .driving: frame = NotchGeometry.hangingWindowFrame(contentSize: NotchGeometry.drivingSize(planLines: model.driving?.plan.count ?? 0), notch: notch, screen: info)
@@ -286,6 +291,8 @@ final class NotchHubController {
             self.scheduleIdleCollapse()
         }
         model.onTogglePopOut = { [weak self] in self?.togglePopOut() }
+        model.onClearMarks = { [weak self] in self?.companionManager.clearScreenMarks() }
+        model.onFollowUp = { [weak self] question in self?.companionManager.askFollowUp(question) }
         model.onOpenSettings = { [weak self] in
             guard let self else { return }
             self.model.tab = self.model.tab == .settings ? .home : .settings
@@ -485,7 +492,7 @@ final class NotchHubController {
             .throttle(for: .milliseconds(50), scheduler: RunLoop.main, latest: true)
             .sink { [weak self] level in
                 guard let self else { return }
-                if self.model.mode == .peek { self.model.audioLevel = level }
+                if self.model.mode == .peek || self.model.voiceStatus == .listening { self.model.audioLevel = level }
                 if self.model.chatActions.isListening { self.model.chatActions.audioLevel = level }
             }
             .store(in: &cancellables)
@@ -495,25 +502,68 @@ final class NotchHubController {
         companionManager.lessonLibrary.$packs
             .sink { [weak self] packs in self?.model.lessons = packs.map { ($0.id, $0.title) } }
             .store(in: &cancellables)
+        // 12L: "× Clear" while marks are on screen; follow-up questions after an answer.
+        companionManager.screenDrawings.hasMarksOnScreen
+            .removeDuplicates()
+            .sink { [weak self] present in self?.chipsChanged(showsClear: present, followUps: nil) }
+            .store(in: &cancellables)
+        companionManager.$followUpSuggestions
+            .removeDuplicates()
+            .sink { [weak self] questions in self?.chipsChanged(showsClear: nil, followUps: questions) }
+            .store(in: &cancellables)
+    }
+
+    /// The chip strip under the pill changed: measure it and size the window to fit.
+    private func chipsChanged(showsClear: Bool?, followUps: [String]?) {
+        if let showsClear { model.showsClearChip = showsClear }
+        if let followUps { model.followUps = Array(followUps.prefix(3)) }
+        let width = model.showsChipStrip ? NotchChipStrip.width(followUps: model.followUps, showsClear: model.showsClearChip) : 0
+        let grows = width > model.chipStripWidth
+        model.chipStripWidth = width
+        resizeCollapsedWindow(grows: grows)
+    }
+
+    /// Grow now so nothing is clipped; shrink once the spring has settled.
+    private func resizeCollapsedWindow(grows: Bool) {
+        guard model.mode == .collapsed, !model.isPoppedOut else { return }
+        if grows {
+            shrinkTask?.cancel()
+            setWindowFrame(for: .collapsed)
+        } else {
+            shrinkWindowAfterAnimation()
+        }
     }
 
     func voiceStateChanged(_ state: CompanionVoiceState) {
         model.chatActions.isAnswering = state == .processing || state == .responding
         model.chatActions.isListening = state == .listening
+        let wasIdle = model.voiceStatus == .idle
+        latestVoiceState = state
         switch state {
         case .listening:
             model.voiceStatus = .listening
-            peek()
+            // Answering Luno's question mid-task keeps the transcript panel in the chip's place;
+            // otherwise the pill itself says "Listening" (12L).
+            if model.mode == .driving {
+                peek()
+            } else {
+                if model.mode == .notice { noticeTask?.cancel(); model.mode = .collapsed }
+                resizeCollapsedWindow(grows: wasIdle)
+            }
         case .processing:
             model.voiceStatus = .thinking
+            resizeCollapsedWindow(grows: wasIdle)
         case .responding:
             model.voiceStatus = .answering
+            resizeCollapsedWindow(grows: wasIdle)
         case .idle:
-            model.voiceStatus = .idle
             Task { [weak self] in
+                // A short pause so Thinking → Speaking → idle doesn't flicker between turns.
                 try? await Task.sleep(for: .milliseconds(900))
-                guard let self, self.model.voiceStatus == .idle else { return }
+                guard let self, self.latestVoiceState == .idle else { return }
+                self.model.voiceStatus = .idle
                 self.endPeek()
+                self.resizeCollapsedWindow(grows: false)
             }
         }
     }

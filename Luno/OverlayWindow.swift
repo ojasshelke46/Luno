@@ -195,6 +195,15 @@ struct BlueCursorView: View {
         }
     }
 
+    private var cursorBadgeStatus: NotchHubModel.VoiceStatus? {
+        switch companionManager.voiceState {
+        case .listening: .listening
+        case .processing: .thinking
+        case .responding: .answering
+        case .idle: nil
+        }
+    }
+
     private func wake() {
         lastActivityAt = Date()
         if isAsleep { isAsleep = false }
@@ -305,6 +314,19 @@ struct BlueCursorView: View {
                     value: cursorPosition
                 )
                 .lunoThemed()
+
+            // 12L: a small badge beside the mascot says what Luno is doing, like the notch pill.
+            if buddyIsVisibleOnThisScreen, buddyNavigationMode == .followingCursor, let badgeStatus = cursorBadgeStatus {
+                NotchVoiceIndicator(status: badgeStatus, level: companionManager.currentAudioPowerLevel)
+                    .frame(width: 26, height: 16)
+                    .padding(.horizontal, 5)
+                    .background(Capsule(style: .circular).fill(LunoDS.Colors.notchBlack))
+                    .position(x: cursorPosition.x + CGFloat(settings.mascotSize) / 2 + 22,
+                              y: cursorPosition.y - CGFloat(settings.mascotSize) / 2 + 2)
+                    .opacity(isTuckedAway ? 0 : 1)
+                    .transition(.opacity)
+                    .animation(.easeOut(duration: 0.15), value: badgeStatus)
+            }
 
             // A dropped transcript (noise, a song, someone else): a small chip instead of an answer.
             if buddyIsVisibleOnThisScreen, let chip = companionManager.notHeardChip {

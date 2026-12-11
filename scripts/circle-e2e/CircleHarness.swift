@@ -122,7 +122,11 @@ struct CircleHarness {
         manager.circles.record(CGPoint(x: 500, y: 500))
         manager.circles.record(CGPoint(x: 503, y: 502))
         manager.finishCircleGesture()
-        check(manager.pendingCircle == nil && manager.circles.model.phase == .hidden, "holding talk without circling is plain push to talk")
+        // 12L: the short trail still dries on screen (and is kept for Explain Mode), but nothing is circled.
+        check(manager.pendingCircle == nil && manager.circles.model.highlight == nil && manager.circles.lastStroke != nil,
+              "holding talk without circling is plain push to talk")
+        let dried = await waitFor(2) { manager.circles.model.phase == .hidden }
+        check(dried, "the short trail dries and its overlay goes")
 
         // 2. Circle the word and ask.
         let started = ContinuousClock.now
@@ -199,7 +203,6 @@ struct CircleHarness {
         let model = CircleInkModel()
         model.path = manager.circles.model.path
         model.phase = .fading
-        model.fadeStart = Date()
         model.highlight = manager.circles.model.highlight
         let frame = CGRect(x: 300, y: primaryHeight - 640, width: 560, height: 360)
         let renderer = ImageRenderer(content: CircleInkView(model: model, screenFrame: frame).background(Color.white).lunoThemed())

@@ -2,9 +2,9 @@
 //  CircleUI.swift
 //  Luno
 //
-//  The red marker trail while circling (thick, rounded, a soft glow and a
-//  fading tail), its 1.5 s fade after release, the soft highlight on the
-//  circled area while the answer is open, and the answer card beside it
+//  The red marker trail while the talk keys are held (thin, smoothed, each
+//  point drying 1.2 s after it was drawn: InkTrail), the soft highlight on
+//  the circled area while the answer is open, and the answer card beside it
 //  with Search on Google, Explain, Translate, Copy text, Ask follow up and
 //  Save to chat. Everything except the card ignores the mouse.
 //
@@ -20,8 +20,6 @@ final class CircleInkModel: ObservableObject {
     @Published var phase: Phase = .hidden
     /// The circled area (CG), softly highlighted while the card is open.
     @Published var highlight: CGRect?
-    /// When the fade began.
-    @Published var fadeStart: Date?
 }
 
 @MainActor
@@ -30,7 +28,9 @@ final class CircleController {
     private var panels: [NSPanel] = []
     private var monitors: [Any] = []
     private var fadeTask: Task<Void, Never>?
-    static let fadeDuration: Double = 1.5
+    /// The last press's trail, circle or not, with its times: Explain Mode
+    /// reads "this" from it (12L). Kept until the next press.
+    private(set) var lastStroke: CirclePath?
 
     var isTracking: Bool { model.phase == .drawing }
     /// Off in tests, which feed points themselves instead of the real pointer.
@@ -41,7 +41,7 @@ final class CircleController {
         fadeTask?.cancel()
         model.path = CirclePath()
         model.highlight = nil
-        model.fadeStart = nil
+        lastStroke = nil
         model.phase = .drawing
         showPanels()
         guard followsPointer else { return }
@@ -67,21 +67,26 @@ final class CircleController {
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         let path = model.path
-        guard model.phase == .drawing, path.isSelection else {
+        guard model.phase == .drawing else {
             hide()
             return nil
         }
-        // The ink fades over 1.5 s; the area stays softly highlighted.
-        let screen = NSScreen.screens.first { Self.cgFrame($0).contains(CGPoint(x: path.bounds.midX, y: path.bounds.midY)) }.map(Self.cgFrame)
-        model.highlight = path.selectionRect(within: screen)
-        model.fadeStart = Date()
-        model.phase = .fading
-        fadeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(Int(Self.fadeDuration * 1000)))
-            guard let self, !Task.isCancelled else { return }
-            self.model.phase = .highlighting
+        if path.points.count > 1 { lastStroke = path }
+        // The trail keeps drying point by point; a circled area stays softly highlighted.
+        if path.isSelection {
+            let screen = NSScreen.screens.first { Self.cgFrame($0).contains(CGPoint(x: path.bounds.midX, y: path.bounds.midY)) }.map(Self.cgFrame)
+            model.highlight = path.selectionRect(within: screen)
         }
-        return path
+        model.phase = .fading
+        let newest = path.times.last ?? ProcessInfo.processInfo.systemUptime
+        let remaining = max(0, newest + InkTrail.fadeSeconds - ProcessInfo.processInfo.systemUptime)
+        let isSelection = path.isSelection
+        fadeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(remaining * 1000) + 30))
+            guard let self, !Task.isCancelled else { return }
+            if isSelection { self.model.phase = .highlighting } else { self.hide() }
+        }
+        return isSelection ? path : nil
     }
 
     /// The card closed: the highlight goes.
@@ -127,12 +132,9 @@ struct CircleInkView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let ink = LunoDS.Colors.errorRed
-    static let lineWidth: CGFloat = 9
-    /// The tail fades over this long while drawing.
-    static let tail: Double = 1.1
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: model.phase != .drawing && model.phase != .fading)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: model.phase != .drawing && model.phase != .fading)) { _ in
             Canvas { canvas, _ in
                 if let highlight = model.highlight, model.phase != .drawing {
                     let rect = highlight.offsetBy(dx: -screenFrame.minX, dy: -screenFrame.minY)
@@ -140,47 +142,38 @@ struct CircleInkView: View {
                     canvas.fill(shape, with: .color(Self.ink.opacity(0.08)))
                     canvas.stroke(shape, with: .color(Self.ink.opacity(0.45)), style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
                 }
-                drawTrail(in: &canvas, now: context.date)
+                drawTrail(in: &canvas)
             }
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
         .allowsHitTesting(false)
     }
 
-    private func drawTrail(in canvas: inout GraphicsContext, now: Date) {
-        let points = model.path.points
-        let times = model.path.times
-        guard points.count > 1, model.phase == .drawing || model.phase == .fading else { return }
-        let uptime = ProcessInfo.processInfo.systemUptime
-        var fade: Double = 1
-        if model.phase == .fading, let start = model.fadeStart {
-            fade = reduceMotion ? 0 : max(0, 1 - now.timeIntervalSince(start) / CircleController.fadeDuration)
-        }
-        // A soft glow under the whole stroke.
-        var glow = Path()
-        glow.addLines(points.map { CGPoint(x: $0.x - screenFrame.minX, y: $0.y - screenFrame.minY) })
-        canvas.drawLayer { layer in
-            layer.addFilter(.blur(radius: 6))
-            layer.stroke(glow, with: .color(Self.ink.opacity(0.35 * fade)), style: StrokeStyle(lineWidth: Self.lineWidth * 2.2, lineCap: .round, lineJoin: .round))
-        }
-        // The tail fades with age while drawing, never below a trace. Points go
-        // into a few age bands; each band is one continuous stroke in its own
-        // layer, so overlapping round joins don't show as darker dots.
-        // After release every point has the same opacity: one stroke, no joins.
-        let bands = model.phase == .drawing ? 6 : 1
-        var start = 0
-        for band in 0..<bands {
-            let end = band == bands - 1 ? points.count : min(points.count, (band + 1) * points.count / bands + 1)
-            guard end - start >= 2 else { continue }
-            let age = model.phase == .drawing ? uptime - times[min(end - 1, times.count - 1)] : 0
-            let opacity = max(0.35, 1 - age / Self.tail) * fade
+    /// Smoothed, each point as old as it is: the newest part fully red, the rest drying.
+    private func drawTrail(in canvas: inout GraphicsContext) {
+        guard model.phase == .drawing || model.phase == .fading else { return }
+        // Reduced motion: no drying animation, the trail goes on release.
+        if reduceMotion && model.phase == .fading { return }
+        let path = model.path
+        guard path.points.count > 1 else { return }
+        let smooth = InkTrail.smoothed(path.points, times: path.times)
+        let local = smooth.points.map { CGPoint(x: $0.x - screenFrame.minX, y: $0.y - screenFrame.minY) }
+        let now = ProcessInfo.processInfo.systemUptime
+        let runs = InkTrail.runs(points: local, times: smooth.times, now: now)
+        // Butt caps where runs meet: round ones would overlap there and show as darker dots.
+        for run in runs {
             var stroke = Path()
-            stroke.addLines(points[start..<end].map { CGPoint(x: $0.x - screenFrame.minX, y: $0.y - screenFrame.minY) })
+            stroke.addLines(run.points)
             canvas.drawLayer { layer in
-                layer.opacity = opacity
-                layer.stroke(stroke, with: .color(Self.ink), style: StrokeStyle(lineWidth: Self.lineWidth, lineCap: .round, lineJoin: .round))
+                layer.opacity = run.opacity
+                layer.stroke(stroke, with: .color(Self.ink), style: StrokeStyle(lineWidth: InkTrail.lineWidth, lineCap: .butt, lineJoin: .round))
             }
-            start = end - 1
+        }
+        // The nib: a round end on the newest point.
+        if let newest = runs.last, let head = newest.points.last {
+            let radius = InkTrail.lineWidth / 2
+            canvas.opacity = newest.opacity
+            canvas.fill(Path(ellipseIn: CGRect(x: head.x - radius, y: head.y - radius, width: radius * 2, height: radius * 2)), with: .color(Self.ink))
         }
     }
 }

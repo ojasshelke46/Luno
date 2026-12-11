@@ -1071,6 +1071,18 @@ Every surface now uses LunoDS. The old Clicky `DesignSystem.swift` is deleted, a
   - Smoke tasks 5–8 and 10 check routing and plans only. The harness never changes system settings or reads real mail.
 - **Checks:** 292 unit tests (`scripts/test-unit-direct.sh`, no app host), messaging, message safety, brain eval 60/60, secrets, hardcoded names.
 
+### Prompt 12L, slice L1: ink while you talk and the voice pill (2026-12-11)
+
+Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branch `feature/explain-mode`.
+
+- **Ink trail.** The talk-key trail is now 4 pt, smoothed with Catmull-Rom, and each point dries 1.2 s after it was drawn (no floor, no glow), so only the newest part of a gesture is fully red. Runs of equal opacity are drawn with butt caps and one round nib, so there are no dark dots at the joins. A short trail that isn't a circle stays on screen while it dries and is kept (`CircleController.lastStroke`) for Explain Mode.
+- **Notch pill.** During a voice turn the pill widens to "Listening" / "Thinking" / "Speaking" with teal mic bars, purple dots or orange bars, and folds back 0.9 s after the turn. The window grows before the spring and shrinks after it. The cream peek remains only for answering Luno mid-task.
+- **Chips under the notch.** "× Clear" while drawings or ink are on screen (`ScreenDrawingController.hasMarksOnScreen`) clears them, like saying "clear" or pressing Escape. Up to three follow-up chips (`showFollowUps`) disappear after 20 s or on the next press, and a click asks the question out loud. Nothing fills them yet; L5 does.
+- **Cursor badge.** The same indicator sits beside the mascot while Luno listens, thinks or speaks.
+- **Didn't hear.** A rejected press shows "I didn't catch that. Hold the keys while you talk, then let go." for 4 s, in Hindi or Marathi when that was the last language spoken.
+- Checks: unit tests 302 pass (new `ExplainChromeTests`); `scripts/test-notch.sh` all pass, including new snapshots `notch-voice-*` and `notch-chips` and the reworked hotkey and chip behaviour; `scripts/test-circle.sh` all pass; `check-hardcoded-names` and `check-secrets` pass. `check-design-tokens` still flags `BrowserSettingsPage.swift` and `PrivacyShield.swift`, both unchanged by this work.
+- Next: L2, the scene spec, validation, repair and streaming decoder.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

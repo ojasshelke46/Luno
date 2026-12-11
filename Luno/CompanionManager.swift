@@ -359,6 +359,9 @@ final class CompanionManager: ObservableObject {
     /// "didn't catch that", next to the cursor, after a dropped transcript.
     @Published var notHeardChip: String?
     var notHeardChipTask: Task<Void, Never>?
+    /// Up to three next questions shown under the notch after an answer (12L).
+    @Published var followUpSuggestions: [String] = []
+    var followUpExpiryTask: Task<Void, Never>?
     /// Where the voiceprint lives (harnesses use a throwaway file).
     var voiceprintURL = Voiceprint.defaultURL {
         didSet { voiceprint = Voiceprint.load(from: voiceprintURL) }
@@ -919,6 +922,8 @@ final class CompanionManager: ObservableObject {
                 return
             }
             activeShortcutIsDictation = dictating
+            // A new press replaces the suggestions from the last answer.
+            if !dictating { clearFollowUps() }
             let destination = dictating ? DictationDestination() : nil
             let shouldClean = dictating && cleanupDictation
             currentResponseTask?.cancel()

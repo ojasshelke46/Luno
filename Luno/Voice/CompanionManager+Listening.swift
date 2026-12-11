@@ -62,11 +62,12 @@ extension CompanionManager {
         return false
     }
 
+    /// Says how to talk to Luno, in the language last spoken (12L).
     func showNotHeardChip() {
-        notHeardChip = "didn't catch that"
+        notHeardChip = ExplainPhrases.notHeard(languageCode: lastSpokenLanguageCode)
         notHeardChipTask?.cancel()
         notHeardChipTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             self?.notHeardChip = nil
         }

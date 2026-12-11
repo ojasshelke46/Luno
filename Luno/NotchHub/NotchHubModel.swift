@@ -80,6 +80,12 @@ final class NotchHubModel: ObservableObject {
     @Published var isPoppedOut = false
 
     @Published var voiceStatus: VoiceStatus = .idle
+    /// "× Clear" under the pill while Luno's marks or ink are on screen (12L).
+    @Published var showsClearChip = false
+    /// Up to three suggested next questions in the language spoken (12L).
+    @Published var followUps: [String] = []
+    /// Measured by the controller from the chip labels; 0 when nothing shows.
+    @Published var chipStripWidth: CGFloat = 0
     @Published var liveTranscript = ""
     @Published var audioLevel: CGFloat = 0
 
@@ -134,6 +140,8 @@ final class NotchHubModel: ObservableObject {
     var onDismissNotice: () -> Void = {}
     var onDecideConfirmation: (Bool) -> Void = { _ in }
     var onPick: (Int?) -> Void = { _ in }
+    var onClearMarks: () -> Void = {}
+    var onFollowUp: (String) -> Void = { _ in }
     /// Resize drags report the pointer in screen coordinates: the window moves
     /// and grows under the pointer, so view coordinates would feed back.
     var onResizeBegan: (CGPoint) -> Void = { _ in }
@@ -154,6 +162,13 @@ final class NotchHubModel: ObservableObject {
         default: "Evening"
         }
     }
+
+    /// Wide wings with a word while a voice turn runs; narrow ones for jobs.
+    var collapsedWingWidth: CGFloat {
+        voiceStatus == .idle ? NotchGeometry.statusWingWidth : NotchGeometry.voiceWingWidth
+    }
+
+    var showsChipStrip: Bool { showsClearChip || !followUps.isEmpty }
 
     /// The collapsed pill grows status wings while something is happening.
     var showsStatusWings: Bool {
