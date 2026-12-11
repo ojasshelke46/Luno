@@ -149,6 +149,8 @@ nonisolated struct SceneSpec: Equatable, Sendable {
         var actions: [Action] = []
         /// Also point at the screen mark during this beat.
         var pointsAtScreen = false
+        /// The spoken opening that comes before the parts: it plays while the picture is still being built.
+        var isIntro = false
     }
 
     struct ScreenMark: Equatable, Sendable {
@@ -276,7 +278,7 @@ nonisolated extension SceneSpec {
 
     /// The order fields are applied in when a whole object arrives at once (materials before parts).
     static func fieldOrder(_ key: String) -> Int {
-        ["title", "visual", "mark", "materials", "parts", "labels", "flows", "camera", "beats"].firstIndex(of: key) ?? 99
+        ["title", "visual", "intro", "mark", "materials", "parts", "labels", "flows", "camera", "beats"].firstIndex(of: key) ?? 99
     }
 
     static func vector(_ value: JSONValue?, default fallback: Vector3) -> Vector3 {
@@ -724,6 +726,13 @@ nonisolated struct SceneSpecAssembler: Sendable {
                                                        "graph": .chart, "code": .code, "codetrace": .code, "timeline": .timeline]
             spec.visual = aliases[raw] ?? .model3d
             return .visual(spec.visual)
+        case "intro", "opening":
+            // Said while the parts are still streaming; the beats carry on from it.
+            guard let text = value.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                  !spec.beats.contains(where: \.isIntro) else { return .ignored }
+            let beat = SceneSpec.Beat(say: text, isIntro: true)
+            spec.beats.insert(beat, at: 0)
+            return .beat(beat)
         case "mark":
             guard let mark = Self.mark(value) else { return .ignored }
             spec.mark = mark

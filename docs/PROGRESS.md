@@ -1142,6 +1142,29 @@ Design and plan: [design/12L_explain_mode.md](design/12L_explain_mode.md). Branc
 - Checks: unit tests 364 pass (the timing-based `ListeningTests` watchdog test flaked once under load and passed on rerun); `test-explain.sh all` passes; Xcode build (scratch derived data, never launched, unregistered and deleted) succeeds; secrets and hardcoded names pass.
 - Open: the first picture takes about 9.5 s on the live plan because the model writes materials and parts before anything can be drawn. The MP4 export is silent. Saving the image to Notes hasn't been tested live.
 
+### Prompt 12L, after the first live run: the voice, the wait and sound everywhere (2026-12-11)
+
+The user's first live explanation ("inside a 777 turbofan") stayed on a grey nacelle with no voice for about 35 s. Sarvam then switched to the demo-like system voice and cut off mid-sentence. The log showed three causes: the model wrote every part before the first beat; Sarvam's first audio missed a 2 s timeout, which moved the whole reply to the system voice; and the fallback stopped Sarvam audio that was already playing.
+
+- **Spoken intro.** The reply now opens with `intro`, one or two sentences in the reply language. It is spoken as soon as it arrives, over the sketching window, while the parts stream. The prompt asks for 5 to 14 parts with short numbers, so the picture comes sooner.
+- **Sarvam recovery.**
+  - First audio may take 3 s.
+  - A silent socket gets one fresh socket and a resend before falling back.
+  - On fallback, audio already received plays to the end, then the system voice continues. It no longer cuts in.
+- **Sound effects everywhere** (`ExplainSounds.swift`). All are original and synthesized in code from sines and filtered noise:
+  - opening swell;
+  - pencil loop while the brain writes;
+  - a pluck as parts build;
+  - per-beat cues (cutaway, whoosh, bell, taps, swoosh, tick, blip, page turn);
+  - quiz right and wrong;
+  - shutter on save;
+  - finishing chord;
+  - closing notes.
+
+  They play on their own engine, quieter than the voice. Setting `explainSoundEffectsEnabled` to false in UserDefaults mutes them.
+- **MP4 with sound.** Narration is the Sarvam audio as heard: the phrase cache for short sentences, and the last ~24 MB of long sentences kept in memory. Anything missing is rendered offline in the system voice. The effects are mixed in, and each beat's frames last as long as its narration.
+- **Also fixed:** `scripts/test-tts-pipeline.sh` compiled a stale hand-picked file list and no longer built. It now compiles every app source except `LunoApp.swift`.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

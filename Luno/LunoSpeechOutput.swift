@@ -12,6 +12,9 @@ final class LunoSpeechOutput {
     private var onFinished: (() -> Void)?
     private var textFinished = false
     private var pace: Double = 1
+    /// After Sarvam fails mid-reply, its audio already received plays out first; sentences wait here meanwhile.
+    private var waitingForSarvamAudio: [(text: String, onStart: (() -> Void)?)]?
+    private var drainWatchTask: Task<Void, Never>?
     /// Test harnesses time real system speech without making a sound.
     var systemVoiceVolume: Float = 1
 
@@ -47,8 +50,9 @@ final class LunoSpeechOutput {
             onFailure: { [weak self] sentences, _ in
                 guard let self else { return }
                 usingSystem = true
+                waitingForSarvamAudio = []
                 for sentence in sentences { enqueue(sentence.text, onStart: sentence.onStart) }
-                finishSystemIfDrained()
+                handOverWhenSarvamIsQuiet()
             },
             onFinished: { [weak self] in self?.complete() }
         ))
@@ -57,7 +61,9 @@ final class LunoSpeechOutput {
     /// `onStart` runs when this sentence becomes audible, on either engine.
     func enqueue(_ sentence: String, onStart: (() -> Void)? = nil) {
         guard isSpeaking else { return }
-        if usingSystem {
+        if usingSystem, waitingForSarvamAudio != nil {
+            waitingForSarvamAudio?.append((sentence, onStart))
+        } else if usingSystem {
             system.enqueue(sentence, languageCode: languageCode, pace: pace, volume: systemVoiceVolume, onStart: onStart)
         } else {
             sarvam.enqueueSentence(sentence, onStart: onStart)
@@ -70,6 +76,9 @@ final class LunoSpeechOutput {
     }
 
     func stopSpeaking() {
+        drainWatchTask?.cancel()
+        drainWatchTask = nil
+        waitingForSarvamAudio = nil
         onFirstAudio = nil
         onFinished = nil
         sarvam.stopImmediately()
@@ -83,7 +92,26 @@ final class LunoSpeechOutput {
     }
 
     private func finishSystemIfDrained() {
-        if usingSystem && textFinished && system.isEmpty { complete() }
+        if usingSystem && textFinished && system.isEmpty && waitingForSarvamAudio == nil { complete() }
+    }
+
+    /// The system voice starts once Sarvam's last received audio has been heard, so the two never overlap
+    /// and nothing already arriving is cut off.
+    private func handOverWhenSarvamIsQuiet() {
+        drainWatchTask?.cancel()
+        drainWatchTask = Task { [weak self] in
+            let deadline = ContinuousClock.now + .seconds(20)
+            while let self, self.sarvam.isPlayingAudio, ContinuousClock.now < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+            guard let self, !Task.isCancelled, let waiting = self.waitingForSarvamAudio else { return }
+            self.waitingForSarvamAudio = nil
+            self.drainWatchTask = nil
+            for sentence in waiting {
+                self.system.enqueue(sentence.text, languageCode: self.languageCode, pace: self.pace, volume: self.systemVoiceVolume, onStart: sentence.onStart)
+            }
+            self.finishSystemIfDrained()
+        }
     }
 
     private func complete() {

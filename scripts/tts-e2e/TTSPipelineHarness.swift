@@ -120,6 +120,21 @@ struct TTSPipelineHarness {
         try await wait { replay != nil }
         require(replay == ["Missing audio."], "only the unfinished sentence should be handed to fallback")
         print("PASS  empty final after a played sentence preserved the unfinished text for fallback")
+        // A socket that stops answering (seen live after a long idle while the brain wrote) gets one fresh
+        // socket before the system voice, so the reply stays in the Sarvam voice.
+        var stallFinished = false
+        var stallFailed = false
+        var stallAudio = false
+        sarvam.beginReply(ttsLanguageCode: "hi-IN", callbacks: .init(
+            onFirstAudio: { stallAudio = true },
+            onFailure: { _, _ in stallFailed = true },
+            onFinished: { stallFinished = true }
+        ))
+        sarvam.enqueueSentence("Stall once.")
+        sarvam.finishReply()
+        try await wait { stallFinished || stallFailed }
+        require(stallFinished && !stallFailed && stallAudio, "a stalled socket should be retried once and finish in the Sarvam voice")
+        print("PASS  a socket that stopped answering was replaced and the sentence played in the Sarvam voice")
         sarvam.disconnect()
     }
 }

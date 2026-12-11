@@ -80,7 +80,7 @@ extension CompanionManager {
                     attempt: Int = 0) async {
         let session = ExplainSession(speaker: speechOutput, languageCode: origin.languageCode, window: explainer, screen: origin.screen,
                                      busy: origin.busy, drawings: screenDrawings, screenPointer: explainPointer,
-                                     captures: captures, fallbackRegion: fallbackRegion)
+                                     captures: captures, fallbackRegion: fallbackRegion, sounds: explainSounds)
         session.origin = origin
         explainSession = session
         wireExplainFollowUps(session)

@@ -21,6 +21,7 @@ nonisolated enum ExplainInstructions {
       "properties": {
         "title": {"type": "string", "maxLength": 48, "description": "2 to 5 lowercase words"},
         "visual": {"enum": ["model3d", "diagram2d", "math", "chart", "code", "timeline"]},
+        "intro": {"type": "string", "description": "one or two short spoken sentences naming the thing, said while the picture builds"},
         "mark": {"type": "object", "description": "what to mark on the user's real screen",
           "properties": {
             "type": {"enum": ["outline", "target", "arrow", "underline", "label"]},
@@ -100,7 +101,8 @@ nonisolated enum ExplainInstructions {
         Reply with ONE JSON object that follows this schema, and nothing else. Never write code, HTML or Markdown.
         \(schemaJSON)
 
-        Write the fields in this order so the window can start before you finish: title, visual, mark, materials, parts, labels, flows, camera, steps, chart, code, events, beats, followUps, sources.
+        Write the fields in this order so the window can start before you finish: title, visual, intro, mark, materials, parts, labels, flows, camera, steps, chart, code, events, beats, followUps, sources.
+        intro is spoken the moment it arrives, while you are still writing the parts: one or two short sentences, in \(languageName), that name the thing and say what it does. The beats carry on from it; don't repeat it.
 
         Choosing the visual:
         - model3d for physical things, machines, organs, structures, devices, anything with parts in space.
@@ -113,7 +115,8 @@ nonisolated enum ExplainInstructions {
         \(visualHint.map { "- The question suggests \($0.rawValue); use it unless it clearly doesn't fit." } ?? "")
 
         Building a 3D object (object space: the whole object fits inside a 2-unit cube centred on the origin, y is up):
-        - Compose recognisable shapes from a few well-chosen parts: 6 to 30 parts is typical.
+        - Compose recognisable shapes from a few well-chosen parts: 5 to 14 parts. Fewer parts appear sooner; every part costs the user waiting time.
+        - Keep numbers short (two decimals) and lathe profiles to 4 to 8 points.
         - Round and turned things (bodies, shells, vessels, shafts, nozzles) are a lathe: a profile of [radius, y] points from
           bottom to top. sweepAngle 270 leaves a quarter open to show the inside: use it for cutaways.
         - Flat outlined things (plates, blades, fins, brackets, organs seen from the front) are an extrude of an outline.
@@ -127,7 +130,7 @@ nonisolated enum ExplainInstructions {
 
         Beats (the narration):
         - 4 to 10 beats. Each "say" is one or two short spoken sentences, in \(languageName), as you'd explain it to a friend.
-        - The first beat names the whole thing. Each later beat introduces one part or one idea.
+        - After the intro, each beat introduces one part or one idea.
         - A beat's actions happen when its sentence starts: reveal the parts it introduces, label what it names,
           run the flow it describes, cut away to show what's inside, move the camera to a named pose.
         - Every part that a beat reveals stays hidden until then; parts no beat reveals are there from the start.

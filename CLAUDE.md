@@ -676,7 +676,9 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/LabelLayer.swift` | ~180 | 12L: `LabelLayout` (no overlaps, inside the window) and the handwritten label view. |
 | `Luno/Explain/ExplainRender.swift` | ~85 | 12L: offscreen frames with labels, for snapshots and saving. |
 | `Luno/Explain/BeatPlayer.swift` | ~200 | 12L: narration queue (next beat prefetched), actions when a sentence becomes audible, pause/next/previous/replay/speed. |
-| `Luno/Explain/ExplainSession.swift` | ~280 | 12L: one explanation from the streamed reply to the last beat: window, preview, scene, marks, pointer, text fallback. |
+| `Luno/Explain/ExplainSession.swift` | ~425 | 12L: one explanation from the streamed reply to the last beat: window, spoken intro while parts stream, preview, scene, marks, pointer, text fallback, sound cues. |
+| `Luno/Explain/ExplainSounds.swift` | ~370 | 12L: original effects synthesized from sines and filtered noise (open, pencil sketching loop, part pop, label tick, flow whoosh, highlight bell, cutaway, quiz, shutter, finish, close) and the player on its own `AVAudioEngine`. `explainSoundEffectsEnabled` = false in UserDefaults mutes them. |
+| `Luno/Explain/ExplainSoundtrack.swift` | ~170 | 12L: the saved MP4's sound: each beat's narration (Sarvam audio as heard, else the system voice rendered offline), the same effects, and beat lengths the frames follow. |
 | `Luno/Explain/ExplainerWindow.swift` | ~330 | 12L: placement on the emptiest half, the window's model and view (title, live view, labels, pointer, captions, controls, sources). |
 | `Luno/Explain/ExplainScreenMarks.swift` | ~150 | 12L: hand-drawn outline, spiral target, arrow, underline and label as drawing instructions. |
 | `Luno/Explain/ExplainScreenPointer.swift` | ~95 | 12L: the click-through ghost pointer that glides to the mark on the real screen. |
@@ -685,11 +687,11 @@ applies the migrations to a throwaway local Postgres and runs
 | `Luno/Explain/ExplainVerifier.swift` | ~110 | 12L: structure issues, when to fact-check or web-check, the checker's prompt and reply, spoken corrections. |
 | `Luno/Explain/CompanionManager+Explain.swift` | ~170 | 12L: routes a question to Explain Mode, streams the spec into a session, records the turn and runs the check. |
 | `Luno/Explain/ExplainFollowUp.swift` | ~210 | 12L: part questions merged onto the built scene, simpler/deeper instructions, the quiz and its scoring, the chat record of an explanation. |
-| `Luno/Explain/ExplainSave.swift` | ~215 | 12L: captioned export frames, PNG, GIF, silent H.264 MP4, and the Notes HTML and AppleScript. |
+| `Luno/Explain/ExplainSave.swift` | ~315 | 12L: captioned export frames, PNG, GIF, H.264 MP4 with an interleaved AAC soundtrack, and the Notes HTML and AppleScript. |
 | `Luno/Explain/CompanionManager+ExplainFollowUp.swift` | ~250 | 12L: click a part, Simpler, Deeper, Quiz me, Save, and Play again from the chat. |
 | `Luno/Explain/Explain2D.swift` | ~470 | 12L: the 2D board (what beats have shown and the current step), the diagram layout, and the diagram, math, chart, code and timeline views. |
 | `Luno/LunoDS/LunoExplainTokens.swift` | ~50 | 12L: the explainer's canvas, lights, label ink and handwritten face. |
-| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift`, `ExplainRoutingTests.swift`, `ExplainFollowUpTests.swift`, `ExplainBoardTests.swift` | | 12L: 2D boards and the retry ladder; follow-ups, saving and history; routing, resolving "this", the checker; spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
+| `LunoTests/ExplainSpecTests.swift`, `ExplainMeshTests.swift`, `ExplainPlaybackTests.swift`, `ExplainRoutingTests.swift`, `ExplainFollowUpTests.swift`, `ExplainBoardTests.swift`, `ExplainSoundTests.swift` | | 12L: effects, the session's sound cues and the MP4 soundtrack; 2D boards, the spoken intro and the retry ladder; follow-ups, saving and history; routing, resolving "this", the checker; spec repair, streaming and malformed input; meshes and label layout; marks, placement, beat player, streaming scene. |
 | `scripts/explain-e2e/ExplainHarness.swift`, `scripts/test-explain.sh` | | 12L: renders the fixed subjects in `tests/ExplainEval/fixtures/` at every beat end and grades the frames. |
 | `tests/AgentEval/ExplainEval/`, `scripts/test-explain-eval.sh` | | 12L ExplainEval: 44 subjects in 10 domains (12 Hindi or Hinglish, 2 Marathi) and 12 routing controls; reference replies with model slips and the retry ladder stream into a real session and window; graders and snapshots; `--live` uses the signed-in ChatGPT plan. Writes `docs/evals/12L.md`. |
 | `Luno/Circle/CompanionManager+Circle.swift` | ~150 | Circling on the talk shortcut: question or silence → crop, OCR, brain → card, chat and memory; VoiceOver warning. |
@@ -718,8 +720,8 @@ applies the migrations to a throwaway local Postgres and runs
 | `LunoTests/BrainTests.swift` | ~205 | Parser, routing, image payloads and Worker SSE regression tests. |
 | `scripts/brain-e2e/` and `scripts/test-brain-pipeline.sh` | | Controlled Canva-style editor, real overlay and system speech, local RPC login/stream fixture or live ChatGPT. |
 | `scripts/tts-e2e/StubBrainProvider.swift` | ~30 | Deterministic word stream used by the standalone TTS harness. |
-| `Luno/LunoSpeechOutput.swift` | ~140 | Routes streamed sentences to Sarvam or the system synthesizer and manages fallback and cancellation. |
-| `Luno/SarvamTTSPlayer.swift` | ~560 | Warm WebSocket, ordered synthesis and playback, progress timeout and bounded phrase cache. |
+| `Luno/LunoSpeechOutput.swift` | ~180 | Routes streamed sentences to Sarvam or the system synthesizer and manages fallback and cancellation. After a Sarvam failure, audio already received plays out before the system voice starts. |
+| `Luno/SarvamTTSPlayer.swift` | ~665 | Warm WebSocket, ordered synthesis and playback, a 3 s first-audio timeout with one retry on a fresh socket, bounded phrase cache, and the last ~24 MB of long sentences for saved videos. |
 | `Luno/SarvamVoiceCatalog.swift` | ~180 | Model-specific speakers and saved settings, language mapping, wire frames and cache keys. |
 | `Luno/SpeechAudioOutput.swift` | ~205 | Core Audio playback, first rendered audio notification and the original release chime. |
 | `Luno/SpeechSentenceChunker.swift` | ~75 | Incremental sentence boundaries and split pointing-tag suppression. |
@@ -764,7 +766,7 @@ applies the migrations to a throwaway local Postgres and runs
 | `worker/test/relay-harness.mjs` | ~80 | Shared local Worker, fake Supabase JWKS and Swift harness runner. |
 | `worker/test/tts-relay-e2e.mjs` | ~80 | Mock synthesis, per-model rejection and assertions on the relay traffic. |
 | `scripts/tts-e2e/TTSPipelineHarness.swift` | ~125 | Exercises release latency, playback, barge-in, cached repeats and the native fallback. |
-| `scripts/test-tts-pipeline.sh` | ~10 | Builds and runs the speaking test on a Mac with audio output. |
+| `scripts/test-tts-pipeline.sh` | ~10 | Builds the speaking harness from every app source except `LunoApp.swift` and runs it on a Mac with audio output. |
 | `worker/test/sarvam-tts-probe.mjs` | ~50 | Live signed-in Worker probe measuring synthesis frames after flush. |
 | `scripts/test-stt-pipeline.sh` | ~30 | Builds the harness and runs the listening e2e test. |
 | `LunoTests/SarvamRealtimeProtocolTests.swift` | ~120 | Unit tests for decoding, assembly, messages, backoff. |

@@ -104,6 +104,26 @@ Geometry types: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`
 | L6 ✅ | Interaction, controls, depth, quiz me, save, history | Manual checks plus harness clicks |
 | L7 ✅ | 2D diagram, math, chart, code trace, timeline renderers; fallback | Each type in the eval |
 | L8 ✅ | ExplainEval (≥40 subjects, ≥20% Hindi or Hinglish), `docs/evals/12L.md` | Targets met; 12K smoke tasks still pass |
+| L9 ✅ | After the first live run: spoken intro before the parts, Sarvam stall recovery, effects everywhere, MP4 with sound | Intro, stall, effects and soundtrack tests; eval still 44/44 |
+
+### L9: sound and the first seconds
+
+- **Intro.** The schema asks for `intro`, one or two sentences in the reply language, right after `visual`. The assembler makes it beat 0 (`isIntro`), and the session speaks it at once over the sketching window while the parts stream. It replaces ~35 s of silence while the model wrote every part before the first beat. Parts are capped at 5 to 14, with short numbers and 4 to 8 lathe points.
+- **Sarvam stalls.** First audio may take 3 s (was 2). A socket that hasn't answered gets one fresh socket and a resend before the system voice takes over. When it does, audio already received plays out first, so a reply is never cut mid-word or spoken by both voices.
+- **Effects** (`ExplainSounds.swift`, all synthesized, peak 0.22 under a narration near 1):
+
+| Moment | Sound |
+|---|---|
+| Window opens | airy swell under two rising notes |
+| Brain writing | looped pencil strokes, faded out at the first spoken beat |
+| Parts or board appear | soft pluck |
+| Beat starts | its most visible action: cutaway slice, flow whoosh, reveal pluck, highlight bell, step taps, camera swoosh, label tick, pointer blip; otherwise a page turn |
+| Quiz | rising triad (right), two low notes (wrong) |
+| Saved | shutter |
+| Last beat ends | three-note resolve |
+| Close | falling two notes |
+
+- **MP4 with sound.** Each beat's narration is the Sarvam audio the user heard: short phrases come from the phrase cache, long sentences from the last ~24 MB the player kept. Anything else is rendered offline in the system voice. The effects are mixed in at each beat, and each beat's frames are held for its narration plus a 0.35 s gap. The GIF stays silent.
 
 ## Risks
 

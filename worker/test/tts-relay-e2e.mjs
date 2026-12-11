@@ -4,6 +4,7 @@ import { WebSocketServer } from "ws";
 import { runRelayHarness, TEST_SARVAM_KEY } from "./relay-harness.mjs";
 
 const received = [];
+let stalled = false;
 const connections = [];
 const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 server.on("connection", (socket, request) => {
@@ -37,6 +38,11 @@ server.on("connection", (socket, request) => {
         socket.send(JSON.stringify({ type: "error", data: { code: 400, message: "Model is no longer supported" } }));
         return;
       }
+      if (sentence === "Stall once." && !stalled) {
+        // Say nothing, keep the socket open: the client must give up on it and resend on a new one.
+        stalled = true;
+        return;
+      }
       if (sentence === "Missing audio.") {
         socket.send(JSON.stringify({ type: "event", data: { event_type: "final" } }));
         return;
@@ -63,6 +69,7 @@ try {
   assert.equal(received.filter((text) => text.startsWith("i heard you")).length, 1);
   assert.equal(received.filter((text) => text.includes("[POINT")).length, 0);
   assert.deepEqual(connections.slice(0, 3), ["bulbul:v3", "bulbul:v3", "bulbul:v2"]);
+  assert.equal(received.filter((text) => text === "Stall once.").length, 2);
   console.log("PASS  Worker auth, warm socket reuse, cache hit, model, voice, language and frame order");
 } finally {
   for (const client of server.clients) client.terminate();

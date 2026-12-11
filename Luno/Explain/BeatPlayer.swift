@@ -57,7 +57,7 @@ final class BeatPlayer {
     private var clockTask: Task<Void, Never>?
 
     /// Reading pace for the silent clock, words per second.
-    static let silentWordsPerSecond = 2.6
+    nonisolated static let silentWordsPerSecond = 2.6
     static let speeds: [Double] = [0.75, 1, 1.25, 1.5]
 
     init(speaker: BeatSpeaking?, languageCode: String?) {
@@ -198,7 +198,7 @@ final class BeatPlayer {
     }
 
     /// Seconds a beat stays up without a voice.
-    static func silentDuration(of beat: SceneSpec.Beat, pace: Double) -> Double {
+    nonisolated static func silentDuration(of beat: SceneSpec.Beat, pace: Double) -> Double {
         let words = beat.say.split(whereSeparator: \.isWhitespace).count
         return max(1.6, Double(words) / silentWordsPerSecond) / max(pace, 0.25)
     }

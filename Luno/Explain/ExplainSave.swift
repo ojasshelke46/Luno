@@ -4,7 +4,8 @@
 //
 //  Explain Mode (12L) slice L6: keeping an explanation. PNG is the frame on
 //  screen; GIF and MP4 replay the beats off screen (a slow turn per beat,
-//  the narration burned in as captions); Notes gets a note with the picture,
+//  the narration burned in as captions; the MP4 also carries the narration
+//  and the effects as sound, see ExplainSoundtrack); Notes gets a note with the picture,
 //  the narration and the sources. Nothing is written until the user picks
 //  where, and Notes is only touched when they choose it.
 //
@@ -40,6 +41,8 @@ nonisolated enum ExplainSaveFormat: String, CaseIterable, Sendable {
 nonisolated struct ExplainFrame: @unchecked Sendable {
     var image: CGImage
     var duration: Double
+    /// The beat it shows, so a soundtrack can hold it for that beat's narration.
+    var beat: Int = 0
 }
 
 @MainActor
@@ -57,14 +60,14 @@ enum ExplainSave {
         let scene = ExplainScene(spec: spec, streaming: false)
         scene.stopOrbit()
         var frames: [ExplainFrame] = []
-        for beat in spec.beats {
+        for (beatIndex, beat) in spec.beats.enumerated() {
             scene.perform(beat, animated: false)
             let hold = BeatPlayer.silentDuration(of: beat, pace: 1)
             for step in 0..<framesPerBeat {
                 if step > 0 { scene.nudge(yaw: degreesPerFrame, pitch: 0) }
                 guard let (image, _) = ExplainRender.image(of: scene, size: size, scale: 1),
                       let captioned = captioned(image, caption: beat.say, title: spec.title) else { continue }
-                frames.append(ExplainFrame(image: captioned, duration: hold / Double(framesPerBeat)))
+                frames.append(ExplainFrame(image: captioned, duration: hold / Double(framesPerBeat), beat: beatIndex))
             }
             // The next beat may reveal parts: let it reframe.
             scene.isUserSteering = false
@@ -76,7 +79,7 @@ enum ExplainSave {
     static func frames(beats: [SceneSpec.Beat], title: String, render: (Int) -> NSImage?) -> [ExplainFrame] {
         beats.enumerated().compactMap { index, beat in
             guard let image = render(index), let captioned = captioned(image, caption: beat.say, title: title) else { return nil }
-            return ExplainFrame(image: captioned, duration: BeatPlayer.silentDuration(of: beat, pace: 1))
+            return ExplainFrame(image: captioned, duration: BeatPlayer.silentDuration(of: beat, pace: 1), beat: index)
         }
     }
 
@@ -156,8 +159,10 @@ enum ExplainSave {
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
-    /// An H.264 video, each frame held for its duration. Silent: the captions carry the narration.
-    nonisolated static func mp4(_ frames: [ExplainFrame], to url: URL) async throws {
+    /// An H.264 video, each frame held for its duration, with `audio` (mono, `ExplainSoundtrack.sampleRate`)
+    /// as an AAC track when given. Video and sound are appended in time order: a writer fed one
+    /// track ahead of the other stops accepting either.
+    nonisolated static func mp4(_ frames: [ExplainFrame], audio: [Float]? = nil, to url: URL) async throws {
         guard let first = frames.first else { throw CocoaError(.fileWriteUnknown) }
         let width = first.image.width, height = first.image.height
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -172,22 +177,87 @@ enum ExplainSave {
         ])
         guard writer.canAdd(input) else { throw CocoaError(.fileWriteUnknown) }
         writer.add(input)
+        let samples = audio ?? []
+        let audioFormat = samples.isEmpty ? nil : audioFormatDescription()
+        var audioInput: AVAssetWriterInput?
+        if audioFormat != nil {
+            let candidate = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: ExplainSoundtrack.sampleRate,
+                AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48_000,
+            ])
+            candidate.expectsMediaDataInRealTime = false
+            if writer.canAdd(candidate) {
+                writer.add(candidate)
+                audioInput = candidate
+            }
+        }
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
         var time = CMTime.zero
-        for frame in frames {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
-            guard let buffer = pixelBuffer(frame.image, pool: adaptor.pixelBufferPool, width: width, height: height),
-                  adaptor.append(buffer, withPresentationTime: time) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
-            time = CMTimeAdd(time, CMTime(seconds: frame.duration, preferredTimescale: 600))
+        var frameIndex = 0
+        var audioOffset = audioInput == nil ? samples.count : 0
+        let chunk = Int(ExplainSoundtrack.sampleRate / 2)
+        let deadline = ContinuousClock.now + .seconds(120)
+        while frameIndex < frames.count || audioOffset < samples.count {
+            guard ContinuousClock.now < deadline else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+            let audioSeconds = Double(audioOffset) / ExplainSoundtrack.sampleRate
+            let videoTurn = frameIndex < frames.count && (audioOffset >= samples.count || time.seconds <= audioSeconds)
+            if videoTurn, input.isReadyForMoreMediaData {
+                let frame = frames[frameIndex]
+                guard let buffer = pixelBuffer(frame.image, pool: adaptor.pixelBufferPool, width: width, height: height),
+                      adaptor.append(buffer, withPresentationTime: time) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+                time = CMTimeAdd(time, CMTime(seconds: frame.duration, preferredTimescale: 600))
+                frameIndex += 1
+                if frameIndex == frames.count { input.markAsFinished() }
+            } else if !videoTurn, let audioInput, let audioFormat, audioInput.isReadyForMoreMediaData {
+                let end = min(samples.count, audioOffset + chunk)
+                guard let buffer = audioSampleBuffer(samples[audioOffset..<end], startingAt: audioOffset, format: audioFormat),
+                      audioInput.append(buffer) else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+                audioOffset = end
+                if audioOffset == samples.count { audioInput.markAsFinished() }
+            } else {
+                try await Task.sleep(for: .milliseconds(5))
+            }
         }
-        input.markAsFinished()
+        if frames.isEmpty { input.markAsFinished() }
         // Ends exactly when the last frame's time is up, so that frame is held for its full duration.
         writer.endSession(atSourceTime: time)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             writer.finishWriting { continuation.resume() }
         }
         guard writer.status == .completed else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
+    /// 32-bit float mono at the soundtrack's rate, as the AAC encoder's input.
+    nonisolated private static func audioFormatDescription() -> CMAudioFormatDescription? {
+        var description = AudioStreamBasicDescription(
+            mSampleRate: ExplainSoundtrack.sampleRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1,
+            mBytesPerFrame: 4, mChannelsPerFrame: 1, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &description, layoutSize: 0, layout: nil,
+                                       magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+        return format
+    }
+
+    nonisolated private static func audioSampleBuffer(_ samples: ArraySlice<Float>, startingAt offset: Int, format: CMAudioFormatDescription) -> CMSampleBuffer? {
+        let byteCount = samples.count * MemoryLayout<Float>.size
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: byteCount,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: byteCount, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &block) == kCMBlockBufferNoErr, let block else { return nil }
+        let copied = samples.withUnsafeBytes { bytes -> OSStatus in
+            guard let base = bytes.baseAddress else { return -1 }
+            return CMBlockBufferReplaceDataBytes(with: base, blockBuffer: block, offsetIntoDestination: 0, dataLength: byteCount)
+        }
+        guard copied == kCMBlockBufferNoErr else { return nil }
+        var buffer: CMSampleBuffer?
+        let start = CMTime(value: CMTimeValue(offset), timescale: CMTimeScale(ExplainSoundtrack.sampleRate))
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format,
+                                                                   sampleCount: samples.count, presentationTimeStamp: start,
+                                                                   packetDescriptions: nil, sampleBufferOut: &buffer) == noErr else { return nil }
+        return buffer
     }
 
     nonisolated private static func pixelBuffer(_ image: CGImage, pool: CVPixelBufferPool?, width: Int, height: Int) -> CVPixelBuffer? {

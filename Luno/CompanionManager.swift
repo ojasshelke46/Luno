@@ -352,6 +352,8 @@ final class CompanionManager: ObservableObject {
     /// (to place the ink in the question).
     let explainer = ExplainerWindowController()
     let explainPointer = ExplainScreenPointer()
+    /// Explain Mode's synthesized effects (sketching, pops, chimes), on their own audio engine.
+    let explainSounds = ExplainSoundPlayer()
     var explainSession: ExplainSession?
     var explainTask: Task<Void, Never>?
     var explainPartials: [(time: TimeInterval, text: String)] = []

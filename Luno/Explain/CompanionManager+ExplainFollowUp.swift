@@ -138,6 +138,7 @@ extension CompanionManager {
         guard var progress = session.window.model.quiz, let question = progress.current, progress.chosen == nil else { return }
         let right = progress.choose(choice)
         session.window.model.quiz = progress
+        session.sounds?.play(right ? .quizRight : .quizWrong)
         walkthroughSay(ExplainQuizProgress.feedback(right: right, why: question.why, languageCode: session.languageCode))
     }
 
@@ -169,20 +170,30 @@ extension CompanionManager {
                   let captioned = ExplainSave.captioned(NSImage(cgImage: image, size: .zero), caption: "", title: spec.title),
                   let data = ExplainSave.pngData(captioned) else { window.flashNotice("Couldn't make the picture"); return }
             guard let url = ExplainSave.chooseDestination(.png, title: spec.title) else { return }
-            do { try data.write(to: url, options: .atomic); window.flashNotice("Saved \(url.lastPathComponent)") }
+            do {
+                try data.write(to: url, options: .atomic)
+                session.sounds?.play(.saved)
+                window.flashNotice("Saved \(url.lastPathComponent)")
+            }
             catch { window.flashNotice("Couldn't save: \(error.localizedDescription)") }
         case .gif, .mp4:
             guard let url = ExplainSave.chooseDestination(format, title: spec.title) else { return }
             window.model.working = "save"
             let frames = exportFrames(spec, session: session)
-            Task { [weak window] in
+            let sarvam = speechOutput.sarvam
+            Task { [weak window, weak session] in
                 do {
                     if format == .gif {
                         guard let data = ExplainSave.gif(frames) else { throw CocoaError(.fileWriteUnknown) }
                         try data.write(to: url, options: .atomic)
                     } else {
-                        try await ExplainSave.mp4(frames, to: url)
+                        // The narration as it was heard, the effects under it, each picture held for its sentence.
+                        let narration = await ExplainSoundtrack.narration(for: spec.beats, languageCode: session?.languageCode, sarvam: sarvam)
+                        let mix = ExplainSoundtrack.mix(beats: spec.beats, narration: narration)
+                        let timed = ExplainSoundtrack.retime(frames, beatDurations: mix.beatDurations)
+                        try await ExplainSave.mp4(timed, audio: mix.samples, to: url)
                     }
+                    session?.sounds?.play(.saved)
                     window?.model.working = nil
                     window?.flashNotice("Saved \(url.lastPathComponent)")
                 } catch {
@@ -197,6 +208,7 @@ extension CompanionManager {
             if let failure = outcome.failure {
                 toasts.show(.error, failure.summary, detail: failure.detail)
             } else {
+                session.sounds?.play(.saved)
                 window.flashNotice("Added to Notes")
             }
         }
@@ -235,7 +247,7 @@ extension CompanionManager {
         request.effort = "low"
         request.maxOutputTokens = ExplainRequest.maxOutputTokens
         let session = ExplainSession(speaker: speechOutput, languageCode: record.languageCode, window: explainer, screen: screen,
-                                     busy: busy, screenPointer: explainPointer)
+                                     busy: busy, screenPointer: explainPointer, sounds: explainSounds)
         session.origin = ExplainOrigin(question: spec.title, languageCode: record.languageCode, brainRequest: request, screen: screen, busy: busy)
         explainSession = session
         wireExplainFollowUps(session)

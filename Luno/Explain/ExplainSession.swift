@@ -68,11 +68,16 @@ final class ExplainSession {
     }
 
     static let previewInterval: Duration = .milliseconds(250)
+    /// Effects for building, beats, quiz and saving (nil in tests that don't listen).
+    let sounds: ExplainSoundPlaying?
+    /// Parts already announced with a pop, so a rebuilt preview only pops for new ones.
+    private var partsSounded = 0
 
     init(speaker: BeatSpeaking?, languageCode: String?, window: ExplainerWindowController, screen: NSScreen,
          busy: BusyRegion = BusyRegion(), drawings: ScreenDrawingController? = nil, screenPointer: ExplainScreenPointer? = nil,
-         captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil) {
+         captures: [CompanionScreenCapture] = [], fallbackRegion: CGRect? = nil, sounds: ExplainSoundPlaying? = nil) {
         self.window = window
+        self.sounds = sounds
         self.languageCode = languageCode
         window.model.languageCode = languageCode
         self.player = BeatPlayer(speaker: speaker, languageCode: languageCode)
@@ -163,6 +168,11 @@ final class ExplainSession {
             beatsSeen += 1
             guard beatsSeen > beatsToSkip else { return }
             openWindow(title: assembler.spec.title)
+            if beat.isIntro {
+                // Spoken while the parts are still streaming: nothing to draw yet, so don't wait for it.
+                appendRepaired(beat)
+                return
+            }
             if assembler.spec.visual == .model3d {
                 if !builtFromBeats { buildScene(from: assembler.spec.repairedWhileStreaming(), streaming: true) }
                 // No parts by the first beat: nothing to draw. Wait for the end (the reply may be asked for again).
@@ -174,13 +184,7 @@ final class ExplainSession {
                 setBoard(partial, complete: false)
             }
             builtFromBeats = true
-            // The beat as repair would leave it (split long ones, drop broken actions).
-            var single = assembler.spec.repairedWhileStreaming()
-            single.beats = [beat]
-            single.repair()
-            for repairedBeat in single.beats { player.append(repairedBeat) }
-            window.model.beatCount = player.beats.count
-            player.start()
+            appendRepaired(beat)
         case .visual, .other, .ignored:
             break
         }
@@ -194,10 +198,27 @@ final class ExplainSession {
         openWindow(title: provisional)
     }
 
+    /// Hands a streamed beat to the player as repair would leave it (split long ones, drop broken actions).
+    private func appendRepaired(_ beat: SceneSpec.Beat) {
+        var single = assembler.spec.repairedWhileStreaming()
+        single.beats = [beat]
+        single.repair()
+        for repairedBeat in single.beats { player.append(repairedBeat) }
+        window.model.beatCount = player.beats.count
+        player.start()
+    }
+
+    /// The final reply's beats that the player doesn't have yet (an intro may already be playing).
+    private func appendMissing(_ beats: [SceneSpec.Beat]) {
+        for beat in beats.dropFirst(player.beats.count) { player.append(beat) }
+    }
+
     private func openWindow(title: String) {
         let shown = title.isEmpty ? window.model.title : SceneSpec.displayTitle(title)
         if !window.isShowing {
             window.show(title: shown, on: screen, busy: busy)
+            sounds?.play(.open)
+            sounds?.startSketching()
             markVisible()
         } else if !shown.isEmpty {
             window.model.title = shown
@@ -232,6 +253,10 @@ final class ExplainSession {
         let built = ExplainScene(spec: spec, streaming: streaming)
         scene = built
         window.setScene(built)
+        if spec.parts.count > partsSounded {
+            partsSounded = spec.parts.count
+            sounds?.play(.reveal)
+        }
     }
 
     private func finish(with spec: SceneSpec) {
@@ -245,21 +270,21 @@ final class ExplainSession {
                 board.adopt(spec)
             } else {
                 setBoard(spec)
-                for beat in spec.beats { player.append(beat) }
+                appendMissing(spec.beats)
             }
         } else if spec.visual != .model3d || problems.contains(.noParts) {
             // Undrawable replies: the narration as text (still spoken), never an empty window.
             if scene == nil && board == nil {
                 showText(spec)
-                if player.beats.isEmpty { for beat in spec.beats { player.append(beat) } }
+                appendMissing(spec.beats)
             }
         } else if scene == nil || !builtFromBeats {
             buildScene(from: spec, streaming: false)
             scene?.stopOrbit()
-            for beat in spec.beats { player.append(beat) }
+            appendMissing(spec.beats)
         }
         scene?.finishStreaming(beats: spec.beats)
-        if player.beats.isEmpty, !spec.beats.isEmpty, scene != nil { for beat in spec.beats { player.append(beat) } }
+        if scene != nil { appendMissing(spec.beats) }
         window.model.beatCount = player.beats.count
         player.finishBeats()
         player.start()
@@ -276,6 +301,7 @@ final class ExplainSession {
         previewTask?.cancel()
         previewTask = nil
         let newBoard = Explain2DBoard(spec: spec, complete: complete)
+        if board == nil { sounds?.play(.reveal) }
         board = newBoard
         window.setBoard(newBoard)
     }
@@ -302,6 +328,7 @@ final class ExplainSession {
     }
 
     private func showText(_ spec: SceneSpec) {
+        sounds?.stopSketching()
         let text = ([spec.title] + spec.beats.map(\.say)).filter { !$0.isEmpty }.joined(separator: "\n\n")
         window.showFallback(text.isEmpty ? ExplainPhrases.couldNotExplain(languageCode: nil) : text)
     }
@@ -313,7 +340,10 @@ final class ExplainSession {
             firstBeatAt = Date()
             onFirstBeat()
         }
-        scene?.stopOrbit()
+        // The intro plays over the slowly turning preview; real beats take the camera.
+        if !beat.isIntro { scene?.stopOrbit() }
+        sounds?.stopSketching()
+        if let sound = ExplainSoundSynth.sound(for: beat), index > 0 || sound != .beat { sounds?.play(sound) }
         window.perform(beat: beat, index: index)
         if beat.pointsAtScreen, let markSpot { screenPointer?.move(to: markSpot) }
     }
@@ -325,7 +355,10 @@ final class ExplainSession {
         case .paused: .paused
         case .finished: .finished
         }
-        if state == .finished { onPlaybackFinished() }
+        if state == .finished {
+            sounds?.play(.finished)
+            onPlaybackFinished()
+        }
     }
 
     private func replay() {
@@ -354,12 +387,18 @@ final class ExplainSession {
     /// Stops this explanation but leaves the window up for the next one (Simpler, Deeper).
     func retire() {
         player.stop()
+        sounds?.stopSketching()
         previewTask?.cancel()
         screenPointer?.hide()
     }
 
     func close() {
         player.stop()
+        if let sounds {
+            let wasShowing = window.isShowing
+            sounds.stopAll()
+            if wasShowing { sounds.play(.close) }
+        }
         previewTask?.cancel()
         screenPointer?.hide()
         window.close()

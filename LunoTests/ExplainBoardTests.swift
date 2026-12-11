@@ -144,4 +144,28 @@ struct ExplainBoardTests {
         #expect(window.model.title == "inside a pump")
         session.close()
     }
+
+    @Test("An intro becomes the first beat, once, wherever the model put it")
+    func introIsTheFirstBeat() throws {
+        let spec = try Self.spec(#"{"title": "a pump", "visual": "model3d", "intro": "A pump pushes water uphill.", "parts": [{"id": "case", "geometry": {"type": "box"}}], "beats": ["First the case.", "Then it spins."], "opening": "Ignored second intro."}"#)
+        #expect(spec.beats.map(\.say) == ["A pump pushes water uphill.", "First the case.", "Then it spins."])
+        #expect(spec.beats.first?.isIntro == true && spec.beats.dropFirst().allSatisfy { !$0.isIntro })
+    }
+
+    @Test("The intro is spoken while the parts still stream, and the finished reply doesn't repeat it")
+    func introSpeaksBeforeTheParts() {
+        let speaker = ManualSpeaker()
+        let window = ExplainerWindowController()
+        let session = ExplainSession(speaker: speaker, languageCode: nil, window: window, screen: NSScreen.screens[0])
+        session.feed(#"{"title": "a pump", "visual": "model3d", "intro": "A pump pushes water uphill.", "parts": ["#)
+        #expect(speaker.queued.map(\.text) == ["A pump pushes water uphill."])
+        #expect(window.isShowing)
+        session.feed(#"{"id": "case", "name": "Case", "geometry": {"type": "box"}}, {"id": "rotor", "name": "Rotor", "geometry": {"type": "cylinder"}}], "beats": [{"say": "First the case.", "focus": "case"}, {"say": "Then the rotor spins.", "focus": "rotor"}]}"#)
+        session.finish()
+        speaker.play(0)
+        speaker.play(1)
+        #expect(speaker.queued.map(\.text) == ["A pump pushes water uphill.", "First the case.", "Then the rotor spins."])
+        #expect(window.model.beatCount == 3)
+        session.close()
+    }
 }

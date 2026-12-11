@@ -152,6 +152,10 @@ final class SarvamTTSPlayer {
         var isTextFinished = false
         var scheduledFirstAudio = false
         var progressTimeoutTask: Task<Void, Never>?
+        /// A stalled reply gets one fresh socket before it falls back to the system voice.
+        var retriedOnFreshSocket = false
+        /// Handed to the system voice; audio already scheduled still plays out and still starts its sentences.
+        var handedOver = false
 
         init(ttsLanguageCode: String, speaker: String, model: SarvamTTSModel, pace: Double, callbacks: ReplyCallbacks) {
             self.ttsLanguageCode = ttsLanguageCode
@@ -181,7 +185,7 @@ final class SarvamTTSPlayer {
         reconnectTask?.cancel()
         keepWarmUntil = .distantPast
         tearDownSocket()
-        failActiveReply(reason: "signed out or stopped")
+        failActiveReply(reason: "signed out or stopped", keepScheduledAudio: false)
     }
 
     private let backendClient: BackendClient
@@ -204,7 +208,12 @@ final class SarvamTTSPlayer {
 
     static let keepWarmDurationSeconds: TimeInterval = 10 * 60
     static let keepAlivePingInterval: Duration = .seconds(20)
-    static let firstAudioTimeoutSeconds = 2.0
+    /// No audio this long after a sentence went out: the socket is retried once, then the system voice takes over.
+    /// 2 s fell back too often on slower connections (the relay adds a hop), cutting Sarvam off mid-reply.
+    static let firstAudioTimeoutSeconds = 3.0
+    /// Sarvam audio already scheduled and not yet heard (the system voice waits for it after a fall-back).
+    private(set) var playingChunkCount = 0
+    var isPlayingAudio: Bool { playingChunkCount > 0 }
     private static let logger = Logger(subsystem: "in.luno.app", category: "sarvam-tts")
 
     init(backendClient: BackendClient, audioOutput: SpeechAudioOutput, phraseCache: SarvamPhraseCache = SarvamPhraseCache()) {
@@ -231,6 +240,44 @@ final class SarvamTTSPlayer {
 
     func playGotItSound() {
         audioOutput.playGotItSound()
+    }
+
+    /// The audio this sentence was spoken with at the normal pace in the current voice, if it's still held
+    /// (saved explainer videos reuse it so they sound like what the user heard).
+    func cachedAudio(for sentenceText: String, ttsLanguageCode: String) -> Data? {
+        let voice = voiceSettings.voice(forTTSLanguageCode: ttsLanguageCode)
+        if let cacheKey = SarvamPhraseCacheKey.key(for: sentenceText, model: voice.model, speaker: voice.speaker, ttsLanguageCode: ttsLanguageCode),
+           let cached = phraseCache.audio(forKey: cacheKey) {
+            return cached
+        }
+        return recentSpeech[Self.recentSpeechKey(sentenceText, model: voice.model, speaker: voice.speaker, ttsLanguageCode: ttsLanguageCode)]
+    }
+
+    /// Sentences too long for the phrase cache, kept in memory (newest last) for a while after they're spoken.
+    private var recentSpeech: [String: Data] = [:]
+    private var recentSpeechOrder: [String] = []
+    private var recentSpeechBytes = 0
+    /// About eight minutes of 24 kHz speech.
+    private static let recentSpeechByteLimit = 24 * 1024 * 1024
+
+    private static func recentSpeechKey(_ text: String, model: SarvamTTSModel, speaker: String, ttsLanguageCode: String) -> String {
+        [model.rawValue, speaker, ttsLanguageCode, text.trimmingCharacters(in: .whitespacesAndNewlines)].joined(separator: "|")
+    }
+
+    private func rememberRecentSpeech(_ audio: Data, text: String, in reply: Reply) {
+        guard reply.pace == 1, !audio.isEmpty else { return }
+        let key = Self.recentSpeechKey(text, model: reply.model, speaker: reply.speaker, ttsLanguageCode: reply.ttsLanguageCode)
+        if let previous = recentSpeech[key] {
+            recentSpeechBytes -= previous.count
+            recentSpeechOrder.removeAll { $0 == key }
+        }
+        recentSpeech[key] = audio
+        recentSpeechOrder.append(key)
+        recentSpeechBytes += audio.count
+        while recentSpeechBytes > Self.recentSpeechByteLimit, !recentSpeechOrder.isEmpty {
+            let oldest = recentSpeechOrder.removeFirst()
+            recentSpeechBytes -= recentSpeech.removeValue(forKey: oldest)?.count ?? 0
+        }
     }
 
     /// Reconnects if the model changed (the model is part of the socket URL).
@@ -276,29 +323,48 @@ final class SarvamTTSPlayer {
             // The socket was opened for a different model: reconnect for this reply.
             tearDownSocket()
         }
+        sendForSynthesis(entry, in: reply)
+        if reply.progressTimeoutTask == nil { watchForProgress(reply) }
+    }
 
+    private func sendForSynthesis(_ entry: SentenceEntry, in reply: Reply) {
         connectIfNeeded()
         let languageAndSpeaker = "\(reply.ttsLanguageCode)|\(reply.speaker)|\(reply.pace)"
         if configuredLanguageAndSpeaker != languageAndSpeaker {
             send(SarvamTTSWireFormat.configMessage(ttsLanguageCode: reply.ttsLanguageCode, speaker: reply.speaker, paceMultiplier: reply.pace))
             configuredLanguageAndSpeaker = languageAndSpeaker
         }
-        send(SarvamTTSWireFormat.textMessage(sentenceText))
+        send(SarvamTTSWireFormat.textMessage(entry.text))
         send(SarvamTTSWireFormat.flushMessage)
         reply.awaitingNetworkEntries.append(entry)
-
-        if reply.progressTimeoutTask == nil { watchForProgress(reply) }
     }
 
-    private func watchForProgress(_ reply: Reply) {
+    private func watchForProgress(_ reply: Reply, seconds: Double = SarvamTTSPlayer.firstAudioTimeoutSeconds) {
         reply.progressTimeoutTask?.cancel()
         reply.progressTimeoutTask = nil
         guard !reply.awaitingNetworkEntries.isEmpty else { return }
         reply.progressTimeoutTask = Task { [weak self, weak reply] in
-            try? await Task.sleep(for: .seconds(Self.firstAudioTimeoutSeconds))
+            try? await Task.sleep(for: .seconds(seconds))
             guard let self, let reply, !Task.isCancelled, self.activeReply === reply else { return }
-            self.handleConnectionLost(generation: self.connectionGeneration, reason: "Sarvam audio timed out", isIdleClose: false)
+            self.recoverStalledReply(reply)
         }
+    }
+
+    /// No audio in time. A socket that sat idle while the brain wrote a long reply can stop answering without
+    /// closing: resend what hasn't started on a fresh socket once, before giving the reply to the system voice.
+    private func recoverStalledReply(_ reply: Reply) {
+        let stalled = reply.awaitingNetworkEntries
+        guard !reply.retriedOnFreshSocket, !stalled.isEmpty, stalled.allSatisfy({ $0.pcmChunks.isEmpty }) else {
+            handleConnectionLost(generation: connectionGeneration, reason: "Sarvam audio timed out", isIdleClose: false)
+            return
+        }
+        reply.retriedOnFreshSocket = true
+        Self.logger.notice("Sarvam audio stalled; resending \(stalled.count) sentence(s) on a fresh socket")
+        tearDownSocket()
+        reply.awaitingNetworkEntries.removeAll()
+        for entry in stalled { sendForSynthesis(entry, in: reply) }
+        // The new socket needs its handshake too.
+        watchForProgress(reply, seconds: Self.firstAudioTimeoutSeconds + 2.5)
     }
 
     func finishReply() {
@@ -310,6 +376,7 @@ final class SarvamTTSPlayer {
     /// Barge-in: silence now, drop the rest of the reply.
     func stopImmediately() {
         audioOutput.stopImmediately()
+        playingChunkCount = 0
         guard let reply = activeReply else { return }
         reply.progressTimeoutTask?.cancel()
         activeReply = nil
@@ -336,19 +403,23 @@ final class SarvamTTSPlayer {
                     reply.scheduledFirstAudio = true
                     // The reply's first audio and each sentence's first audio (teaching mode).
                     onStarted = { [weak self, weak reply, weak entry] in
-                        guard let reply, self?.activeReply === reply else { return }
+                        guard let reply, self?.activeReply === reply || reply.handedOver else { return }
                         if startsReply { reply.callbacks.onFirstAudio() }
                         if startsEntry { entry?.onStart?() }
                     }
                 }
+                playingChunkCount += 1
                 let scheduled = audioOutput.schedulePCM16Audio(chunk, onStarted: onStarted) { [weak self, weak reply, weak entry] in
-                    guard let self, let reply, let entry else { return }
+                    guard let self else { return }
+                    playingChunkCount = max(playingChunkCount - 1, 0)
+                    guard let reply, let entry else { return }
                     entry.playedChunkCount += 1
                     self.finishReplyIfComplete(reply)
                 }
                 if !scheduled {
+                    playingChunkCount = max(playingChunkCount - 1, 0)
                     tearDownSocket()
-                    failActiveReply(reason: "could not play Sarvam audio")
+                    failActiveReply(reason: "could not play Sarvam audio", keepScheduledAudio: false)
                     return
                 }
             }
@@ -365,12 +436,23 @@ final class SarvamTTSPlayer {
         reply.callbacks.onFinished()
     }
 
-    private func failActiveReply(reason: String) {
+    /// `keepScheduledAudio`: sentences whose audio has all arrived keep playing (no cut mid-word); the rest go
+    /// to the system voice, which waits for them (`isPlayingAudio`).
+    private func failActiveReply(reason: String, keepScheduledAudio: Bool = true) {
         guard let reply = activeReply else { return }
         reply.progressTimeoutTask?.cancel()
-        audioOutput.stopImmediately()
         activeReply = nil
-        let unplayedSentences = reply.entries.filter { !$0.isFullyPlayed }.map { UnplayedSentence(text: $0.text, onStart: $0.onStart) }
+        var unplayed = reply.entries.filter { !($0.isAudioComplete && $0.nextChunkToSchedule >= $0.pcmChunks.count) }
+        // A sentence whose audio stopped part way is said again in full rather than finished from the middle,
+        // so the audio is stopped then and everything not yet heard is handed over.
+        if keepScheduledAudio && !unplayed.contains(where: { $0.nextChunkToSchedule > 0 }) {
+            reply.handedOver = true
+        } else {
+            audioOutput.stopImmediately()
+            playingChunkCount = 0
+            unplayed = reply.entries.filter { !$0.isFullyPlayed }
+        }
+        let unplayedSentences = unplayed.map { UnplayedSentence(text: $0.text, onStart: $0.onStart) }
         Self.logger.error("Sarvam TTS reply failed: \(reason, privacy: .public)")
         reply.callbacks.onFailure(unplayedSentences, reason)
     }
@@ -397,8 +479,11 @@ final class SarvamTTSPlayer {
             reply.awaitingNetworkEntries.removeFirst()
             watchForProgress(reply)
             entry.isAudioComplete = true
-            if let cacheKey = entry.cacheKey, !entry.pcmChunks.isEmpty {
-                phraseCache.store(entry.pcmChunks.reduce(into: Data()) { $0.append($1) }, forKey: cacheKey)
+            let sentenceAudio = entry.pcmChunks.reduce(into: Data()) { $0.append($1) }
+            if let cacheKey = entry.cacheKey {
+                phraseCache.store(sentenceAudio, forKey: cacheKey)
+            } else {
+                rememberRecentSpeech(sentenceAudio, text: entry.text, in: reply)
             }
             scheduleReadyAudio(for: reply)
             finishReplyIfComplete(reply)
