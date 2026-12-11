@@ -10,6 +10,7 @@
 import AppKit
 import SwiftUI
 import Testing
+import SceneKit
 @testable import Luno
 
 @MainActor
@@ -26,12 +27,12 @@ struct DemoDayTests {
         "scroll_slowly", "coder_return", "coder_badge", "await_merge", "confetti", "agents_line_up", "bow", "final_card",
     ]
 
-    @Test("The run's ten beats load in order and fit 3:50 to 4:10")
+    @Test("The run's ten beats load in order and fit 4:00 to 4:30")
     func scriptLoads() throws {
         let script = try Self.script()
         #expect(script.beats.map(\.id) == ["wake", "screen", "inbox", "calendar_github", "roast", "agents", "diagram", "students", "report", "ending"])
         #expect(script.beats.map(\.start) == script.beats.map(\.start).sorted())
-        #expect((230...250).contains(script.targetTotalSeconds))
+        #expect((240...270).contains(script.targetTotalSeconds))
         #expect(script.beats.first { $0.id == "ending" }?.closing?.contains("{{ojas_words}}") == true)
     }
 
@@ -210,7 +211,7 @@ struct DemoDayTests {
             #expect(!text.contains("{{") && !text.contains("FILL_ME"), "\(text.prefix(60))")
         }
         #expect(lines.contains { $0.0.contains("line 28") })
-        let speech = lines.map(\.0).joined(separator: " ").split(separator: " ").count
+        let speech = lines.map { DemoPacing.spoken($0.0) }.joined(separator: " ").split(separator: " ").count
         // About 3:30 of speech at Sarvam's pace (2.6 to 2.8 words a second), music and gaps around it.
         #expect((480...650).contains(speech), "\(speech) words")
     }

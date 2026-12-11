@@ -29,6 +29,10 @@ final class DemoDirector: ObservableObject {
         var title: String
         var state: State = .pending
         var detail = ""
+        /// What to run or do when it's red.
+        var fix = ""
+        /// A red required row stops a live run from starting until the presenter confirms.
+        var isRequired = true
     }
 
     struct BeatRecord: Codable {
@@ -38,6 +42,7 @@ final class DemoDirector: ObservableObject {
         var live: Bool
         var fallback: Bool
         var errors: [String]
+        var hitches = 0
     }
 
     static let modeDefaultsKey = "demoModeEnabled"
@@ -61,6 +66,8 @@ final class DemoDirector: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var checklist: [CheckItem] = []
     @Published private(set) var lastReport = ""
+    /// Where the last rehearsal report went.
+    @Published private(set) var lastReportPath: String?
     @Published private(set) var currentBeat = ""
     /// What Sound Check played: each line with the provider, model and speaker that made it.
     @Published var soundCheckReport: [String] = []
@@ -90,16 +97,25 @@ final class DemoDirector: ObservableObject {
     private var ledger: [String: String] = [:]
 
     private var runTask: Task<Void, Never>?
-    private var beatTask: Task<Void, Never>?
-    private var beatChildren: [Task<Void, Never>] = []
+    /// The beat now playing, for the conductor's callbacks.
+    private var currentBeatValue: DemoBeat?
+    private var currentOffline = false
+    private var conductor: DemoConductor?
+    /// Each beat's conductor timeline, for the rehearsal report.
+    private(set) var timelines: [(beat: String, budget: Double, events: [DemoConductor.Event])] = []
+    /// Harness rehearsals: silent stand-ins of the right length instead of Sarvam audio (never another voice).
+    var fixtureVoice = false
+    /// Harness rehearsals: leave Terminal, Chrome and Preview alone.
+    var appsEnabled = true
+    /// Where the show ends: the final card, then this page in front.
+    var siteAddress: String { config?.string("stage.urls.site", default: "https://www.luno.rocks/") ?? "https://www.luno.rocks/" }
     private var beatFallbackRequested = false
     private var skipRequested = false
     private var pausedContinuation: CheckedContinuation<Void, Never>?
     private var isPaused = false
-    private var records: [BeatRecord] = []
+    private(set) var records: [BeatRecord] = []
     private var runStarted = Date()
-    private var mode: Mode = .live
-    private var hitches = 0
+    private(set) var mode: Mode = .live
     private let hotkeys = DemoHotkeys()
 
     init() {}
@@ -133,16 +149,17 @@ final class DemoDirector: ObservableObject {
             guard let self, let voice = self.voice else { return }
             if self.script == nil { try? self.reload() }
             voice.voice = self.sarvamVoice
+            voice.pace = self.script?.pace ?? 0.9
             DemoVoice.purgeCache(keeping: self.sarvamVoice)
             var made = 0
-            for (text, language) in self.soundCheckLines() where self.rendered[text] == nil {
+            for (text, language) in self.allPhrases() where self.rendered[text] == nil {
                 guard !self.isRunning else { break }
                 if let line = await voice.render(text, language: language) {
                     self.rendered[text] = line
                     made += 1
                 }
             }
-            LunoLog.note(LunoLog.tasks, "demo", "voice cache ready: \(made) lines in Sarvam (\(self.sarvamVoice.model.rawValue) · \(self.sarvamVoice.speaker))")
+            LunoLog.note(LunoLog.tasks, "demo", "voice cache ready: \(made) phrases in Sarvam (\(self.sarvamVoice.model.rawValue) · \(self.sarvamVoice.speaker))")
             self.voiceCacheTask = nil
         }
     }
@@ -240,14 +257,42 @@ final class DemoDirector: ObservableObject {
 
     // MARK: Prewarm
 
-    private func check(_ id: String, _ title: String, _ state: CheckItem.State, _ detail: String = "") {
+    private func check(_ id: String, _ title: String, _ state: CheckItem.State, _ detail: String = "", fix: String? = nil) {
+        let hint = state == .failed ? (fix ?? fixHint(for: id)) : ""
+        let required = !["fallbacks", "coder", "notion", "quiz", "unread", "draft", "commits"].contains(id)
         if let index = checklist.firstIndex(where: { $0.id == id }) {
             checklist[index].state = state
             checklist[index].detail = detail
+            checklist[index].fix = hint
         } else {
-            checklist.append(CheckItem(id: id, title: title, state: state, detail: detail))
+            checklist.append(CheckItem(id: id, title: title, state: state, detail: detail, fix: hint, isRequired: required))
         }
     }
+
+    /// What to run when a row is red.
+    private func fixHint(for id: String) -> String {
+        switch id {
+        case "config": return "Fill every FILL_ME in demo/config.json, then Prewarm again."
+        case "audio", "sounds": return "Run: swift demo/tools/make_audio.swift demo (it writes demo/sfx and demo/music)."
+        case "github", "pr_a_number", "pr_b_number", "commits": return "Run: gh auth status; then demo/setup.sh github."
+        case "composio", "unread", "draft": return "Sign in to Luno and connect Gmail and Google Calendar in Settings → Integrations."
+        case "backup", "coder": return "Run: demo/setup.sh bug (it pushes demo/notch_stutter), then Prewarm again."
+        case "fallbacks": return "Optional: Record Fallbacks in this window."
+        case "notion": return "Set notion.parent_page_id in demo/config.json, click Make Notion demo page, then Prewarm."
+        case "quiz": return "Run demo/setup.sh (it makes demo/fixtures/lecture.pdf)."
+        case "diagram", "windows": return "Quit and reopen Luno, then Prewarm again."
+        case "voice": return "Sign in to Luno, then Prewarm again (lines are made with Sarvam)."
+        default:
+            if id.hasPrefix("perm-") { return "Open Settings next to it and allow Luno (Automation: Ask macOS)." }
+            return "Prewarm again."
+        }
+    }
+
+    /// Ready for a live run: a prewarm ran and no required row is red.
+    var redRows: [CheckItem] { checklist.filter { $0.isRequired && $0.state == .failed } }
+    var isReadyForLive: Bool { isPrewarmed && redRows.isEmpty }
+    /// A live start held back by red rows, waiting for "Start anyway".
+    @Published var heldStart: String?
 
     /// Everything the run needs, fetched and made now. Never sends, merges or deletes.
     func prewarm(renderVoice: Bool = true) async {
@@ -299,6 +344,9 @@ final class DemoDirector: ObservableObject {
                 check("coder", "Coder worktree built", .ok, coder.worktree.lastPathComponent)
             } catch { check("coder", "Coder worktree built", .failed, error.localizedDescription) }
         }
+        // Windows and views, made before the run so nothing is built for the first time mid-beat.
+        let windowsReady = await prewarmWindows()
+        check("windows", "Windows and views made ahead", windowsReady ? .ok : .failed, windowsReady ? "stage, cards, quiz, diagram" : "the diagram's scene didn't compile")
         // Fallback videos.
         let videos = script.beats.filter(\.isLive).map(\.id).filter { !FileManager.default.fileExists(atPath: folder.appendingPathComponent("fallbacks/\($0).mp4").path) }
         check("fallbacks", "Fallback recordings", videos.isEmpty ? .ok : .failed, videos.isEmpty ? "all there" : "missing: " + videos.joined(separator: ", "))
@@ -327,6 +375,12 @@ final class DemoDirector: ObservableObject {
         emails = []
         for key in ["deck", "hackathon", "mom"] {
             let sender = config.string("senders.\(key).email"), subject = config.string("senders.\(key).subject_contains")
+            // The last run searched for "from:FILL_ME": say which setting is missing instead.
+            if sender.isEmpty || sender.hasPrefix("FILL_ME") || subject.isEmpty {
+                check("email-\(key)", "Email: \(key)", .failed, "senders.\(key) isn't filled in",
+                      fix: "Set senders.\(key).email and subject_contains in demo/config.json, then ask them to send it.")
+                continue
+            }
             do {
                 let found = try await composio.call(config.string("composio.fetch_emails", default: "GMAIL_FETCH_EMAILS"),
                                                     ["query": "from:\(sender) subject:\(subject) newer_than:14d", "max_results": 1])
@@ -338,7 +392,10 @@ final class DemoDirector: ObservableObject {
                 emails.append(card)
                 if key == "deck" { ledger["deck_thread"] = Self.string(message, ["threadId", "thread_id"]) ?? "" }
                 check("email-\(key)", "Email from \(card.sender)", .ok, card.subject)
-            } catch { check("email-\(key)", "Email: \(key)", .failed, error.localizedDescription) }
+            } catch let error as DemoError where error.message == "not in the inbox yet" {
+                check("email-\(key)", "Email: \(key)", .failed, "no email from \(sender) with “\(subject)” in the subject in the last 14 days",
+                      fix: "Ask \(config.string("senders.\(key).name")) to email \(config.string("presenter.gmail")) with “\(subject)” in the subject (or fix senders.\(key).subject_contains).")
+            } catch { check("email-\(key)", "Email: \(key)", .failed, "Gmail search failed: \(error.localizedDescription)") }
         }
         let spoken = config.string("senders.deck.spoken_line")
         if !spoken.isEmpty && !spoken.hasPrefix("FILL_ME") { variables["deck_sender_line"] = spoken }
@@ -389,15 +446,30 @@ final class DemoDirector: ObservableObject {
         } catch { check("commits", "Commit history read", .failed, error.localizedDescription) }
     }
 
+    /// The planted panic, visible: the crashy_api Terminal window is brought forward (or opened, which runs
+    /// the crash), then the screen is read until the panic shows. The last run looked once, 3 s after asking
+    /// for the window, before a freshly opened Terminal had printed it.
     private func prewarmScreen() async {
-        DemoStageApps.showTerminal()
-        try? await Task.sleep(for: .milliseconds(600))
+        guard await waitForPanic() else {
+            check("panic", "Panic on screen", .failed, "Terminal didn't show the red panic within 10 s",
+                  fix: "Run demo/setup.sh terminal (it opens Terminal and triggers the crash). Keep that window on the main screen, not minimised.")
+            return
+        }
         if let rect = await DemoScreenText.find(#"\.go:[0-9]+"#), let line = await lineNumber(near: rect) {
             variables["error_line"] = line
-            check("panic", "Panic on screen", .ok, "line \(line)")
-        } else {
-            check("panic", "Panic on screen", .failed, "run demo/setup.sh terminal, keep the Terminal window visible")
         }
+        check("panic", "Panic on screen", .ok, "line \(variables["error_line"] ?? "?")")
+    }
+
+    /// Brings up the crash and waits (reading the screen off the main thread) until "panic" is visible.
+    private func waitForPanic(seconds: Double = 10) async -> Bool {
+        guard await DemoStageApps.showTerminal() else { return false }
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until {
+            if await DemoScreenText.find("panic|nil pointer", excludingWindowNumbers: stage.windowNumber.map { [$0] } ?? []) != nil { return true }
+            try? await Task.sleep(for: .milliseconds(700))
+        }
+        return false
     }
 
     /// The number after ".go:" in the OCR'd text near `rect`.
@@ -462,6 +534,7 @@ final class DemoDirector: ObservableObject {
     func renderAllLines() async {
         guard let script, let voice else { return }
         voice.voice = sarvamVoice
+        voice.pace = script.pace
         voice.warmUp()
         // Only Sarvam, only this speaker: anything else in the cache goes, then every line is made again.
         let purged = DemoVoice.purgeCache(keeping: sarvamVoice, all: true)
@@ -478,15 +551,19 @@ final class DemoDirector: ObservableObject {
             }
         }
         lines.append(("fallback", script.fallbackLine, config?.string("voice.language", default: "en-IN") ?? "en-IN"))
+        // Each line is voiced phrase by phrase at the script's pace, so the pauses fall between phrases.
         for line in lines {
-            if let result = await voice.render(line.text, language: line.language, allowNetwork: mode != .offline, fresh: true),
-               result.provenance.provider == DemoVoiceProvenance.sarvam, result.provenance.speaker == sarvamVoice.speaker {
-                rendered[line.text] = result
-                made += 1
-            } else { failures.append(line.beat) }
+            for phrase in DemoPacing.phrases(of: line.text, rhythm: script.rhythm) {
+                if let result = await voice.render(phrase.text, language: line.language, allowNetwork: mode != .offline, fresh: true),
+                   result.provenance.provider == DemoVoiceProvenance.sarvam, result.provenance.speaker == sarvamVoice.speaker {
+                    rendered[phrase.text] = result
+                    made += 1
+                } else { failures.append("\(line.beat) “\(phrase.text.prefix(30))”") }
+            }
         }
-        check("voice", "Every line in Sarvam (\(sarvamVoice.model.rawValue) · \(sarvamVoice.speaker))", failures.isEmpty ? .ok : .failed,
-              failures.isEmpty ? "\(made) lines, all Sarvam; \(purged) old cached lines removed" : "Sarvam couldn't make: " + failures.joined(separator: ", ") + " (they'll be captions)")
+        check("voice", "Every line in Sarvam (\(sarvamVoice.model.rawValue) · \(sarvamVoice.speaker), pace \(script.pace))", failures.isEmpty ? .ok : .failed,
+              failures.isEmpty ? "\(made) phrases, all Sarvam; \(purged) old cached lines removed" : "Sarvam couldn't make: " + failures.joined(separator: ", ") + " (they'll be captions)",
+              fix: "Check you're signed in to Luno, then Prewarm again. Sarvam status: Settings → Voice.")
     }
 
     // MARK: Running
@@ -495,8 +572,49 @@ final class DemoDirector: ObservableObject {
         guard isDemoMode, !isRunning else { return false }
         let phrases = config?.strings("trigger_phrases") ?? []
         guard DemoText.isTrigger(transcript, phrases: phrases.isEmpty ? ["what can you do"] : phrases) else { return false }
-        start(mode: .live, transcript: transcript)
+        requestLiveStart(transcript: transcript)
         return true
+    }
+
+    /// A live run starts only after a prewarm with no red required row; otherwise the checklist opens with
+    /// what to fix, and "Start anyway" is the presenter's call.
+    func requestLiveStart(transcript: String = "what can you do") {
+        guard isReadyForLive else {
+            heldStart = transcript
+            DemoMenu.openWindow(self)
+            return
+        }
+        start(mode: .live, transcript: transcript)
+    }
+
+    func startAnyway() {
+        let transcript = heldStart ?? "what can you do"
+        heldStart = nil
+        start(mode: .live, transcript: transcript)
+    }
+
+    /// The stage window, every card style rendered once offscreen (fonts, text layout), the diagram's scene
+    /// with its shaders compiled and its window built.
+    func prewarmWindows() async -> Bool {
+        stage.show()
+        let warm = DemoStageModel()
+        warm.size = stage.screenFrame.size
+        warm.blobVisible = true
+        warm.blobPosition = warm.blobHome
+        warm.agents = [SubagentKind.research, .writer, .coder].map {
+            var agent = DemoAgentState(kind: $0, position: warm.blobHome)
+            agent.isVisible = true
+            agent.badgeText = "PR #0"
+            return agent
+        }
+        warm.cards = Self.rehearsalEmails
+        warm.quiz = quiz ?? DemoLecture.fallbackQuiz
+        warm.quizRevealed = true
+        warm.finalCard = true
+        warm.caption = "Warming up"
+        DemoProfiler.shared.measure("warm views") { _ = ImageRenderer(content: DemoStageView(model: warm)).nsImage }
+        if !diagram.isFresh { diagram.prepare(nodes: diagramNodes(), title: diagramTitle()) }
+        return await diagram.prewarm()
     }
 
     func start(mode: Mode, transcript: String = "what can you do", onlyBeat: String? = nil) {
@@ -506,16 +624,17 @@ final class DemoDirector: ObservableObject {
         variables["ojas_words"] = String(DemoText.wordCount(transcript))
         isRunning = true
         records = []
-        hitches = 0
+        timelines = []
         runStarted = Date()
         try? audio.start()
         stage.show()
         stage.model.showsTimer = showsTimerOverlay || mode == .rehearse
+        stage.model.talkLevel = { [audio] in CGFloat(min(1, audio.meter * 2.5)) }
+        if let view = stage.contentView { DemoProfiler.shared.start(on: view) }
         hotkeys.start()
         runTask = Task { [weak self] in
             await self?.run(onlyBeat: onlyBeat)
         }
-        Task { [weak self] in await self?.watchFrames() }
     }
 
     /// What a run needs when nobody pressed Prewarm: sounds in memory, the live numbers, every line voiced.
@@ -527,12 +646,13 @@ final class DemoDirector: ObservableObject {
         await prewarmInbox(config)
         if quiz == nil { await prewarmQuiz(folder) }
         let nodes = diagramNodes()
-        if diagram.scene == nil { diagram.prepare(nodes: nodes, title: diagramTitle()) }
+        if !diagram.isFresh { diagram.prepare(nodes: nodes, title: diagramTitle()) }
         if coder?.backupRequest == nil, let coder {
             _ = try? await coder.ensureBackupPR { folder in try Self.applyKnownFix(in: folder) }
         }
         voice?.voice = sarvamVoice
-        for (text, language) in soundCheckLines() where rendered[text] == nil {
+        voice?.pace = script?.pace ?? 0.9
+        for (text, language) in allPhrases() where rendered[text] == nil {
             if let line = await voice?.render(text, language: language) { rendered[text] = line }
         }
         isPrewarmed = true
@@ -542,18 +662,12 @@ final class DemoDirector: ObservableObject {
         guard let script, let config else { finishRun(); return }
         voiceCacheTask?.cancel()
         voiceCacheTask = nil
-        if !isPrewarmed && mode != .offline { Task { [weak self] in await self?.quickPrewarm() } }
-        // The closing line needs {{ojas_words}}: render it while the show runs.
+        // A rehearsal uses fixtures; it never opens apps, pushes or posts to get ready.
+        if !isPrewarmed && mode != .offline && mode != .rehearse { Task { [weak self] in await self?.quickPrewarm() } }
+        // The closing line needs {{ojas_words}}: voice it while the show runs.
         if let closing = script.beats.first(where: { $0.closing != nil })?.closing {
             let text = DemoText.fill(closing, variables)
-            Task { [weak self] in
-                guard let self, let voice = self.voice else { return }
-                voice.voice = self.sarvamVoice
-                let language = self.config?.string("voice.language", default: "en-IN") ?? "en-IN"
-                if let line = await voice.render(text, language: language, allowNetwork: self.mode != .offline) {
-                    self.rendered[text] = line
-                }
-            }
+            Task { [weak self] in await self?.renderLine(text) }
         }
         var first = true
         for beat in script.beats where config.isBeatEnabled(beat.id) && (onlyBeat == nil || beat.id == onlyBeat) {
@@ -572,28 +686,38 @@ final class DemoDirector: ObservableObject {
         audio.stopLoop()
         audio.stopDrumroll()
         audio.fadeOutMusic(seconds: 1.2)
+        DemoProfiler.shared.stop()
         let total = Date().timeIntervalSince(runStarted)
-        let over = records.filter { record in
-            let budget = script?.beats.first(where: { $0.id == record.id })?.maxDuration ?? 0
-            return record.end - record.start > budget
+        let over = timelines.filter { timeline in
+            guard let record = records.first(where: { $0.id == timeline.beat }) else { return false }
+            return record.end - record.start > timeline.budget
         }
-        lastReport = String(format: "Total %@ (target 3:50 to 4:10). Over budget: %@. Fallbacks: %@. Frame hitches over 25 ms: %d.",
-                            DemoTimerBadge.clock(total), over.isEmpty ? "none" : over.map(\.id).joined(separator: ", "),
-                            records.filter(\.fallback).map(\.id).joined(separator: ", ").nilIfEmpty ?? "none", hitches)
+        let profiler = DemoProfiler.shared
+        lastReport = String(format: "Total %@ (target %@). Over budget: %@. Fallbacks: %@. Hitches over 16.7 ms: %d, over 50 ms: %d.",
+                            DemoTimerBadge.clock(total), DemoTimerBadge.clock(script?.targetTotalSeconds ?? 0),
+                            over.isEmpty ? "none" : over.map(\.beat).joined(separator: ", "),
+                            records.filter(\.fallback).map(\.id).joined(separator: ", ").nilIfEmpty ?? "none",
+                            profiler.count(over: 16.7), profiler.count(over: 50))
         writeLog(total: total)
-        // The final card stays up a while: it's the last thing the room sees.
-        let linger: Double = stage.model.finalCard ? 8 : 2
+        if mode == .rehearse { lastReportPath = writeRehearsalReport(total: total)?.path }
+        // The final card stays up a moment: it's the last thing the room sees. Then the show hands over to
+        // the website, in front.
+        let endedOnFinalCard = stage.model.finalCard
+        let linger: Double = endedOnFinalCard ? 5 : 2
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(linger))
             guard let self, !self.isRunning else { return }
             self.stage.hide()
             self.diagram.hide()
+            if endedOnFinalCard, self.appsEnabled {
+                _ = await DemoStageApps.showChromeTab(url: self.siteAddress, matching: "https://www.luno.rocks")
+            }
         }
     }
 
     func abort() {
         runTask?.cancel()
-        cancelBeat()
+        conductor?.cancel()
         coder?.cancel()
         audio.stopVoice()
         audio.play("notch_return")
@@ -603,9 +727,12 @@ final class DemoDirector: ObservableObject {
         }
     }
 
-    /// One beat: lines and cues together, with a deadline and a fallback.
+    /// One beat, played by a conductor: phrases with their pauses, cues on their words, speech that waits for
+    /// the visuals it talks about, holds for the room. A deadline only shrinks pauses; a recording plays if a
+    /// live step fails and there is one.
     private func play(_ beat: DemoBeat) async {
         currentBeat = beat.id
+        DemoProfiler.shared.beat = beat.id
         let started = Date()
         var errors: [String] = []
         var usedFallback = false
@@ -618,7 +745,7 @@ final class DemoDirector: ObservableObject {
         // With a recording, a failure plays it ("the one I made earlier"). Without one, Luno keeps talking:
         // the beat's lines are said and only the live steps that failed are left out, so the show never goes quiet.
         let hasRecording = fallbackURL(beat.id) != nil
-        if beat.isLive && !offline, let problem = await networkProblem(for: beat) {
+        if beat.isLive && !offline && mode != .rehearse, let problem = await networkProblem(for: beat) {
             errors.append(problem)
             if hasRecording {
                 await playFallback(beat, sayFallbackLine: true)
@@ -635,62 +762,70 @@ final class DemoDirector: ObservableObject {
         }
 
         let lines = chooseLines(beat)
-        // Lines prewarm didn't render (or a run started without a prewarm) are made now, before the beat starts.
+        // Phrases prewarm didn't voice (or a run started without a prewarm) are made now, before the beat starts.
         await renderMissing(lines)
-        let timeline = lineTimeline(lines)
-        let failure = DemoBeatFailure()
-        // The voice and each cue run side by side; cancelling the beat cancels every one of them.
-        var children: [Task<Void, Never>] = [Task { [weak self] in await self?.speak(lines, timeline: timeline) }]
-        for cue in beat.cues {
-            guard let at = cueTime(cue, lines: lines, timeline: timeline) else { continue }
-            children.append(Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(Int(max(0, at))))
-                guard let self, !Task.isCancelled, failure.message == nil || !hasRecording else { return }
-                do { try await self.perform(cue, beat: beat, offline: offline) } catch {
-                    let message = "\(cue.step ?? cue.sound ?? "cue"): \(error.localizedDescription)"
-                    failure.message = message
-                    failure.all.append(message)
-                }
-            })
-        }
-        beatChildren = children
-        let completion = DemoBeatFailure()
-        beatTask = Task {
-            for child in children { await child.value }
-            completion.message = "done"
-        }
-        // Wait for the beat, its deadline, a failure, or a hotkey.
-        let deadline = Date().addingTimeInterval(beat.maxDuration)
-        // Checked every 50 ms, so a stuck step can't hold the run past the beat's deadline.
-        while let task = beatTask, !task.isCancelled {
-            if (failure.message != nil && hasRecording) || beatFallbackRequested || skipRequested || Date() > deadline || completion.message != nil { break }
+        currentBeatValue = beat
+        currentOffline = offline
+        let conductor = DemoConductor(host: self, clock: DemoSystemClock(), rhythm: script?.rhythm ?? DemoRhythm())
+        self.conductor = conductor
+        let budget = budgetSeconds(for: beat, lines: lines)
+        let beatRun = Task { await conductor.run(lines: lines, cues: beat.cues, budgetSeconds: budget, cueGraceSeconds: beat.id == "ending" ? 45 : 3) }
+        // A failure with a recording, an explicit skip or the fallback key interrupts; the deadline never does.
+        var interrupted = false
+        while !Task.isCancelled {
+            if await Self.finished(beatRun) { break }
+            if (conductor.firstFailure != nil && hasRecording) || beatFallbackRequested || skipRequested {
+                interrupted = true
+                conductor.cancel()
+                break
+            }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        let overran = Date() > deadline
-        errors += failure.all
-        if overran { errors.append("over \(Int(beat.maxDuration)) s") }
-        if hasRecording && (failure.message != nil || (overran && beat.isLive)) || beatFallbackRequested {
-            cancelBeat()
+        _ = await beatRun.value
+        errors += conductor.failures
+        if Date().timeIntervalSince(started) > budget { errors.append("over its \(Int(budget)) s budget (pauses were shortened, no line was cut)") }
+        if interrupted && (hasRecording && conductor.firstFailure != nil || beatFallbackRequested) {
             audio.stopVoice()
             await playFallback(beat, sayFallbackLine: true)
             usedFallback = true
-        } else if skipRequested || overran {
-            cancelBeat()
-            audio.stopVoice()
         }
-        beatTask = nil
+        timelines.append((beat.id, budget, conductor.events))
+        self.conductor = nil
         stage.model.fallbackVideo = nil
         records.append(BeatRecord(id: beat.id, start: started.timeIntervalSince(runStarted), end: Date().timeIntervalSince(runStarted),
-                                  live: beat.isLive && !usedFallback, fallback: usedFallback, errors: errors))
+                                  live: beat.isLive && !usedFallback, fallback: usedFallback, errors: errors,
+                                  hitches: DemoProfiler.shared.count(over: 16.7, beat: beat.id)))
         // Written after every beat, so a run that's stopped part way still leaves its log.
         writeLog(total: Date().timeIntervalSince(runStarted))
         Self.stepLog.notice("beat \(beat.id, privacy: .public) done · \(errors.isEmpty ? "no errors" : errors.joined(separator: " | "), privacy: .public)")
     }
 
-    private func cancelBeat() {
-        for child in beatChildren { child.cancel() }
-        beatChildren = []
-        beatTask?.cancel()
+    /// Rehearsal stand-ins for the three emails (only ever shown in a rehearsal, never in a live run).
+    static let rehearsalEmails = [
+        DemoEmailCard(sender: "Deck request (rehearsal)", subject: "Can you send the deck?", summary: "Stand-in card: the live run shows the real email.", rotation: -2.5),
+        DemoEmailCard(sender: "Hackathon (rehearsal)", subject: "Deadline is Sunday", summary: "Stand-in card: the live run shows the real email.", rotation: 1.8),
+        DemoEmailCard(sender: "Mom (rehearsal)", subject: "Have you eaten?", summary: "Stand-in card: the live run shows the real email.", rotation: -1.2),
+    ]
+
+    /// Whether a task has finished, without waiting for it.
+    private static func finished(_ task: Task<Void, Never>) async -> Bool {
+        final class Flag: @unchecked Sendable { var done = false }
+        let flag = Flag()
+        let probe = Task { await task.value; flag.done = true }
+        try? await Task.sleep(for: .milliseconds(1))
+        if !flag.done { probe.cancel() }
+        return flag.done
+    }
+
+    /// The larger of the script's max_duration and what the lines, pauses, holds and reveals need, plus 15%.
+    func budgetSeconds(for beat: DemoBeat, lines: [DemoLine]) -> Double {
+        let pace = script?.pace ?? 0.9
+        let reveals = Double(beat.cues.filter { $0.step.map(isReveal) == true || $0.settleMilliseconds != nil }.count)
+        let needed = DemoPacing.budgetSeconds(lines: lines.map { ($0.text, $0.pauseBeforeMilliseconds, $0.pauseAfterMilliseconds, $0.hold) },
+                                              speechSeconds: { self.phraseSeconds($0, language: "") ?? DemoPacing.estimatedSeconds($0, pace: pace) },
+                                              extraSeconds: reveals * ((script?.rhythm.afterRevealMilliseconds ?? 1200) / 1000 + 0.6),
+                                              rhythm: script?.rhythm ?? DemoRhythm())
+        return max(beat.maxDuration, needed)
     }
 
     private func networkProblem(for beat: DemoBeat) async -> String? {
@@ -742,82 +877,52 @@ final class DemoDirector: ObservableObject {
         }
     }
 
+    /// Every phrase of these lines, voiced (cache first, then Sarvam twice more). Nothing else ever speaks.
     private func renderMissing(_ lines: [DemoLine]) async {
-        guard let voice else { return }
+        guard let voice, !fixtureVoice else { return }
         voice.voice = sarvamVoice
-        for line in lines where rendered[line.text] == nil && DemoText.unfilledVariables(in: line.text).isEmpty {
-            let text = line.text, language = language(of: line)
-            // The prewarm's Sarvam audio first (cache), then Sarvam twice more; nothing else ever speaks.
-            let made = try? await withDeadline(12, "a line") { @MainActor in
-                await voice.render(text, language: language, allowNetwork: self.mode != .offline)
+        voice.pace = script?.pace ?? 0.9
+        for line in lines where DemoText.unfilledVariables(in: line.text).isEmpty {
+            let language = language(of: line)
+            for phrase in DemoPacing.phrases(of: line.text, rhythm: script?.rhythm ?? DemoRhythm()) where rendered[phrase.text] == nil {
+                let text = phrase.text
+                let made = try? await withDeadline(12, "a phrase") { @MainActor in
+                    await voice.render(text, language: language, allowNetwork: self.mode != .offline)
+                }
+                if let made = made ?? nil { rendered[text] = made }
             }
-            if let made = made ?? nil { rendered[text] = made }
         }
     }
 
-    /// One line outside a beat's timeline: its Sarvam audio, or its words as a caption in silence.
-    private func say(_ text: String) async {
-        if let line = rendered[text] {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
-        } else {
-            stage.model.caption = text
-            try? await Task.sleep(for: .seconds(SilentReadingClock.seconds(for: text, pace: 1)))
-            if stage.model.caption == text { stage.model.caption = nil }
+    /// Voices one line's phrases ahead of time.
+    func renderLine(_ text: String) async { await renderMissing([DemoLine(text: text)]) }
+
+    /// Every phrase of every line the run can say, with its language (for caching ahead).
+    func allPhrases() -> [(String, String)] {
+        let rhythm = script?.rhythm ?? DemoRhythm()
+        return soundCheckLines().flatMap { line in DemoPacing.phrases(of: line.0, rhythm: rhythm).map { ($0.text, line.1) } }
+    }
+
+    /// A line outside a beat (the fallback line, the closing, Sound Check), phrase by phrase with the rhythm's gaps.
+    func say(_ text: String) async {
+        let rhythm = script?.rhythm ?? DemoRhythm()
+        let line = DemoLine(text: text)
+        await renderMissing([line])
+        let phrases = DemoPacing.phrases(of: text, rhythm: rhythm)
+        for (index, phrase) in phrases.enumerated() {
+            conductor?.note(.phraseStart, phrase.text)
+            await speak(phrase.text, language: language(of: line))
+            conductor?.note(.phraseEnd, phrase.text)
+            if index < phrases.count - 1, phrase.gapAfterMilliseconds > 0 {
+                conductor?.note(.pause, "\(Int(phrase.gapAfterMilliseconds)) ms after “\(phrase.text.suffix(18))”")
+                try? await Task.sleep(for: .milliseconds(Int(phrase.gapAfterMilliseconds)))
+            }
         }
     }
 
     private var writerDone: Bool {
         guard let writerJobID, let job = manager?.agents.jobs.first(where: { $0.id == writerJobID }) else { return false }
         return job.status == .finished
-    }
-
-    /// When each line starts (seconds after the beat starts) and how long it lasts.
-    private func lineTimeline(_ lines: [DemoLine]) -> [(start: Double, duration: Double)] {
-        var clock = 0.0
-        return lines.map { line in
-            clock += line.pauseBeforeMilliseconds / 1000
-            let duration = rendered[line.text]?.seconds ?? Double(line.text.split(separator: " ").count) / 2.6
-            defer { clock += duration + 0.15 }
-            return (clock, duration)
-        }
-    }
-
-    /// Milliseconds after the beat starts, or nil when the cue's word isn't in its line.
-    private func cueTime(_ cue: DemoCue, lines: [DemoLine], timeline: [(start: Double, duration: Double)]) -> Double? {
-        if let word = cue.word {
-            guard lines.indices.contains(cue.line), let at = DemoText.wordTime(word, in: lines[cue.line].text, duration: timeline[cue.line].duration) else { return nil }
-            return (timeline[cue.line].start + at) * 1000 + cue.offsetMilliseconds
-        }
-        let base = cue.line > 0 && timeline.indices.contains(cue.line) ? timeline[cue.line].start * 1000 : 0
-        return base + (cue.atMilliseconds ?? 0) + cue.offsetMilliseconds
-    }
-
-    private func speak(_ lines: [DemoLine], timeline: [(start: Double, duration: Double)]) async {
-        let started = Date()
-        for (index, line) in lines.enumerated() {
-            let wait = timeline[index].start - Date().timeIntervalSince(started)
-            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
-            guard !Task.isCancelled else { return }
-            guard let audioLine = rendered[line.text] else {
-                // No Sarvam audio for this line: its words on screen, and silence. Never another voice.
-                stage.model.caption = line.text
-                try? await Task.sleep(for: .seconds(SilentReadingClock.seconds(for: line.text, pace: 1)))
-                if stage.model.caption == line.text { stage.model.caption = nil }
-                continue
-            }
-            let talk = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let self else { return }
-                    self.stage.model.talkLevel = CGFloat(min(1, self.audio.meter * 2.5))
-                    try? await Task.sleep(for: .milliseconds(33))
-                }
-            }
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                audio.speak(audioLine.samples) { continuation.resume() }
-            }
-            talk.cancel()
-            stage.model.talkLevel = 0
-        }
     }
 
     // MARK: Cues
@@ -842,6 +947,16 @@ final class DemoDirector: ObservableObject {
         let liveSteps: Set<String> = ["open_space", "find_text", "circle_found", "underline_found", "copy_fix", "create_event", "pr_comment",
                                       "pr_label", "commit_drift", "agents_start", "coder_start_silently", "scroll_slowly"]
         if offline && liveSteps.contains(step) { return }
+        // Rehearsal: nothing is created, posted or started anywhere; the stage still plays.
+        if mode == .rehearse && ["create_event", "pr_comment", "pr_label", "agents_start", "coder_start_silently"].contains(step) {
+            try? await Task.sleep(for: .milliseconds(300))
+            return
+        }
+        // Harness rehearsal: Terminal, Chrome and Preview are left alone.
+        if !appsEnabled && ["open_space", "scroll_slowly", "commit_drift"].contains(step) {
+            try? await Task.sleep(for: .milliseconds(500))
+            return
+        }
         switch step {
         case "music_fade_in": audio.startMusic(fadeSeconds: cue.number("seconds") ?? 2)
         case "music_fade_out": audio.fadeOutMusic(seconds: cue.number("seconds") ?? 1)
@@ -868,9 +983,15 @@ final class DemoDirector: ObservableObject {
             }
         case "blob_wave": model.wave()
         case "blob_return": await model.returnToNotch()
-        case "open_space": try openSpace(cue.string("space") ?? "")
+        case "open_space": try await openSpace(cue.string("space") ?? "")
         case "find_text":
-            guard let rect = await DemoScreenText.find(cue.string("pattern") ?? "", excludingWindowNumbers: stage.windowNumber.map { [$0] } ?? []) else {
+            var found = appsEnabled ? await DemoScreenText.find(cue.string("pattern") ?? "", excludingWindowNumbers: stage.windowNumber.map { [$0] } ?? []) : nil
+            if found == nil && mode == .rehearse {
+                // Rehearsal fixture: the left third of the screen, so the cursor and its marks still play.
+                let screen = stage.screenFrame
+                found = CGRect(x: screen.minX + screen.width * 0.12, y: screen.midY, width: screen.width * 0.3, height: 28)
+            }
+            guard let rect = found else {
                 throw DemoError("\"\(cue.string("pattern") ?? "")\" isn't on screen")
             }
             let local = model.local(rect, screen: stage.screenFrame)
@@ -883,8 +1004,9 @@ final class DemoDirector: ObservableObject {
             NSPasteboard.general.setString(fixText, forType: .string)
         case "email_card":
             let index = Int(cue.number("index") ?? 0)
-            guard emails.indices.contains(index) else { throw DemoError("email \(index + 1) wasn't found at prewarm") }
-            model.slapCard(emails[index])
+            let cards = emails.isEmpty && mode == .rehearse ? Self.rehearsalEmails : emails
+            guard cards.indices.contains(index) else { throw DemoError("email \(index + 1) wasn't found at prewarm") }
+            model.slapCard(cards[index])
         case "clear_cards": model.clearCards(); model.clearMarks()
         case "create_event": try await createEvent()
         case "pr_comment":
@@ -922,7 +1044,8 @@ final class DemoDirector: ObservableObject {
                 model.cursorGrabbing = false
             } else { await diagram.spin() }
         case "diagram_hide": diagram.hide(); model.cursorVisible = false
-        case "quiz_show": if let quiz { await model.showQuiz(quiz) }
+        case "quiz_show":
+            if let made = quiz ?? (mode == .rehearse ? DemoLecture.fallbackQuiz : nil) { await model.showQuiz(made) }
         case "quiz_hide": withAnimation(DemoStageModel.softSpring) { model.quiz = nil }; model.clearMarks()
         case "writer_return": await model.bounceHome(.writer); model.setWorking(.research, false)
         case "scroll_slowly": await DemoStageApps.scrollSlowly()
@@ -937,29 +1060,34 @@ final class DemoDirector: ObservableObject {
         case "confetti": model.burstConfetti()
         case "agents_line_up": await model.lineUp()
         case "bow": await model.bowTogether()
-        case "final_card": withAnimation(DemoStageModel.softSpring) { model.finalCard = true }
+        case "final_card":
+            withAnimation(DemoStageModel.softSpring) { model.finalCard = true }
+            // The site loads behind the card (the stage stays on top); the end of the run brings it forward.
+            if appsEnabled, let site = URL(string: siteAddress) {
+                DemoStageApps.open([site], with: "/Applications/Google Chrome.app")
+            }
         default: LunoLog.note(LunoLog.tasks, "demo", "unknown step \(step)")
         }
     }
 
-    private func openSpace(_ space: String) throws {
+    private func openSpace(_ space: String) async throws {
         guard let config else { return }
         let owner = config.string("github.owner")
         var ok = true
         switch space {
-        case "terminal": ok = DemoStageApps.showTerminal()
-        case "gmail": ok = DemoStageApps.showChromeTab(url: config.string("stage.urls.gmail", default: "https://mail.google.com/mail/u/0/#inbox"), matching: "https://mail.google.com")
-        case "gmail_drafts": ok = DemoStageApps.showChromeTab(url: config.string("stage.urls.gmail_drafts", default: "https://mail.google.com/mail/u/0/#drafts"), matching: "https://mail.google.com/mail/u/0/#drafts")
-        case "calendar": ok = DemoStageApps.showChromeTab(url: config.string("stage.urls.calendar", default: "https://calendar.google.com/calendar/r/week"), matching: "https://calendar.google.com")
-        case "github_pr_a": ok = DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/pull/\(config.string("github.pr_a_number"))/files")
-        case "github_pr_b": ok = DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/pull/\(config.string("github.pr_b_number"))")
-        case "github_commits": ok = DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/commits/main")
+        case "terminal": ok = await waitForPanic(seconds: 8)
+        case "gmail": ok = await DemoStageApps.showChromeTab(url: config.string("stage.urls.gmail", default: "https://mail.google.com/mail/u/0/#inbox"), matching: "https://mail.google.com")
+        case "gmail_drafts": ok = await DemoStageApps.showChromeTab(url: config.string("stage.urls.gmail_drafts", default: "https://mail.google.com/mail/u/0/#drafts"), matching: "https://mail.google.com/mail/u/0/#drafts")
+        case "calendar": ok = await DemoStageApps.showChromeTab(url: config.string("stage.urls.calendar", default: "https://calendar.google.com/calendar/r/week"), matching: "https://calendar.google.com")
+        case "github_pr_a": ok = await DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/pull/\(config.string("github.pr_a_number"))/files")
+        case "github_pr_b": ok = await DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/pull/\(config.string("github.pr_b_number"))")
+        case "github_commits": ok = await DemoStageApps.showChromeTab(url: "https://github.com/\(demoRepo)/commits/main")
         case "lecture": if let file = DemoPaths.folder?.appendingPathComponent("fixtures/lecture.pdf") { ok = DemoStageApps.showInPreview(file) }
-        case "notion_notes": ok = DemoStageApps.showChromeTab(url: notesURL ?? config.string("stage.urls.notion", default: "https://www.notion.so/"))
+        case "notion_notes": ok = await DemoStageApps.showChromeTab(url: notesURL ?? config.string("stage.urls.notion", default: "https://www.notion.so/"))
         case "coder_pr":
             switch coder?.outcome {
-            case .live(let request)?, .backup(let request)?: ok = DemoStageApps.showChromeTab(url: request.url)
-            default: ok = DemoStageApps.showChromeTab(url: "https://github.com/\(owner)/\(config.string("github.luno_repo", default: "Luno"))/pulls")
+            case .live(let request)?, .backup(let request)?: ok = await DemoStageApps.showChromeTab(url: request.url)
+            default: ok = await DemoStageApps.showChromeTab(url: "https://github.com/\(owner)/\(config.string("github.luno_repo", default: "Luno"))/pulls")
             }
         default: ok = false
         }
@@ -1030,7 +1158,12 @@ final class DemoDirector: ObservableObject {
         let wait = config?.number("timeouts.merge_wait_seconds", default: 20) ?? 20
         let poll = (config?.number("timeouts.merge_poll_ms", default: 500) ?? 500) / 1000
         var merged = false
-        let until = Date().addingTimeInterval(wait)
+        if mode == .rehearse {
+            // Rehearsal: the merge "happens" after 3 s, so the ending plays in full.
+            try? await Task.sleep(for: .seconds(3))
+            merged = true
+        }
+        let until = Date().addingTimeInterval(merged ? 0 : wait)
         while let number, Date() < until, !Task.isCancelled, mode != .offline {
             if let request = try? await DemoGitHub.pullRequest(repo: repo, number: number), request.merged { merged = true; break }
             try? await Task.sleep(for: .seconds(poll))
@@ -1040,7 +1173,14 @@ final class DemoDirector: ObservableObject {
             ledger["merged_pr"] = number.map(String.init) ?? ""
             await runCues(script.mergeMoment, beat: beat)
         }
-        if let closing = beat.closing { await say(DemoText.fill(closing, variables)) }
+        if let closing = beat.closing {
+            await say(DemoText.fill(closing, variables))
+            // The last words land: the picture and the music hold before anything changes.
+            if beat.holdAfterClosingMilliseconds > 0 {
+                conductor?.note(.hold, "\(Int(beat.holdAfterClosingMilliseconds)) ms after the last word")
+                try? await Task.sleep(for: .milliseconds(Int(beat.holdAfterClosingMilliseconds)))
+            }
+        }
         audio.playHit()
         await runCues(script.finale, beat: beat)
     }
@@ -1059,6 +1199,7 @@ final class DemoDirector: ObservableObject {
     private func hotkey(_ key: DemoHotkeys.Key) {
         switch key {
         case .next: skipRequested = true
+        case .advance, .advancePage: conductor?.advance()
         case .fallback: beatFallbackRequested = true
         case .pause:
             if isPaused {
@@ -1079,19 +1220,6 @@ final class DemoDirector: ObservableObject {
     private func waitWhilePaused() async {
         guard isPaused else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in pausedContinuation = continuation }
-    }
-
-    // MARK: Frames
-
-    /// Counts main-thread hitches over 25 ms while the run is on, as a stand-in for dropped frames.
-    private func watchFrames() async {
-        var last = Date()
-        while isRunning {
-            try? await Task.sleep(for: .milliseconds(16))
-            let now = Date()
-            if now.timeIntervalSince(last) > 0.025 + 0.016 { hitches += 1 }
-            last = now
-        }
     }
 
     // MARK: Ledger and log
@@ -1124,8 +1252,10 @@ final class DemoDirector: ObservableObject {
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let log: [String: Any] = [
             "mode": mode.rawValue, "started": ISO8601DateFormatter().string(from: runStarted), "total_seconds": total,
-            "frame_hitches": hitches, "coder": coder?.status ?? "",
-            "beats": records.map { ["id": $0.id, "start": $0.start, "end": $0.end, "live": $0.live, "fallback": $0.fallback, "errors": $0.errors] },
+            "frame_hitches": DemoProfiler.shared.count(over: 16.7), "frame_hitches_over_50ms": DemoProfiler.shared.count(over: 50),
+            "coder": coder?.status ?? "",
+            "beats": records.map { ["id": $0.id, "start": $0.start, "end": $0.end, "live": $0.live, "fallback": $0.fallback, "errors": $0.errors,
+                                    "hitches": $0.hitches] },
         ]
         if let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: folder.appendingPathComponent("\(formatter.string(from: runStarted)).json"))
@@ -1176,6 +1306,50 @@ final class DemoDirector: ObservableObject {
     }
 }
 
+// MARK: - Conductor host
+
+extension DemoDirector: DemoConductorHost {
+    func phraseSeconds(_ text: String, language: String) -> Double? {
+        if let audio = rendered[text] { return audio.seconds }
+        return fixtureVoice ? DemoPacing.estimatedSeconds(text, pace: script?.pace ?? 0.9) : nil
+    }
+
+    func speak(_ text: String, language: String) async {
+        if fixtureVoice {
+            try? await Task.sleep(for: .seconds(DemoPacing.estimatedSeconds(text, pace: script?.pace ?? 0.9)))
+            return
+        }
+        guard let line = rendered[text] else {
+            // No Sarvam audio for this phrase: its words on screen, and silence. Never another voice.
+            stage.model.caption = text
+            try? await Task.sleep(for: .seconds(SilentReadingClock.seconds(for: text, pace: script?.pace ?? 0.9)))
+            if stage.model.caption == text { stage.model.caption = nil }
+            return
+        }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            audio.speak(line.samples) { continuation.resume() }
+        }
+    }
+
+    func stopSpeaking() {
+        audio.stopVoice()
+        stage.model.caption = nil
+    }
+
+    func perform(_ cue: DemoCue) async throws {
+        guard let beat = currentBeatValue else { return }
+        let step = cue.step ?? cue.sound ?? "cue"
+        DemoProfiler.shared.stepBegan(step)
+        defer { DemoProfiler.shared.stepEnded(step) }
+        try await perform(cue, beat: beat, offline: currentOffline)
+    }
+
+    /// Big reveals: the next line waits for them to land plus the rhythm's pause.
+    func isReveal(_ step: String) -> Bool {
+        ["open_space", "email_card", "diagram_show", "diagram_arrows", "quiz_show", "blob_split", "coder_return", "final_card", "writer_return"].contains(step)
+    }
+}
+
 /// Set by the first cue of a beat that fails; the beat then ends with its fallback.
 @MainActor
 final class DemoBeatFailure {
@@ -1185,18 +1359,26 @@ final class DemoBeatFailure {
 
 // MARK: - Hotkeys
 
-/// Control-Option-Command + →, F, P, Esc, ↑, ↓ while a run is on.
+/// While a run is on: Control-Option-Command + →, F, P, Esc, ↑, ↓; and the presenter's plain → or Page Down
+/// (a clicker's "next") to end a hold or skip a pause.
 final class DemoHotkeys {
     enum Key: UInt32, CaseIterable {
-        case next = 1, fallback, pause, abort, volumeUp, volumeDown
+        case next = 1, fallback, pause, abort, volumeUp, volumeDown, advance, advancePage
         var keyCode: Int {
             switch self {
-            case .next: kVK_RightArrow
+            case .next, .advance: kVK_RightArrow
             case .fallback: kVK_ANSI_F
             case .pause: kVK_ANSI_P
             case .abort: kVK_Escape
             case .volumeUp: kVK_UpArrow
             case .volumeDown: kVK_DownArrow
+            case .advancePage: kVK_PageDown
+            }
+        }
+        var modifiers: UInt32 {
+            switch self {
+            case .advance, .advancePage: 0
+            default: UInt32(controlKey | optionKey | cmdKey)
             }
         }
     }
@@ -1220,10 +1402,9 @@ final class DemoHotkeys {
             }
             return noErr
         }, 1, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
-        let modifiers = UInt32(controlKey | optionKey | cmdKey)
         for key in Key.allCases {
             var reference: EventHotKeyRef?
-            if RegisterEventHotKey(UInt32(key.keyCode), modifiers, EventHotKeyID(signature: Self.signature, id: key.rawValue),
+            if RegisterEventHotKey(UInt32(key.keyCode), key.modifiers, EventHotKeyID(signature: Self.signature, id: key.rawValue),
                                    GetApplicationEventTarget(), 0, &reference) == noErr, let reference {
                 registrations.append(reference)
             }

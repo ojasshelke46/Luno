@@ -29,12 +29,13 @@ Controls: right-click the Luno menu bar icon. **Demo Day…** opens the control 
    - fix any red permission.
 6. Make two Shortcuts if you want Do Not Disturb handled for you: "Demo Focus On" (Set Focus: Do Not Disturb on) and "Demo Focus Off".
 7. **Prewarm**, then **Record Fallbacks**, so each live beat has a recording.
-8. **Rehearse** with the timer overlay. The report gives the total time, beats over budget, fallbacks and frame hitches. Tune lines and timings in `demo_day.json`.
+8. **Rehearse** with the timer overlay. Live steps use fixtures; the voice, animation and windows are real. It writes `docs/demo/rehearsal_<time>.md`: the total time, each beat's timeline (every phrase, pause, hold and visual), lines that started before their visual settled, lines cut off and frame hitches with their cause. Without the app: `scripts/test-demo-rehearsal.sh [name] [beat]` (silent stand-ins of each phrase's length).
+   - **Pacing lives in `demo_day.json`.** `[pause 600]` inside a line adds 600 ms there. `pause_before_ms` / `pause_after_ms` go round a line. `hold` waits for the room after a line, from `min_ms` to `max_ms`; your → (or the clicker's Page Down) ends it early. `settle_ms` on a cue makes the voice wait for that visual. `rhythm` sets the gaps after sentences, colons, lines and reveals. `pace` is Sarvam's speed, and `gap_between_beats_ms` the gap between beats. The script is fitted to about 4:09. Never change words to save time: shorten pauses.
 9. Run `demo/reset.sh` between rehearsals.
 
 ## Ten minutes before
 
-**Stage Mode On** → **Sound Check** (pick the venue output in **Output Device**) → **Prewarm** (every row green) → open the reply draft in Gmail and attach `deck.pdf` → switch **Demo Mode** on.
+**Stage Mode On** → **Sound Check** (pick the venue output in **Output Device**) → **Prewarm** (every row green; a red row says exactly what to run, and Demo Mode won't start the show until it's fixed or you click **Start anyway**) → open the reply draft in Gmail and attach `deck.pdf` → switch **Demo Mode** on.
 
 ## On stage
 
@@ -47,6 +48,8 @@ Hold Control + Option and say the line. Hidden keys while it runs (Control + Opt
 | P | pause or resume |
 | Esc | abort (Luno goes back into the notch) |
 | ↑ / ↓ | volume |
+
+Without modifiers, **→** or the clicker's **Page Down** ends a hold (after "hands off the keyboard", Luno waits for the room for 1.8 to 3.5 s) or skips the current pause. Nothing shows on screen.
 
 At the end, click **Merge** on the PR Luno opens. You have 20 seconds; after that it closes without the confetti.
 

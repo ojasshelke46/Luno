@@ -72,7 +72,9 @@ final class DemoStageModel: ObservableObject {
     @Published var blobRotation: Double = 0
     @Published var look: CGPoint = .zero
     @Published var blinkUntil = Date.distantPast
-    @Published var talkLevel: CGFloat = 0
+    /// The voice's level, read by the blob each frame. Not published: a level changing 30 times a second
+    /// would re-render the whole stage (that was a source of the stutter).
+    var talkLevel: () -> CGFloat = { 0 }
     @Published var waveStarted: Date?
     @Published var bow: Double = 0
     // Helpers.
@@ -112,7 +114,7 @@ final class DemoStageModel: ObservableObject {
     func reset() {
         blobVisible = false; blobScale = CGSize(width: 1, height: 1); blobRotation = 0; look = .zero; waveStarted = nil; bow = 0
         agents = []; cursorVisible = false; circleRect = nil; underlineRect = nil; cards = []; quiz = nil; quizRevealed = false
-        fallbackVideo = nil; confettiStarted = nil; finalCard = false; talkLevel = 0; cursorGrabbing = false
+        fallbackVideo = nil; confettiStarted = nil; finalCard = false; cursorGrabbing = false
     }
 
     // MARK: Blob moves
@@ -229,6 +231,9 @@ final class DemoStageModel: ObservableObject {
         }
         let slots: [SubagentKind: CGFloat] = [.research: -300, .writer: -160, .coder: 160]
         for index in agents.indices {
+            // Writer dived into the notch squashed: everyone comes back at their own size.
+            agents[index].scale = CGSize(width: 1, height: 1)
+            agents[index].bow = 0
             agents[index].isVisible = true
             agents[index].isWorking = false
             agents[index].isWalking = true
@@ -325,6 +330,8 @@ final class DemoStageWindowController {
     private var panel: NSPanel?
 
     var windowNumber: Int? { panel?.windowNumber }
+    /// The stage's view, for the frame profiler's display link.
+    var contentView: NSView? { panel?.contentView }
     var screenFrame: CGRect { panel?.frame ?? NSScreen.screens.first?.frame ?? .zero }
 
     func show() {
@@ -423,7 +430,7 @@ struct DemoBlob: View {
         TimelineView(.animation(minimumInterval: 1 / 60)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
             let breathe = 1 + 0.015 * (1 + sin(time * 2 * .pi / 3))
-            let talking = 1 + model.talkLevel * 0.06
+            let talking = 1 + model.talkLevel() * 0.06
             // Blinks every 2 to 5 s, plus any the director asks for.
             let blinkCycle = 2 + 3 * abs(sin(floor(time / 3.3) * 12.9898))
             let autoBlink = time.truncatingRemainder(dividingBy: blinkCycle) < 0.12

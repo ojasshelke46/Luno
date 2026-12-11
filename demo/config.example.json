@@ -82,7 +82,8 @@
       "gmail": "https://mail.google.com/mail/u/0/#inbox",
       "gmail_drafts": "https://mail.google.com/mail/u/0/#drafts",
       "calendar": "https://calendar.google.com/calendar/r/week",
-      "notion": "https://www.notion.so/"
+      "notion": "https://www.notion.so/",
+      "site": "https://www.luno.rocks/"
     }
   },
   "composio": {

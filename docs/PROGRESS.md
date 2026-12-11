@@ -1,6 +1,6 @@
 # Luno progress
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-12_
 
 Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 
@@ -1240,6 +1240,43 @@ The user heard Luno switch to the macOS voice mid demo and asked for it gone. **
   - unit tests: 394 pass, including guards that no speech engine other than Sarvam appears in `Luno/` and that a reply with Sarvam unavailable is silent;
   - TTS e2e: a rejected reply retries Sarvam twice, then finishes silent;
   - `test-explain.sh beats`: passes.
+
+### Prompt 12M: Demo Day pacing and smooth animation (2026-12-12)
+
+- **Pacing.** `DemoConductor` performs each beat on one clock: phrases with their pauses, word cues, visuals the voice waits for, and holds.
+  - Script format: `[pause N]` inside a line, `pause_before_ms`/`pause_after_ms`, `hold` {min_ms, max_ms, until}, `settle_ms` on cues, global `pace` and `rhythm`.
+  - Built-in rhythm: 450 ms after a sentence, 350 after a colon or dash, 700 between lines, 1200 after a reveal and 1600 between beats.
+  - The script uses a lighter rhythm and Sarvam's normal pace so the show lands at **about 4:29**, agreed with Ojas: 269 s in the harness, likely a few seconds less with real Sarvam audio.
+- **Words unchanged.** The pacing pass covered every beat: "Oh." and the greeting pause, a 1.8–3.5 s hold after "hands off the keyboard", the roast's comic beats, the diagram parts landing on their words, and a 2 s hold after the last word.
+- **Deadlines never cut speech.** A beat's budget is the larger of `max_duration` and what its lines, pauses and holds need plus 15%. Over budget, only pauses shrink.
+- **Presenter key.** Plain → or the clicker's Page Down ends a hold or skips a pause. Nothing shows on screen.
+- **Prewarm checklist.**
+  - Each row is green or red and says the exact command or click that fixes it.
+  - Demo Mode holds the live start while a required row is red; **Start anyway** overrides.
+  - Fixed causes: the terminal panic check now shows the terminal first and re-reads it for up to 10 s; email checks say whether config, the search or Gmail failed.
+- **Smoothness.**
+  - `DemoProfiler` records display-link frame times with signposts and attributes each hitch.
+  - Windows, the stage and the diagram's shaders are built at prewarm.
+  - OCR and AppleScript run off the main thread.
+  - The diagram spins with SceneKit actions.
+  - The mixer meter and the blob's talk level no longer invalidate SwiftUI trees 30–60 times a second.
+  - **The big one:** Explain Mode's label timer projected labels with `SCNView.projectPoint`, which waits on SceneKit's scene lock while a whole 4× multisampled frame renders. Labels are now projected from a camera matrix the render thread records each frame. This fixes Explain Mode's own window too.
+- **Screenshot fixes.** The diagram blocks and labels no longer overlap: the row is wider and flatter, every name sits below its block, and the spin goes out and back. Writer is no longer squashed in the line-up. The final card loads https://www.luno.rocks/ (`stage.urls.site`) in Chrome, and when the show ends Luno brings that tab to the front.
+- **Rehearsal.** In-app **Rehearse** or `scripts/test-demo-rehearsal.sh [name] [beat]` writes per-beat timelines, overlaps, cut-offs and hitches with causes.
+- **Measured** (harness, silent stand-ins for speech, real windows and animation):
+
+  | Code | Hitches over 16.7 ms | Over 33 ms | Over 50 ms |
+  |---|---|---|---|
+  | Before 12M | 164 | 16 | 1 |
+  | First 12M build | 465 | 308 | 244 |
+  | Final (run 2) | 28 | 1 | 0 |
+
+  Run 3 on the final code, with a build running beside it: 55 / 0 / 0. Details: `docs/demo/12M_hitches_before.md`, `12M_hitches_after.md`. Lines cut: none. Lines that started before their visual settled: none.
+- **Not met:** "under 10 hitches over 16.7 ms". The remaining frames are 17–43 ms, spread one to four per beat (twelve in the diagram), on a 120 Hz display.
+- **Checks:**
+  - 404 unit tests pass;
+  - the Xcode build-for-testing succeeds (it needed `import SceneKit` in three test files: a pre-existing break);
+  - lints show only the known design-token failures.
 
 ## Next
 

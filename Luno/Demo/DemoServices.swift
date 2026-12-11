@@ -309,9 +309,15 @@ enum DemoStageApps {
         text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 
+    /// AppleScript through osascript, off the main thread (NSAppleScript blocked it for 100 ms and more mid-beat).
+    static func runAppleScriptOffMain(_ source: String, timeout: Double = 8) async -> String? {
+        let result = await DemoShell.run(path: "/usr/bin/osascript", ["-e", source], timeout: timeout)
+        return result.succeeded ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    }
+
     /// Brings Chrome forward on the tab whose URL starts with `prefix`, opening `url` in a new tab if there's none.
     @discardableResult
-    static func showChromeTab(url: String, matching prefix: String? = nil) -> Bool {
+    static func showChromeTab(url: String, matching prefix: String? = nil) async -> Bool {
         let match = escaped(prefix ?? url)
         let script = """
         tell application "Google Chrome"
@@ -332,7 +338,7 @@ enum DemoStageApps {
             return "opened"
         end tell
         """
-        if runAppleScript(script) != nil { return true }
+        if await runAppleScriptOffMain(script) != nil { return true }
         // No Automation permission for Chrome: open the page the plain way (a new tab), which needs none.
         guard let page = URL(string: url) else { return false }
         open([page], with: "/Applications/Google Chrome.app")
@@ -354,16 +360,16 @@ enum DemoStageApps {
     /// The crash on screen: the existing crashy_api Terminal window, else a new one running the crash
     /// (opening crash.sh with Terminal needs no Automation permission).
     @discardableResult
-    static func showTerminal(title: String = "crashy_api") -> Bool {
-        if findTerminal(title: title) == "found" { return true }
+    static func showTerminal(title: String = "crashy_api") async -> Bool {
+        if await findTerminal(title: title) == "found" { return true }
         guard let script = DemoPaths.folder?.appendingPathComponent("fixtures/crashy_api/crash.sh"),
               FileManager.default.fileExists(atPath: script.path) else { return false }
         open([script], with: "/System/Applications/Utilities/Terminal.app")
         return true
     }
 
-    private static func findTerminal(title: String) -> String? {
-        runAppleScript("""
+    private static func findTerminal(title: String) async -> String? {
+        await runAppleScriptOffMain("""
         tell application "Terminal"
             activate
             repeat with w in windows
@@ -419,8 +425,12 @@ enum DemoScreenText {
         configuration.width = Int(screen.frame.width * screen.backingScaleFactor)
         configuration.height = Int(screen.frame.height * screen.backingScaleFactor)
         configuration.showsCursor = false
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration),
-              let candidates = try? ScreenTextLocator.candidates(in: image, imageFrame: CGRect(origin: .zero, size: screen.frame.size)) else { return nil }
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) else { return nil }
+        // Vision takes 100 ms and more: off the main thread, so the stage keeps moving.
+        let size = screen.frame.size
+        let candidates = await Task.detached(priority: .userInitiated) { () -> [PointingCandidate] in
+            (try? ScreenTextLocator.candidates(in: image, imageFrame: CGRect(origin: .zero, size: size))) ?? []
+        }.value
         guard let hit = candidates.first(where: { candidate in candidate.texts.contains { $0.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil } }) else { return nil }
         // Top-left display points → AppKit global (bottom-left origin).
         return CGRect(x: screen.frame.minX + hit.frame.minX, y: screen.frame.maxY - hit.frame.maxY, width: hit.frame.width, height: hit.frame.height)

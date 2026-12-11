@@ -33,8 +33,11 @@ final class DemoAudio: ObservableObject {
         var duckDecibels = -12.0, duckAttack = 0.15, duckRelease = 0.4
     }
 
-    /// Output level 0…1 for the sound check meter.
-    @Published private(set) var meter: Float = 0
+    /// Output level 0…1, read by the blob each frame. Not published: it changes 60 times a second.
+    private(set) var meter: Float = 0
+    /// The same level for the Sound Check meter, published 10 times a second.
+    @Published private(set) var displayMeter: Float = 0
+    private var meterTicks = 0
     @Published private(set) var loadedSounds: [String] = []
     var levels = Levels() { didSet { applyBusVolumes() } }
 
@@ -131,7 +134,7 @@ final class DemoAudio: ObservableObject {
         let capacity = AVAudioFrameCount(Double(source.frameLength) * format.sampleRate / source.format.sampleRate) + 512
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
         // Called synchronously inside `convert`; typed @Sendable only because AVFAudio can't promise that.
-        final class OneBuffer: @unchecked Sendable { var buffer: AVAudioPCMBuffer?; init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer } }
+        nonisolated final class OneBuffer: @unchecked Sendable { var buffer: AVAudioPCMBuffer?; init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer } }
         let pending = OneBuffer(source)
         var error: NSError?
         converter.convert(to: output, error: &error) { _, status in
@@ -184,6 +187,8 @@ final class DemoAudio: ObservableObject {
                 musicFade = DemoMix.step(musicFade, towards: musicFadeTarget, elapsed: elapsed, seconds: musicFadeSeconds)
                 musicBus.outputVolume = levels.music * musicFade * duck
                 meter *= 0.92
+                meterTicks += 1
+                if meterTicks % 6 == 0 { displayMeter = meter }
             }
         }
     }

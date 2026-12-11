@@ -1,17 +1,30 @@
 {
-  "_readme": "Every beat of the Demo Day run. Edit lines, timings and sounds freely: the app reads this file at prewarm and run. A cue fires at `at_ms` after the beat starts, or `offset_ms` after `word` is spoken (first match, case-insensitive, in line `line`). `step` names a built-in stage or live step; `sound` names a file in demo/sfx (without .wav).",
-  "target_total_seconds": 240,
-  "gap_between_beats_ms": 900,
+  "_readme": "Every beat of the Demo Day run. Edit lines, timings and sounds freely: the app reads this file at prewarm and run. Lines: `[pause N]` inside the text adds N ms of silence there (the line is voiced phrase by phrase); `pause_before_ms`, `pause_after_ms`; `hold` {min_ms, max_ms, until: \"presenter\"} waits after the line for the room (the presenter's → or Page Down ends it after min_ms; it never waits past max_ms). Cues: fire at `at_ms` after the beat starts (or after line `line` starts), or `offset_ms` after `word` is spoken; `settle_ms` makes the next phrase wait until the cue's step has finished plus that long. `step` names a built-in stage or live step; `sound` names a file in demo/sfx (without .wav). Rhythm (built-in defaults; this script overrides them under \"rhythm\"): 450 ms after a sentence, 350 after a colon or dash, 700 between lines, 1200 after a big reveal (card, window, diagram) before the next line. `pace` is Sarvam's speaking speed (1 = normal). A beat's real budget is the larger of max_duration and what its lines, pauses and holds need plus 15%: a deadline only shortens pauses, never speech.",
+  "target_total_seconds": 269,
+  "pace": 1.0,
+  "gap_between_beats_ms": 1000,
+  "rhythm": {
+    "_why": "Lighter than the built-in defaults (450/350/700/1200) so the show lands at about 4:29 (agreed with Ojas); the wake hold, the roast and the ending keep their long pauses.",
+    "after_sentence_ms": 350,
+    "after_colon_or_dash_ms": 250,
+    "between_lines_ms": 500,
+    "after_reveal_ms": 800
+  },
   "beats": [
     {
       "id": "wake",
       "start": 0,
-      "max_duration": 22,
+      "max_duration": 30,
       "live": false,
       "lines": [
         {
-          "text": "Oh. An audience. Hi everyone, I'm Luno. I live on Ojas's Mac. I can see his screen, hear him and use his apps. He just asked what I can do. It's easier to show you, so Ojas, hands off the keyboard.",
-          "pause_before_ms": 1500
+          "text": "Oh. [pause 600] An audience. Hi everyone, I'm Luno. [pause 700] I live on Ojas's Mac. I can see his screen, hear him and use his apps. He just asked what I can do. It's easier to show you, so Ojas, hands off the keyboard.",
+          "pause_before_ms": 1500,
+          "hold": {
+            "min_ms": 1800,
+            "max_ms": 3500,
+            "until": "presenter"
+          }
         }
       ],
       "cues": [
@@ -56,18 +69,19 @@
     {
       "id": "screen",
       "start": 20,
-      "max_duration": 26,
+      "max_duration": 34,
       "live": true,
       "lines": [
         {
-          "text": "Let's start with what's already on screen. That red wall in the terminal is Ojas's backend crashing. It's a nil pointer, right here on line {{error_line}}: he reads the user before checking it exists. The fix is in his clipboard. That's the whole idea behind me. You don't explain your screen to me, I just look at it."
+          "text": "Let's start with what's already on screen. That red wall in the terminal is Ojas's backend crashing. It's a nil pointer, right here on line {{error_line}}: he reads the user before checking it exists. The fix is in his clipboard. [pause 400] That's the whole idea behind me. You don't explain your screen to me, I just look at it."
         }
       ],
       "cues": [
         {
           "at_ms": 0,
           "step": "open_space",
-          "space": "terminal"
+          "space": "terminal",
+          "settle_ms": 500
         },
         {
           "word": "red",
@@ -100,11 +114,11 @@
     {
       "id": "inbox",
       "start": 45,
-      "max_duration": 32,
+      "max_duration": 47,
       "live": true,
       "lines": [
         {
-          "text": "Now the boring stuff founders drown in. I'm plugged into his Gmail, Calendar, GitHub, Notion and Slack through Composio. He has {{unread_count}} unread emails and three of them matter: {{deck_sender_line}} asking for the deck, a hackathon deadline on Sunday, and his mom asking if he's eaten. I've drafted a reply with the deck attached, in Ojas's tone. It's sitting in drafts, because I never send anything without his yes."
+          "text": "Now the boring stuff founders drown in. I'm plugged into his Gmail, Calendar, GitHub, Notion and Slack through Composio. He has {{unread_count}} unread emails and three of them matter: {{deck_sender_line}} asking for the deck, [pause 200] a hackathon deadline on Sunday, [pause 200] and his mom asking if he's eaten. [pause 300] I've drafted a reply with the deck attached, in Ojas's tone. It's sitting in drafts, because I never send anything without his yes."
         }
       ],
       "cues": [
@@ -119,29 +133,33 @@
           "step": "email_card",
           "index": 0,
           "sound": "card_slap",
-          "pitch": 0
+          "pitch": 0,
+          "settle_ms": 300
         },
         {
-          "word": "hackathon",
-          "offset_ms": 0,
+          "word": "deck",
+          "offset_ms": 150,
           "step": "email_card",
           "index": 1,
           "sound": "card_slap",
-          "pitch": 1
+          "pitch": 1,
+          "settle_ms": 250
         },
         {
-          "word": "mom",
-          "offset_ms": 0,
+          "word": "Sunday",
+          "offset_ms": 150,
           "step": "email_card",
           "index": 2,
           "sound": "card_slap",
-          "pitch": 2
+          "pitch": 2,
+          "settle_ms": 250
         },
         {
-          "word": "drafted",
-          "offset_ms": 0,
+          "word": "eaten",
+          "offset_ms": 200,
           "step": "open_space",
-          "space": "gmail_drafts"
+          "space": "gmail_drafts",
+          "settle_ms": 500
         },
         {
           "word": "drafted",
@@ -154,11 +172,11 @@
     {
       "id": "calendar_github",
       "start": 75,
-      "max_duration": 27,
+      "max_duration": 35,
       "live": true,
       "lines": [
         {
-          "text": "The deadline's on Sunday, so I've blocked Saturday, ten to two, to work on it. Two PRs are waiting for his review. One touches the auth middleware and is missing a token expiry check, so I left a comment on the exact line. The other one's clean, and I've marked it ready for him to approve."
+          "text": "The deadline's on Sunday, [pause 150] so I've blocked Saturday, ten to two, to work on it. Two PRs are waiting for his review. One touches the auth middleware and is missing a token expiry check, so I left a comment on the exact line. [pause 200] The other one's clean, and I've marked it ready for him to approve."
         }
       ],
       "cues": [
@@ -167,17 +185,19 @@
           "step": "create_event"
         },
         {
-          "word": "blocked",
+          "word": "Sunday",
           "offset_ms": 0,
           "step": "open_space",
           "space": "calendar",
-          "sound": "stamp"
+          "sound": "stamp",
+          "settle_ms": 600
         },
         {
-          "word": "PRs",
-          "offset_ms": 0,
+          "word": "review",
+          "offset_ms": 100,
           "step": "open_space",
-          "space": "github_pr_a"
+          "space": "github_pr_a",
+          "settle_ms": 700
         },
         {
           "word": "comment",
@@ -186,10 +206,11 @@
           "sound": "comment_pop"
         },
         {
-          "word": "clean",
-          "offset_ms": 0,
+          "word": "line",
+          "offset_ms": 150,
           "step": "open_space",
-          "space": "github_pr_b"
+          "space": "github_pr_b",
+          "settle_ms": 600
         },
         {
           "word": "marked",
@@ -202,11 +223,11 @@
     {
       "id": "roast",
       "start": 100,
-      "max_duration": 22,
+      "max_duration": 27,
       "live": true,
       "lines": [
         {
-          "text": "Quick side note. While I was in GitHub I read Ojas's commit history. 'fix'. 'fix again'. 'final fix'. 'please work'. And at 3 am, just 'why'. Judges, this is what being a founder looks like."
+          "text": "Quick side note. While I was in GitHub I read Ojas's commit history. [pause 400] 'fix'. [pause 300] 'fix again'. [pause 300] 'final fix'. [pause 500] 'please work'. [pause 900] And at 3 am, [pause 500] just 'why'. [pause 1200] Judges, this is what being a founder looks like."
         }
       ],
       "cues": [
@@ -246,15 +267,15 @@
     {
       "id": "agents",
       "start": 120,
-      "max_duration": 32,
+      "max_duration": 39,
       "live": true,
       "lines": [
         {
           "text": "Okay, something bigger. Ojas is building an AI hospital system, so he needs to understand the market. That's too much for one of me, so I'm calling my team. Research is reading reports on hospital software in India right now. Writer is turning it into notes in his Notion as it goes, with sources."
         },
         {
-          "text": "And Coder... I'll tell you what Coder is up to at the end.",
-          "pause_before_ms": 400
+          "text": "And Coder... [pause 350] I'll tell you what Coder is up to at the end.",
+          "pause_before_ms": 300
         }
       ],
       "cues": [
@@ -262,7 +283,8 @@
           "word": "team",
           "offset_ms": 0,
           "step": "blob_split",
-          "sound": "split_pop"
+          "sound": "split_pop",
+          "settle_ms": 500
         },
         {
           "word": "team",
@@ -292,11 +314,11 @@
     {
       "id": "diagram",
       "start": 150,
-      "max_duration": 32,
+      "max_duration": 49,
       "live": false,
       "lines": [
         {
-          "text": "While they work, here's something I'm proud of. Ask me how anything works and I'll build it for you in 3D. This is me. Your voice goes through Sarvam, my brain makes a plan, the agents fan out to your apps, and everything comes back to your screen. You can grab it and turn it around however you want."
+          "text": "While they work, here's something I'm proud of. Ask me how anything works and I'll build it for you in 3D. This is me. [pause 400] Your voice [pause 200] goes through Sarvam, [pause 300] my brain makes a plan, [pause 300] the agents fan out to your apps, [pause 300] and everything comes back to your screen. You can grab it and turn it around however you want."
         }
       ],
       "cues": [
@@ -309,47 +331,54 @@
           "offset_ms": 0,
           "step": "diagram_node",
           "node": "voice",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "Sarvam",
           "offset_ms": 0,
           "step": "diagram_node",
           "node": "sarvam",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "brain",
           "offset_ms": 0,
           "step": "diagram_node",
           "node": "brain",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "plan",
-          "offset_ms": 200,
+          "offset_ms": 100,
           "step": "diagram_node",
           "node": "tools",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "agents",
           "offset_ms": 0,
           "step": "diagram_node",
           "node": "agents",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "screen",
           "offset_ms": 0,
           "step": "diagram_node",
           "node": "screen",
-          "sound": "diagram_assemble"
+          "sound": "diagram_assemble",
+          "settle_ms": 250
         },
         {
           "word": "screen",
           "offset_ms": 500,
-          "step": "diagram_arrows"
+          "step": "diagram_arrows",
+          "settle_ms": 400
         },
         {
           "word": "grab",
@@ -362,7 +391,7 @@
     {
       "id": "students",
       "start": 180,
-      "max_duration": 24,
+      "max_duration": 30,
       "live": true,
       "lines": [
         {
@@ -370,7 +399,9 @@
         },
         {
           "text": "ನಮಸ್ಕಾರ, ಎಕ್ಸಾಮ್‌ಗೆ ನಾನು ಹೆಲ್ಪ್ ಮಾಡ್ತೀನಿ.",
-          "language": "kn-IN"
+          "language": "kn-IN",
+          "pause_before_ms": 200,
+          "pause_after_ms": 200
         },
         {
           "text": "Then I'll turn the chapter into a quiz the night before."
@@ -401,10 +432,11 @@
         },
         {
           "line": 2,
-          "word": "quiz",
           "offset_ms": 0,
           "step": "quiz_show",
-          "sound": "quiz_swipe"
+          "sound": "quiz_swipe",
+          "at_ms": -300,
+          "settle_ms": 400
         }
       ]
     },
@@ -416,11 +448,13 @@
       "lines": [
         {
           "text": "Writer's done. That's the market notes in Notion, {{source_count}} sources, each one linked.",
-          "when": "writer_done"
+          "when": "writer_done",
+          "pause_after_ms": 400
         },
         {
           "text": "Writer's still going, but here's what it has so far.",
-          "when": "writer_running"
+          "when": "writer_running",
+          "pause_after_ms": 400
         }
       ],
       "cues": [
@@ -452,21 +486,21 @@
     {
       "id": "ending",
       "start": 210,
-      "max_duration": 80,
+      "max_duration": 100,
       "live": true,
       "lines": [
         {
-          "text": "Okay, Coder. When Ojas asked what I can do, I noticed something on my own: my notch animation stutters when three agents launch at once. So while I was talking to you, Coder found that bug in my own code, fixed it and opened a pull request. I just improved myself during my own demo. But I don't merge into main without a human. Ojas, this is your one job today.",
+          "text": "Okay, Coder. [pause 700] When Ojas asked what I can do, I noticed something on my own: my notch animation stutters when three agents launch at once. [pause 500] So while I was talking to you, Coder found that bug in my own code, fixed it and opened a pull request. [pause 600] I just improved myself during my own demo. [pause 900] But I don't merge into main without a human. [pause 700] Ojas, this is your one job today.",
           "when": "coder_live",
           "pause_before_ms": 1000
         },
         {
-          "text": "Okay, Coder. My notch animation stutters when three agents launch at once. Coder's live fix didn't land in time today, so here's the pull request it opened when we rehearsed: same bug, same fix. But I don't merge into main without a human. Ojas, this is your one job today.",
+          "text": "Okay, Coder. [pause 700] My notch animation stutters when three agents launch at once. [pause 500] Coder's live fix didn't land in time today, so here's the pull request it opened when we rehearsed: same bug, same fix. [pause 900] But I don't merge into main without a human. [pause 700] Ojas, this is your one job today.",
           "when": "coder_backup",
           "pause_before_ms": 1000
         }
       ],
-      "closing": "In four minutes I sorted {{unread_count}} emails, drafted a reply, blocked his calendar, reviewed two PRs, researched a market, built you a 3D diagram and fixed myself. Ojas said {{ojas_words}} words. I'm Luno. Thank you.",
+      "closing": "In four minutes I sorted {{unread_count}} emails, drafted a reply, blocked his calendar, reviewed two PRs, researched a market, built you a 3D diagram and fixed myself. [pause 700] Ojas said {{ojas_words}} words. [pause 900] I'm Luno. [pause 600] Thank you.",
       "cues": [
         {
           "at_ms": 0,
@@ -493,7 +527,8 @@
           "offset_ms": 300,
           "step": "await_merge"
         }
-      ]
+      ],
+      "hold_after_closing_ms": 2000
     }
   ],
   "merge_moment": [

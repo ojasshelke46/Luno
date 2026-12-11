@@ -9,6 +9,7 @@
 
 import CoreGraphics
 import Foundation
+import SceneKit
 import Testing
 @testable import Luno
 

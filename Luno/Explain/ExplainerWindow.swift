@@ -400,6 +400,8 @@ private struct SketchingPlaceholder: View {
 final class ExplainerWindowController {
     let model = ExplainerModel()
     let sceneView = ExplainSceneView(frame: CGRect(x: 0, y: 0, width: 640, height: 480))
+    /// The camera as last drawn, for label projection off the scene lock.
+    private let cameraSampler = ExplainCameraSampler()
     private(set) var panel: LunoPanel?
     private(set) var explainScene: ExplainScene?
     private var labelTimer: Timer?
@@ -414,11 +416,23 @@ final class ExplainerWindowController {
     var onPartClicked: (String) -> Void = { _ in }
 
     /// Opens (or reuses) the window on `screen`, clear of `busy`.
+    /// A panel made ahead of time (Demo Day prewarm), so opening the window mid-beat doesn't build one.
+    private var sparePanel: LunoPanel?
+
+    /// Builds the window's panel now, hidden, for a later `show` on `screen` with `busy`.
+    func prewarmPanel(on screen: NSScreen, busy: BusyRegion) {
+        guard panel == nil, sparePanel == nil else { return }
+        let frame = ExplainerPlacement.frame(screen: screen.visibleFrame, busy: busy)
+        sparePanel = LunoPanel(size: frame.size) { ExplainerView(model: model, sceneView: sceneView) }
+    }
+
     func show(title: String, on screen: NSScreen, busy: BusyRegion) {
         model.title = title
         if let panel, panel.isVisible { return }
         let frame = ExplainerPlacement.frame(screen: screen.visibleFrame, busy: busy)
-        let newPanel = LunoPanel(size: frame.size) { ExplainerView(model: model, sceneView: sceneView) }
+        let spare = sparePanel.flatMap { $0.frame.size == frame.size ? $0 : nil }
+        sparePanel = nil
+        let newPanel = spare ?? LunoPanel(size: frame.size) { ExplainerView(model: model, sceneView: sceneView) }
         newPanel.level = WindowLayoutManager.level(for: .explainer)
         newPanel.isMovableByWindowBackground = false
         newPanel.setFrameOrigin(CGPoint(x: frame.minX, y: frame.maxY - newPanel.frame.height))
@@ -451,6 +465,8 @@ final class ExplainerWindowController {
             self.point(at: part)
             self.onPartClicked(part)
         }
+        cameraSampler.reset()
+        sceneView.delegate = cameraSampler
         sceneView.scene = newScene.scene
         sceneView.pointOfView = newScene.cameraNode
         model.hasScene = true
@@ -552,14 +568,17 @@ final class ExplainerWindowController {
     func refreshOverlay() {
         guard let explainScene, sceneView.bounds.width > 0 else { return }
         let size = sceneView.bounds.size
-        // The presentation tree is what's on screen mid-animation.
-        let placed = ExplainRender.projectedLabels(of: explainScene, size: size) { [sceneView] world in sceneView.projectPoint(world) }
+        // The presentation tree is what's on screen mid-animation. One projection per refresh, without the
+        // scene lock (see `ExplainRender.projector`).
+        let cameraNode = sceneView.pointOfView ?? explainScene.cameraNode
+        guard let project = ExplainRender.projector(camera: cameraNode, cameraWorldTransform: cameraSampler.cameraWorldTransform, size: size) else { return }
+        let placed = ExplainRender.projectedLabels(of: explainScene, size: size, project: project)
         let shown = placed.map { placed in
             LabelLayerModel.Shown(id: placed.id, text: placed.id.split(separator: "|", maxSplits: 1).last.map(String.init) ?? "", placed: placed)
         }
         if shown != model.labels.labels { model.labels.labels = shown }
         if let pointedPart, explainScene.isVisible(pointedPart), let world = explainScene.worldCentre(of: pointedPart) {
-            let projected = sceneView.projectPoint(world)
+            let projected = project(world)
             let point = CGPoint(x: CGFloat(projected.x).rounded(), y: (size.height - CGFloat(projected.y)).rounded())
             if model.pointer != point { model.pointer = point }
         } else if model.pointer != nil && pointedPart == nil {

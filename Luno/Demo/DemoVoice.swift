@@ -49,6 +49,8 @@ nonisolated struct DemoVoiceProvenance: Codable, Equatable, Sendable {
     var speaker: String
     var language: String
     var text: String
+    /// Sarvam's speaking speed the line was made at (nil: 1, from before pacing).
+    var pace: Double?
     static let sarvam = "sarvam"
 }
 
@@ -63,6 +65,8 @@ final class DemoVoice {
     private let recorder = RecordingSpeechOutput()
     private let player: SarvamTTSPlayer
     var voice = DemoSarvamVoice.fallback
+    /// Sarvam's speaking speed for demo lines (the script's "pace").
+    var pace: Double = 1
     /// Sarvam is asked this many more times when a line fails.
     static let retries = 2
 
@@ -71,17 +75,18 @@ final class DemoVoice {
         player.canAuthenticate = canAuthenticate
     }
 
-    static func cacheKey(text: String, language: String, voice: DemoSarvamVoice) -> String {
-        let digest = SHA256.hash(data: Data("\(voice.model.rawValue)|\(voice.speaker)|\(language)|\(text)".utf8))
+    static func cacheKey(text: String, language: String, voice: DemoSarvamVoice, pace: Double = 1) -> String {
+        let paceTag = pace == 1 ? "" : String(format: "|pace %.2f", pace)
+        let digest = SHA256.hash(data: Data("\(voice.model.rawValue)|\(voice.speaker)|\(language)|\(text)\(paceTag)".utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static var cacheFolder: URL? { DemoPaths.cache?.appendingPathComponent("tts", isDirectory: true) }
 
     /// Speech made earlier for exactly this text, language and voice, and only if it came from Sarvam.
-    static func cached(text: String, language: String, voice: DemoSarvamVoice) -> Rendered? {
+    static func cached(text: String, language: String, voice: DemoSarvamVoice, pace: Double = 1) -> Rendered? {
         guard let folder = cacheFolder else { return nil }
-        let key = cacheKey(text: text, language: language, voice: voice)
+        let key = cacheKey(text: text, language: language, voice: voice, pace: pace)
         guard let audio = try? Data(contentsOf: folder.appendingPathComponent("\(key).pcm")), !audio.isEmpty,
               let sidecar = try? Data(contentsOf: folder.appendingPathComponent("\(key).json")),
               let provenance = try? JSONDecoder().decode(DemoVoiceProvenance.self, from: sidecar),
@@ -141,14 +146,14 @@ final class DemoVoice {
     /// The line from the cache, else from Sarvam (asked up to 1 + `retries` times). Nil when Sarvam can't:
     /// the caller then shows the words and stays silent. `fresh` skips the cache (prewarm regenerates).
     func render(_ text: String, language: String, allowNetwork: Bool = true, fresh: Bool = false) async -> Rendered? {
-        if !fresh, let cached = Self.cached(text: text, language: language, voice: voice) { return cached }
+        if !fresh, let cached = Self.cached(text: text, language: language, voice: voice, pace: pace) { return cached }
         guard allowNetwork else { return nil }
         for attempt in 0...Self.retries {
             if attempt > 0 { try? await Task.sleep(for: .milliseconds(400)) }
             if let pcm = await renderWithSarvam(text, language: language), !pcm.isEmpty {
                 let provenance = DemoVoiceProvenance(provider: DemoVoiceProvenance.sarvam, model: voice.model.rawValue,
-                                                     speaker: voice.speaker, language: language, text: text)
-                Self.store(pcm, provenance: provenance, key: Self.cacheKey(text: text, language: language, voice: voice))
+                                                     speaker: voice.speaker, language: language, text: text, pace: pace)
+                Self.store(pcm, provenance: provenance, key: Self.cacheKey(text: text, language: language, voice: voice, pace: pace))
                 return Rendered(samples: ExplainSoundtrack.samples(fromPCM16: pcm), provenance: provenance)
             }
         }
@@ -174,7 +179,7 @@ final class DemoVoice {
                 once.done = true
                 continuation.resume(returning: result)
             }
-            player.beginReply(ttsLanguageCode: language, callbacks: .init(
+            player.beginReply(ttsLanguageCode: language, pace: pace, callbacks: .init(
                 onFirstAudio: {},
                 onFailure: { _, _ in finish(nil) },
                 onFinished: { [recorder] in finish(recorder.pcm) }

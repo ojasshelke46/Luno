@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import Metal
 import SceneKit
 import Testing
 @testable import Luno
@@ -56,6 +57,28 @@ struct ExplainVisibilityTests {
         let scene = ExplainScene(spec: spec, streaming: false)
         scene.perform(spec.beats[0], animated: false)
         #expect(scene.ghostedParts == ["lid"])
+    }
+
+    @Test("Labels projected without the scene lock land where SceneKit projects them")
+    func projectorMatchesSceneKit() throws {
+        var spec = try #require(SceneSpec.parse(Self.engine))
+        spec.repair()
+        let scene = ExplainScene(spec: spec, streaming: false)
+        let size = CGSize(width: 640, height: 480)
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = SCNRenderer(device: device, options: nil)
+        renderer.scene = scene.scene
+        renderer.pointOfView = scene.cameraNode
+        // A snapshot sets the renderer's viewport to `size`.
+        _ = renderer.snapshot(atTime: 0, with: size, antialiasingMode: .none)
+        let project = try #require(ExplainRender.projector(camera: scene.cameraNode, size: size))
+        for part in ["casing", "compressor", "shaft"] {
+            let world = try #require(scene.worldCentre(of: part))
+            let expected = renderer.projectPoint(world)
+            let actual = project(world)
+            #expect(abs(actual.x - expected.x) < 1 && abs(actual.y - expected.y) < 1, "\(part): \(actual) vs \(expected)")
+            #expect(actual.z > 0 && actual.z < 1)
+        }
     }
 }
 

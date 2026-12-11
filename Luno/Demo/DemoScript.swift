@@ -109,6 +109,8 @@ nonisolated struct DemoCue: Equatable, Sendable {
     var parameters: [String: JSONValue] = [:]
 
     func string(_ key: String) -> String? { if case .string(let text)? = parameters[key] { text } else { nil } }
+    /// Speech after this cue waits until its step has finished, plus this long (the audience sees it first).
+    var settleMilliseconds: Double? { parameters["settle_ms"]?.double }
     func number(_ key: String) -> Double? { parameters[key]?.double }
 
     init(atMilliseconds: Double? = nil, word: String? = nil, line: Int = 0, offsetMilliseconds: Double = 0, step: String? = nil, sound: String? = nil,
@@ -139,6 +141,10 @@ nonisolated struct DemoLine: Equatable, Sendable {
     /// The language Sarvam speaks this line in ("kn-IN"); empty: config voice.language. The speaker never changes.
     var language = ""
     var pauseBeforeMilliseconds: Double = 0
+    /// Silence after the line (on top of the rhythm's gap between lines).
+    var pauseAfterMilliseconds: Double = 0
+    /// A wait for the room after the line ("hands off the keyboard").
+    var hold: DemoHold?
     /// Only spoken when this condition holds (writer_done, writer_running, coder_live, coder_backup).
     var when: String?
 }
@@ -151,6 +157,8 @@ nonisolated struct DemoBeat: Equatable, Sendable {
     var lines: [DemoLine]
     var cues: [DemoCue]
     var closing: String?
+    /// After the closing line, everything holds this long before the finale moves.
+    var holdAfterClosingMilliseconds: Double = 0
 }
 
 nonisolated struct DemoScript: Sendable {
@@ -160,7 +168,10 @@ nonisolated struct DemoScript: Sendable {
     var fallbackLine: String
     var targetTotalSeconds: Double
     /// A breath between beats, so the show doesn't feel rushed.
-    var gapBetweenBeatsMilliseconds: Double = 900
+    var gapBetweenBeatsMilliseconds: Double = 1_600
+    /// Sarvam's speaking speed for every line (1 is its normal pace).
+    var pace: Double = 0.9
+    var rhythm = DemoRhythm()
 
     static func load(from url: URL) throws -> DemoScript {
         let text = try String(contentsOf: url, encoding: .utf8)
@@ -182,18 +193,22 @@ nonisolated struct DemoScript: Sendable {
                 for lineValue in lineValues {
                     guard case .object(let line) = lineValue, let spoken = string(line["text"]) else { continue }
                     lines.append(DemoLine(text: spoken, language: string(line["language"]) ?? "",
-                                          pauseBeforeMilliseconds: line["pause_before_ms"]?.double ?? 0, when: string(line["when"])))
+                                          pauseBeforeMilliseconds: line["pause_before_ms"]?.double ?? 0,
+                                          pauseAfterMilliseconds: line["pause_after_ms"]?.double ?? 0,
+                                          hold: DemoHold(line["hold"]), when: string(line["when"])))
                 }
             }
             var isLive = false
             if case .bool(let live)? = beat["live"] { isLive = live }
             return DemoBeat(id: id, start: beat["start"]?.double ?? 0, maxDuration: beat["max_duration"]?.double ?? 30, isLive: isLive,
-                            lines: lines, cues: cues(beat["cues"]), closing: string(beat["closing"]))
+                            lines: lines, cues: cues(beat["cues"]), closing: string(beat["closing"]),
+                            holdAfterClosingMilliseconds: beat["hold_after_closing_ms"]?.double ?? 0)
         }
         return DemoScript(beats: beats, mergeMoment: cues(root["merge_moment"]), finale: cues(root["finale"]),
                           fallbackLine: string(root["fallback_line"]) ?? "Let me show you the one I made earlier.",
                           targetTotalSeconds: root["target_total_seconds"]?.double ?? 240,
-                          gapBetweenBeatsMilliseconds: root["gap_between_beats_ms"]?.double ?? 900)
+                          gapBetweenBeatsMilliseconds: root["gap_between_beats_ms"]?.double ?? 1_600,
+                          pace: root["pace"]?.double ?? 0.9, rhythm: DemoRhythm(root["rhythm"]))
     }
 }
 

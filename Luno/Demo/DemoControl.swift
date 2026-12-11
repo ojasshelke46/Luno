@@ -90,7 +90,7 @@ final class DemoMenuTarget: NSObject {
     @objc func recordFallbacks() { Task { await demo.recordFallbacks() } }
     @objc func offlineRun() { demo.start(mode: .offline) }
     @objc func toggleTimer() { demo.showsTimerOverlay.toggle() }
-    @objc func runNow() { demo.start(mode: .live) }
+    @objc func runNow() { demo.requestLiveStart() }
     @objc func abort() { demo.abort() }
 }
 
@@ -117,15 +117,21 @@ extension DemoDirector {
         try? audio.start()
         // Every demo line, in the one Sarvam voice, then the effects and the music.
         voice?.voice = sarvamVoice
+        voice?.pace = script?.pace ?? 0.9
         soundCheckReport = []
+        // Each line as the show says it: phrase by phrase, with its pauses.
         for (text, language) in soundCheckLines() {
             guard let voice else { break }
-            if let line = await voice.render(text, language: language) {
-                soundCheckReport.append("✓ \(line.provenance.provider) \(line.provenance.model) · \(line.provenance.speaker) · \(language): \(text.prefix(48))")
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in audio.speak(line.samples) { continuation.resume() } }
-            } else {
-                soundCheckReport.append("✗ Sarvam couldn't say (caption only): \(text.prefix(48))")
+            var made: [DemoVoice.Rendered] = []
+            for phrase in DemoPacing.phrases(of: text, rhythm: script?.rhythm ?? DemoRhythm()) {
+                if let line = await voice.render(phrase.text, language: language) { made.append(line) }
             }
+            if let first = made.first, made.allSatisfy({ $0.provenance.provider == DemoVoiceProvenance.sarvam }) {
+                soundCheckReport.append("✓ \(first.provenance.provider) \(first.provenance.model) · \(first.provenance.speaker) · pace \(first.provenance.pace ?? 1) · \(language): \(text.prefix(48))")
+            } else {
+                soundCheckReport.append("✗ Sarvam couldn't say all of it (caption for the rest): \(text.prefix(48))")
+            }
+            await say(text)
         }
         audio.play("card_slap")
         try? await Task.sleep(for: .milliseconds(500))
@@ -247,7 +253,7 @@ struct DemoControlView: View {
                     ForEach(Array(demo.soundCheckReport.enumerated()), id: \.offset) { _, line in
                         Text(line).lunoText(.caption).lineLimit(1)
                     }
-                    ProgressView(value: Double(min(1, audio.meter))).tint(audio.meter > 0.9 ? LunoDS.Colors.errorRed : LunoDS.Colors.researchGreen)
+                    ProgressView(value: Double(min(1, audio.displayMeter))).tint(audio.displayMeter > 0.9 ? LunoDS.Colors.errorRed : LunoDS.Colors.researchGreen)
                     HStack {
                         Text("Master").lunoText(.caption)
                         Slider(value: Binding(get: { Double(audio.levels.master) }, set: { audio.levels.master = Float($0) }), in: 0...1)
@@ -257,17 +263,29 @@ struct DemoControlView: View {
                 }
                 section("Prewarm (10 minutes before)") {
                     Button("Prewarm Demo") { Task { await demo.prewarm() } }
-                    ForEach(demo.checklist) { item in row(item.state == .ok, item.title, item.detail, pending: item.state == .pending) }
+                    if demo.heldStart != nil {
+                        Text("Not started: fix the red rows below, or start anyway.").lunoText(.callout)
+                        Button("Start anyway") { demo.startAnyway() }
+                    }
+                    ForEach(demo.checklist) { item in
+                        VStack(alignment: .leading, spacing: 2) {
+                            row(item.state == .ok, item.title + (item.isRequired ? "" : " (optional)"), item.detail, pending: item.state == .pending)
+                            if item.state == .failed && !item.fix.isEmpty {
+                                Text("Fix: " + item.fix).lunoText(.caption).textSelection(.enabled).padding(.leading, 18)
+                            }
+                        }
+                    }
                 }
                 section("Runs") {
                     HStack {
                         Button("Rehearse") { demo.start(mode: .rehearse) }
                         Button("Record Fallbacks") { Task { await demo.recordFallbacks() } }
                         Button("Offline Run") { demo.start(mode: .offline) }
-                        Button(demo.isRunning ? "Abort" : "Run Now") { demo.isRunning ? demo.abort() : demo.start(mode: .live) }
+                        Button(demo.isRunning ? "Abort" : "Run Now") { demo.isRunning ? demo.abort() : demo.requestLiveStart() }
                     }
                     if !demo.currentBeat.isEmpty && demo.isRunning { Text("Now: \(demo.currentBeat)").lunoText(.callout) }
                     if !demo.lastReport.isEmpty { Text(demo.lastReport).lunoText(.callout).textSelection(.enabled) }
+                    if let path = demo.lastReportPath { Text("Rehearsal report: " + path).lunoText(.caption).textSelection(.enabled) }
                     Text("Hidden keys while running: ⌃⌥⌘ → next beat · F fallback · P pause · Esc abort · ↑↓ volume").lunoText(.caption)
                 }
                 section("Reset") {
