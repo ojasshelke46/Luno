@@ -23,6 +23,8 @@ final class LunoSpeechOutput {
     }
 
     var isSpeaking: Bool { onFinished != nil }
+    /// Bumped by every `begin`, so a caller can tell its reply was replaced by another.
+    private(set) var replyID = 0
     var displayName: String {
         if usingSystem && isSpeaking || sarvam.unavailabilityReason() != nil { return "macOS system voice" }
         return sarvam.voiceSettings.model.displayName
@@ -31,6 +33,7 @@ final class LunoSpeechOutput {
     /// `pace` below 1 slows this reply only ("slower" in teaching mode).
     func begin(languageCode: String?, pace: Double = 1, onFirstAudio: @escaping (String) -> Void, onFinished: @escaping () -> Void) {
         stopSpeaking()
+        replyID += 1
         self.languageCode = languageCode
         self.pace = pace
         self.onFirstAudio = onFirstAudio

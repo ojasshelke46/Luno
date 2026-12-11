@@ -23,6 +23,16 @@ protocol BeatSpeaking: AnyObject {
     func enqueue(_ sentence: String, onStart: (() -> Void)?)
     func finishText()
     func stopSpeaking()
+    /// Bumped by every `begin`: a different number means someone else's reply has the voice.
+    var replyID: Int { get }
+    /// A reply is under way (its `onFinished` hasn't run and it wasn't stopped).
+    var isSpeaking: Bool { get }
+}
+
+extension BeatSpeaking {
+    // Voices that can't tell (test doubles) are trusted to call `onFinished`.
+    var replyID: Int { 0 }
+    var isSpeaking: Bool { true }
 }
 
 extension LunoSpeechOutput: BeatSpeaking {}
@@ -55,6 +65,9 @@ final class BeatPlayer {
     /// Bumped on every restart, so callbacks from an old queue are ignored.
     private var generation = 0
     private var clockTask: Task<Void, Never>?
+    private var voiceWatchTask: Task<Void, Never>?
+    /// How often the player checks that its reply still has the voice.
+    static let voiceWatchInterval: Duration = .milliseconds(400)
 
     /// Reading pace for the silent clock, words per second.
     nonisolated static let silentWordsPerSecond = 2.6
@@ -124,6 +137,7 @@ final class BeatPlayer {
                 guard let self, generation == thisGeneration else { return }
                 setState(.finished)
             }
+            watchVoice(reply: speaker.replyID, generation: thisGeneration)
             queueMore()
         } else {
             advanceSilently(generation: thisGeneration)
@@ -222,7 +236,29 @@ final class BeatPlayer {
     private func stopQueue() {
         clockTask?.cancel()
         clockTask = nil
+        voiceWatchTask?.cancel()
+        voiceWatchTask = nil
         speaker?.stopSpeaking()
+    }
+
+    /// Another line (a quiz question, a follow-up, a spoken note) can take the shared voice, and the
+    /// replaced reply's `onFinished` never runs. Without this the player would stay "playing", and
+    /// Luno would look like it's speaking, forever. The other speech is left alone.
+    private func watchVoice(reply: Int, generation thisGeneration: Int) {
+        voiceWatchTask?.cancel()
+        voiceWatchTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.voiceWatchInterval)
+                guard let self, !Task.isCancelled, generation == thisGeneration, state == .playing, let speaker else { return }
+                if speaker.replyID != reply || !speaker.isSpeaking {
+                    generation += 1
+                    voiceWatchTask = nil
+                    // All of it was handed to the voice: it's over. Otherwise it was cut short: resumable.
+                    setState(textFinishedSent ? .finished : .paused)
+                    return
+                }
+            }
+        }
     }
 
     private func setState(_ newState: State) {

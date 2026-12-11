@@ -228,6 +228,10 @@ final class ExplainScene {
         pitchNode.addChildNode(cameraNode)
         place(currentPose)
         frameVisible(animated: false)
+        for part in spec.parts {
+            if case .lathe(_, let sweep) = part.geometry, sweep < 359.5 { openingHalfAngle[part.id] = (360 - sweep) / 2 * .pi / 180 }
+        }
+        aimOpenings(animated: false)
     }
 
     /// The radius the camera frames: what's visible now, never less than a third of the whole.
@@ -264,6 +268,8 @@ final class ExplainScene {
         framedRadius = max(bounds.radius, radius * 0.35)
         let centre = SCNVector3(CGFloat(bounds.centre.x), CGFloat(bounds.centre.y), CGFloat(bounds.centre.z))
         let distance = distance(for: currentPose)
+        cameraTarget.centre = centre
+        cameraTarget.distance = Double(distance)
         guard animated else {
             yawNode.position = centre
             cameraNode.position = SCNVector3(0, 0, distance)
@@ -281,6 +287,24 @@ final class ExplainScene {
         yawNode.eulerAngles.y = CGFloat(pose.yaw * .pi / 180)
         pitchNode.eulerAngles.x = CGFloat(-pose.pitch * .pi / 180)
         cameraNode.position = SCNVector3(0, 0, distance(for: pose))
+        cameraTarget.yaw = pose.yaw * .pi / 180
+        cameraTarget.pitch = pose.pitch * .pi / 180
+        cameraTarget.distance = Double(distance(for: pose))
+    }
+
+    /// Where the camera is headed (moves animate; what's in view is judged from where they end).
+    private var cameraTarget = (centre: SCNVector3Zero, yaw: 0.0, pitch: 0.0, distance: 3.0)
+
+    /// The camera's position in world space once its current move ends.
+    func cameraTargetPosition() -> SCNVector3 {
+        let yaw = SCNNode(), pitch = SCNNode(), camera = SCNNode()
+        yaw.position = cameraTarget.centre
+        yaw.eulerAngles.y = CGFloat(cameraTarget.yaw)
+        pitch.eulerAngles.x = CGFloat(-cameraTarget.pitch)
+        camera.position = SCNVector3(0, 0, CGFloat(cameraTarget.distance))
+        yaw.addChildNode(pitch)
+        pitch.addChildNode(camera)
+        return camera.worldPosition
     }
 
     // MARK: Beat actions
@@ -313,6 +337,9 @@ final class ExplainScene {
         for id in ids {
             guard let content = contentNodes[id] else { continue }
             ClayLook.enableCutaway(on: content)
+            // The shader's wedge is a quarter turn about the part's own axis.
+            openingHalfAngle[id] = max(openingHalfAngle[id] ?? 0, .pi / 4)
+            aimOpening(id, animated: false)
             cutawayTasks[id]?.cancel()
             guard animated else { ClayLook.setCutAngle(.pi / 2, on: content); continue }
             cutawayTasks[id] = Task { [weak content] in
@@ -363,6 +390,9 @@ final class ExplainScene {
 
     func move(to pose: SceneSpec.CameraPose, animated: Bool = true) {
         currentPose = pose
+        cameraTarget.yaw = pose.yaw * .pi / 180
+        cameraTarget.pitch = pose.pitch * .pi / 180
+        cameraTarget.distance = Double(distance(for: pose))
         guard animated else { stopOrbit(); place(pose); return }
         stopOrbit()
         let yaw = SCNAction.rotateTo(x: 0, y: CGFloat(pose.yaw * .pi / 180), z: 0, duration: Self.cameraMoveDuration, usesShortestUnitArc: true)
@@ -392,6 +422,8 @@ final class ExplainScene {
         yawNode.eulerAngles.y += CGFloat(yaw * .pi / 180)
         let newPitch = min(max(Double(-pitchNode.eulerAngles.x) * 180 / .pi + pitch, -80), 80)
         pitchNode.eulerAngles.x = CGFloat(-newPitch * .pi / 180)
+        cameraTarget.yaw = Double(yawNode.eulerAngles.y)
+        cameraTarget.pitch = newPitch * .pi / 180
     }
 
     func zoom(by factor: Double) {
@@ -399,6 +431,7 @@ final class ExplainScene {
         let current = Double(cameraNode.position.z)
         let base = Double(distance(for: SceneSpec.CameraPose(yaw: 0, pitch: 0, distance: 1)))
         cameraNode.position.z = CGFloat(min(max(current * factor, base * 0.35), base * 3))
+        cameraTarget.distance = Double(cameraNode.position.z)
     }
 
     /// Every part and flow in its final state (snapshots, "skip to end").
@@ -464,6 +497,183 @@ final class ExplainScene {
             } else {
                 frameVisible(animated: false)
             }
+        }
+        aimOpenings(animated: animated)
+        var named = beat.actions.filter { [.label, .highlight, .point].contains($0.kind) }.flatMap(\.targets)
+        if let focus = beat.focus { named.append(focus) }
+        keepInView(partIDs: named, labels: visibleLabels())
+    }
+
+    // MARK: Keeping what's named in view
+
+    /// Parts with an opening (a partial lathe's gap, a cutaway's wedge) and its half-width in radians.
+    /// Both open about the part's own y axis at `ExplainMeshes.cutCentreDegrees`.
+    private(set) var openingHalfAngle: [String: Double] = [:]
+    /// Parts faded to a see-through ghost because they hid something a beat names.
+    private(set) var ghostedParts: Set<String> = []
+
+    private func isLathe(_ partID: String) -> Bool {
+        guard let part = spec.parts.first(where: { $0.id == partID }), case .lathe = part.geometry else { return false }
+        return true
+    }
+
+    /// The camera's direction about a part's axis, in the part's frame; nil when it looks along the axis.
+    private func cameraAngle(around partID: String) -> Double? {
+        guard let holder = partNodes[partID] else { return nil }
+        let camera = holder.convertPosition(cameraTargetPosition(), from: nil)
+        let across = hypot(Double(camera.x), Double(camera.z))
+        guard across > 0.25 * hypot(across, Double(camera.y)) else { return nil }
+        return atan2(Double(camera.z), Double(camera.x))
+    }
+
+    /// Turns a lathed part about its own axis so its opening faces the camera. A lathe is the same all
+    /// the way round, so only the opening appears to move.
+    private func aimOpening(_ partID: String, animated: Bool) {
+        guard isLathe(partID), !templateParts.contains(partID), let content = contentNodes[partID],
+              let angle = cameraAngle(around: partID) else { return }
+        let turn = ExplainMeshes.cutCentreDegrees * .pi / 180 - angle
+        content.removeAction(forKey: "aim")
+        guard animated else { content.eulerAngles.y = CGFloat(turn); return }
+        let rotate = SCNAction.rotateTo(x: 0, y: CGFloat(turn), z: 0, duration: Self.cameraMoveDuration, usesShortestUnitArc: true)
+        rotate.timingMode = .easeInEaseOut
+        content.runAction(rotate, forKey: "aim")
+    }
+
+    private func aimOpenings(animated: Bool) {
+        for id in openingHalfAngle.keys { aimOpening(id, animated: animated) }
+    }
+
+    /// Whether a ray reaching `point` (world) passes through the part's aimed opening.
+    private func passesThroughOpening(of partID: String, at point: SCNVector3) -> Bool {
+        guard let half = openingHalfAngle[partID], isLathe(partID), let holder = partNodes[partID],
+              let cameraAngle = cameraAngle(around: partID) else { return false }
+        let local = holder.convertPosition(point, from: nil)
+        let delta = remainder(atan2(Double(local.z), Double(local.x)) - cameraAngle, 2 * .pi)
+        return abs(delta) < half
+    }
+
+    /// Visible parts in front of `target` (its nearest surface, else `point`) as seen from the camera.
+    func partsHiding(_ target: String, point: SCNVector3) -> [String] {
+        let camera = cameraTargetPosition()
+        let hits = segmentHits(from: camera, to: point)
+        let ownSurface = hits.filter { $0.part == target }.map(\.distance).min() ?? 1
+        var hiding: [String] = []
+        for hit in hits.sorted(by: { $0.distance < $1.distance }) {
+            guard hit.part != target, !hiding.contains(hit.part), !ghostedParts.contains(hit.part),
+                  hit.distance < ownSurface - 0.005, !passesThroughOpening(of: hit.part, at: hit.point) else { continue }
+            hiding.append(hit.part)
+        }
+        return hiding
+    }
+
+    /// Where the segment from `start` to `end` (world) crosses visible parts' triangles; `distance` is the
+    /// fraction of the way along. SceneKit's own hit test only works once a renderer has prepared the
+    /// scene, so this reads the triangles itself.
+    private func segmentHits(from start: SCNVector3, to end: SCNVector3) -> [(part: String, distance: Double, point: SCNVector3)] {
+        var hits: [(part: String, distance: Double, point: SCNVector3)] = []
+        for (id, content) in contentNodes where isVisible(id) && !templateParts.contains(id) {
+            content.enumerateHierarchy { node, _ in
+                guard !node.isHidden, let geometry = node.geometry else { return }
+                let from = node.convertPosition(start, from: nil), to = node.convertPosition(end, from: nil)
+                let origin = SIMD3(Float(from.x), Float(from.y), Float(from.z))
+                let direction = SIMD3(Float(to.x), Float(to.y), Float(to.z)) - origin
+                for fraction in Self.crossings(of: triangles(of: geometry), origin: origin, direction: direction) {
+                    let point = SCNVector3(start.x + (end.x - start.x) * CGFloat(fraction), start.y + (end.y - start.y) * CGFloat(fraction),
+                                           start.z + (end.z - start.z) * CGFloat(fraction))
+                    hits.append((id, Double(fraction), point))
+                }
+            }
+        }
+        return hits
+    }
+
+    private var triangleCache: [ObjectIdentifier: [SIMD3<Float>]] = [:]
+
+    /// A geometry's triangles as consecutive vertex triples, in its own space.
+    private func triangles(of geometry: SCNGeometry) -> [SIMD3<Float>] {
+        let key = ObjectIdentifier(geometry)
+        if let cached = triangleCache[key] { return cached }
+        var result: [SIMD3<Float>] = []
+        if let source = geometry.sources(for: .vertex).first, source.usesFloatComponents, source.bytesPerComponent == 4,
+           source.componentsPerVector >= 3 {
+            let vertices: [SIMD3<Float>] = source.data.withUnsafeBytes { raw in
+                (0..<source.vectorCount).map { index in
+                    let base = source.dataOffset + index * source.dataStride
+                    return SIMD3(raw.loadUnaligned(fromByteOffset: base, as: Float.self),
+                                 raw.loadUnaligned(fromByteOffset: base + 4, as: Float.self),
+                                 raw.loadUnaligned(fromByteOffset: base + 8, as: Float.self))
+                }
+            }
+            for element in geometry.elements where element.primitiveType == .triangles {
+                let width = element.bytesPerIndex
+                element.data.withUnsafeBytes { raw in
+                    for index in 0..<(element.primitiveCount * 3) {
+                        let offset = index * width
+                        guard offset + width <= raw.count else { return }
+                        let vertex: Int = switch width {
+                        case 1: Int(raw.load(fromByteOffset: offset, as: UInt8.self))
+                        case 2: Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt16.self))
+                        default: Int(raw.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+                        }
+                        result.append(vertex < vertices.count ? vertices[vertex] : .zero)
+                    }
+                }
+            }
+        }
+        triangleCache[key] = result
+        return result
+    }
+
+    /// Möller–Trumbore: the fractions (0...1) along `origin + t·direction` where it crosses the triangles.
+    nonisolated static func crossings(of triangles: [SIMD3<Float>], origin: SIMD3<Float>, direction: SIMD3<Float>) -> [Float] {
+        var found: [Float] = []
+        var index = 0
+        while index + 2 < triangles.count {
+            let a = triangles[index], edge1 = triangles[index + 1] - a, edge2 = triangles[index + 2] - a
+            index += 3
+            let p = simd_cross(direction, edge2)
+            let determinant = simd_dot(edge1, p)
+            guard abs(determinant) > 1e-9 else { continue }
+            let inverse = 1 / determinant
+            let fromA = origin - a
+            let u = simd_dot(fromA, p) * inverse
+            guard u >= 0, u <= 1 else { continue }
+            let q = simd_cross(fromA, edge1)
+            let v = simd_dot(direction, q) * inverse
+            guard v >= 0, u + v <= 1 else { continue }
+            let t = simd_dot(edge2, q) * inverse
+            if t >= 0, t <= 1 { found.append(t) }
+        }
+        return found
+    }
+
+    /// Makes sure what a beat names can be seen: a lathed shell in front opens towards the camera,
+    /// anything else in front (or a shell that still hides it) fades to a ghost.
+    func keepInView(partIDs: [String], labels: [SceneSpec.Label]) {
+        var targets: [(id: String, point: SCNVector3)] = labels.compactMap { label in anchor(for: label).map { (label.part, $0) } }
+        targets += partIDs.filter { isVisible($0) }.compactMap { id in worldCentre(of: id).map { (id, $0) } }
+        for target in targets {
+            let hiding = partsHiding(target.id, point: target.point)
+            guard !hiding.isEmpty else { continue }
+            for id in hiding where isLathe(id) && (openingHalfAngle[id] ?? 0) < .pi / 4 {
+                cutaway([id], animated: true)
+            }
+            for id in partsHiding(target.id, point: target.point) { ghost(id) }
+        }
+    }
+
+    /// Fades a part so what's behind it shows through (its own copies of its materials, so nothing else fades).
+    private func ghost(_ partID: String) {
+        guard let content = contentNodes[partID], ghostedParts.insert(partID).inserted else { return }
+        content.enumerateHierarchy { child, _ in
+            guard let geometry = child.geometry?.copy() as? SCNGeometry else { return }
+            geometry.materials = geometry.materials.map { original in
+                let material = (original.copy() as? SCNMaterial) ?? original
+                material.transparency = 0.22
+                material.writesToDepthBuffer = false
+                return material
+            }
+            child.geometry = geometry
         }
     }
 

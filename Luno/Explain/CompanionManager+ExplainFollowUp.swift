@@ -251,11 +251,7 @@ extension CompanionManager {
         session.origin = ExplainOrigin(question: spec.title, languageCode: record.languageCode, brainRequest: request, screen: screen, busy: busy)
         explainSession = session
         wireExplainFollowUps(session)
-        session.onFirstBeat = { [weak self] in self?.voiceState = .responding }
-        session.onPlaybackFinished = { [weak self, weak session] in
-            guard let self, let session, self.explainSession === session, self.voiceState == .responding else { return }
-            self.voiceState = .idle
-        }
+        wireExplainSpeaking(session)
         session.load(spec)
     }
 }

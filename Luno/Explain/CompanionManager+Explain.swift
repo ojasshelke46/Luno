@@ -86,14 +86,8 @@ extension CompanionManager {
         wireExplainFollowUps(session)
         session.onFirstVisible = { timer?.mark(.explainWindowShown) }
         if attempt == 0 { session.showSketching(question: origin.question) }
-        session.onFirstBeat = { [weak self] in
-            timer?.mark(.explainFirstBeat)
-            self?.voiceState = .responding
-        }
-        session.onPlaybackFinished = { [weak self, weak session] in
-            guard let self, let session, self.explainSession === session else { return }
-            if self.voiceState == .responding { self.voiceState = .idle }
-        }
+        session.onFirstBeat = { timer?.mark(.explainFirstBeat) }
+        wireExplainSpeaking(session)
         session.onFinished = { [weak self, weak session] spec in
             guard let self, let session else { return }
             self.explainFinished(spec, question: origin.question, languageCode: origin.languageCode, session: session)
@@ -119,6 +113,18 @@ extension CompanionManager {
         }
         // Whatever arrived is shown: a scene, a 2D visual, text in the window, or a spoken apology.
         session.finish()
+    }
+
+    /// Luno looks like it's speaking exactly while a beat is heard: not when paused, interrupted or done.
+    func wireExplainSpeaking(_ session: ExplainSession) {
+        session.onSpeakingChanged = { [weak self, weak session] speaking in
+            guard let self, let session, self.explainSession === session else { return }
+            if speaking {
+                if self.voiceState != .listening { self.voiceState = .responding }
+            } else if self.voiceState == .responding {
+                self.voiceState = .idle
+            }
+        }
     }
 
     /// Two more tries after a reply that can't be drawn: the same ask, then a 2D diagram.

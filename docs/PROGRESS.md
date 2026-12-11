@@ -1165,6 +1165,31 @@ The user's first live explanation ("inside a 777 turbofan") stayed on a grey nac
 - **MP4 with sound.** Narration is the Sarvam audio as heard: the phrase cache for short sentences, and the last ~24 MB of long sentences kept in memory. Anything missing is rendered offline in the system voice. The effects are mixed in, and each beat's frames last as long as its narration.
 - **Also fixed:** `scripts/test-tts-pipeline.sh` compiled a stale hand-picked file list and no longer built. It now compiles every app source except `LunoApp.swift`.
 
+### Prompt 12L: labels on hidden parts, and the speaking look that stayed on (2026-12-11)
+
+The second live run explained the turbofan, but there were two problems.
+
+**Labels pointed at hidden parts.** The compressor, shaft and turbine labels pointed at a closed grey casing.
+- Cause: a lathed shell's gap and the cutaway wedge both sat at a fixed angle in the part's own frame. On an engine lying on its side, that opening faced down or away.
+- Fix:
+  - Lathed shells now turn about their own axis so the opening faces the camera.
+  - After every beat, a ray from the camera to each named or labelled part is tested against the triangles. SceneKit's own segment hit test returns nothing until a renderer has prepared the scene, so it couldn't be used.
+  - A shell in the way is cut open. Anything else in the way fades to a ghost.
+
+**The speaking animation stayed on after the end.**
+- Cause: Explain Mode set the speaking state at the first beat and cleared it only when the player finished. The player finished only on its voice's `onFinished`, which is dropped when another line (quiz, follow-up, spoken note) takes the shared voice. Pausing didn't clear it either.
+- Fix:
+  - The speaking look now follows playback: on while a beat is heard, off on pause, stop or end.
+  - The player watches the voice's reply number. If its reply was replaced, it finishes (all text sent) or pauses, and leaves the new line playing.
+
+- Checks:
+  - unit tests: 376 pass, including the new `ExplainVisibilityTests`;
+  - `test-explain.sh all` passes, and the turbofan snapshot now shows every stage through the opening;
+  - ExplainEval: 44/44;
+  - TTS e2e: passes;
+  - Xcode build: succeeds;
+  - lints: pass.
+
 ## Next
 
 1. **Run on a real Mac from Xcode.** Confirm the menu bar icon, panel, permissions, hotkey and streamed reply, and record the baseline latency numbers here.

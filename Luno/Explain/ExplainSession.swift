@@ -50,6 +50,8 @@ final class ExplainSession {
     private(set) var firstBeatAt: Date?
     var onFirstVisible: () -> Void = {}
     var onFirstBeat: () -> Void = {}
+    /// True when a beat becomes audible, false when playback pauses, stops or ends: Luno's speaking look follows it.
+    var onSpeakingChanged: (Bool) -> Void = { _ in }
     /// Beats already played from a reply that failed part way: the next provider's copies are skipped.
     private var beatsToSkip = 0
     private var beatsSeen = 0
@@ -340,6 +342,7 @@ final class ExplainSession {
             firstBeatAt = Date()
             onFirstBeat()
         }
+        onSpeakingChanged(true)
         // The intro plays over the slowly turning preview; real beats take the camera.
         if !beat.isIntro { scene?.stopOrbit() }
         sounds?.stopSketching()
@@ -349,6 +352,7 @@ final class ExplainSession {
     }
 
     private func playerChanged(_ state: BeatPlayer.State) {
+        if state != .playing { onSpeakingChanged(false) }
         window.model.phase = switch state {
         case .idle: .sketching
         case .playing: .playing
