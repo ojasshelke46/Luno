@@ -6,6 +6,10 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 
 ## Done
 
+### Notch mascot launch animation
+
+- The mascot's launch animation now plays when a new visible helper starts running. Progress updates from a batch of helpers no longer restart it. The Notch Hub harness covers 12 job updates, including launches, progress, quiet jobs, and completion.
+
 ### Prompt 1 — Base, rebrand, offline stubs
 
 - **Base imported.** Cloned the MIT open-source Clicky repo (commit `e71105c`). The remote is renamed to `upstream` so nothing can be pushed to it.
