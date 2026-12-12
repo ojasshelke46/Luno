@@ -168,6 +168,57 @@ struct NotchHubHarness {
 
     // MARK: Behaviour
 
+    static func mascotLaunches(hub: NotchHubController, root: URL) throws {
+        let initialCount = hub.model.helperLaunchCount
+        func job(_ id: String, _ task: String) -> AgentCenter.Job {
+            .init(id: id, title: task, task: task, folder: root.appendingPathComponent(id), startedAt: Date())
+        }
+        func publish(_ jobs: [AgentCenter.Job], launches: Int, _ update: String) throws {
+            hub.jobsChanged(jobs)
+            try check(hub.model.helperLaunchCount == initialCount + launches, "mascot launch count after \(update)")
+        }
+
+        let research = job("research", "Compare laptop prices")
+        let writer = job("writer", "Write a guide")
+        let browser = job("browser", "Calendario de eventos")
+        let coder = job("coder", "テストを実行")
+        let workflow = job("workflow", "मेरी मीटिंग ढूँढो")
+
+        try publish([], launches: 0, "an empty update")
+        try publish([research], launches: 1, "one helper launches")
+        let batch = [research, writer, browser]
+        try publish(batch, launches: 2, "two more helpers launch together")
+        try publish(batch, launches: 2, "the batch is published again")
+
+        var activeResearch = research
+        activeResearch.activity = "Reading sources"
+        try publish([activeResearch, writer, browser], launches: 2, "an activity update")
+        try check(hub.model.jobs.first?.activity == "Reading sources", "the notch still displays job activity")
+
+        var activeWriter = writer
+        activeWriter.plan = [.init(text: "Outline the guide", status: .completed)]
+        try publish([activeResearch, activeWriter, browser], launches: 2, "a plan update")
+
+        var waitingBrowser = browser
+        waitingBrowser.status = .needsYou
+        try publish([activeResearch, activeWriter, waitingBrowser], launches: 2, "a helper waits for input")
+        try publish([browser, activeWriter, activeResearch], launches: 2, "a helper resumes and the list is reordered")
+
+        var quietJob = job("quiet", "Prepare morning ideas")
+        quietJob.isQuiet = true
+        try publish([activeResearch, activeWriter, browser, quietJob], launches: 2, "a quiet helper launches")
+
+        try publish([activeResearch, activeWriter, browser, coder], launches: 3, "a fourth visible helper launches")
+        var finishedCoder = coder
+        finishedCoder.status = .finished
+        try publish([activeResearch, activeWriter, browser, finishedCoder], launches: 3, "one of four helpers finishes")
+
+        var finishedBrowser = browser
+        finishedBrowser.status = .finished
+        try publish([activeResearch, activeWriter, finishedBrowser, finishedCoder, workflow], launches: 4, "one finishes and another starts")
+        print("PASS  mascot: launch animation triggers only for newly running visible helpers")
+    }
+
     static func behaviour(output: URL) async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-notch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -177,6 +228,9 @@ struct NotchHubHarness {
         let hub = NotchHubController(companionManager: manager)
         hub.idleCollapseDelay = .milliseconds(800)
         hub.start()
+        let launchTestHub = NotchHubController(companionManager: manager)
+        launchTestHub.model.mode = .expanded
+        try mascotLaunches(hub: launchTestHub, root: root)
         let model = hub.model
         guard let window = hub.window else { throw Failure("no hub window") }
         let collapsedFrame = window.frame
