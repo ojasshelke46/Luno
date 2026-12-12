@@ -168,11 +168,53 @@ struct NotchHubHarness {
 
     // MARK: Behaviour
 
+    static func helperLaunchAnimation(manager: CompanionManager, folder: URL) throws {
+        let hub = NotchHubController(companionManager: manager)
+        hub.model.isFocusOn = true
+
+        let startedAt = Date()
+        let jobs = (1...5).map { index in
+            AgentCenter.Job(id: "helper-\(index)", title: "Helper \(index)", task: "Test job",
+                            folder: folder.appendingPathComponent("helper-\(index)"), startedAt: startedAt)
+        }
+        let first = jobs[0], second = jobs[1], third = jobs[2], fourth = jobs[3]
+        var progressing = first
+        progressing.activity = "Reading"
+        var waiting = progressing
+        waiting.status = .needsYou
+        var finished = waiting
+        finished.status = .finished
+        var quiet = jobs[4]
+        quiet.isQuiet = true
+
+        let updates: [(label: String, jobs: [AgentCenter.Job], launches: Int)] = [
+            ("empty", [], 0),
+            ("first helper", [first], 1),
+            ("single-helper progress", [progressing], 1),
+            ("two helpers in one update", [progressing, second, third], 2),
+            ("identical update", [progressing, second, third], 2),
+            ("three-helper progress", [first, second, third], 2),
+            ("jobs reordered", [third, second, first], 2),
+            ("helper waits", [waiting, second, third], 2),
+            ("helper resumes", [progressing, second, third], 2),
+            ("quiet helper launches", [progressing, second, third, quiet], 2),
+            ("fourth visible helper", [progressing, second, third, fourth, quiet], 3),
+            ("helper finishes with three still running", [finished, second, third, fourth], 3),
+            ("finished helper dismissed", [second, third, fourth], 3),
+        ]
+        for update in updates {
+            hub.jobsChanged(update.jobs)
+            try check(hub.model.helperLaunchCount == update.launches, "mascot launch trigger: \(update.label)")
+        }
+    }
+
     static func behaviour(output: URL) async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("luno-notch-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let manager = CompanionManager(codexProvider: CodexProvider(), sentRequests: SentRequestLog(directory: root.appendingPathComponent("sent")),
                                        agents: AgentCenter(workspace: AgentWorkspace(root: root.appendingPathComponent("jobs"))))
+        try helperLaunchAnimation(manager: manager, folder: root)
+        print("PASS  mascot: squish follows new visible helpers across 13 job updates")
         UserDefaults.standard.removeObject(forKey: "notchHubSize")
         let hub = NotchHubController(companionManager: manager)
         hub.idleCollapseDelay = .milliseconds(800)
