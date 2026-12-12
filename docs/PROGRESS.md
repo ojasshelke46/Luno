@@ -6,6 +6,10 @@ Build order and prompt numbers: [feature-matrix.md](feature-matrix.md).
 
 ## Done
 
+### Notch mascot launch animation (2026-12-12)
+
+- The Home mascot plays its launch animation when a job update introduces a visible running helper. Progress updates during a burst leave the trigger alone. A standalone Swift check reproduced the old failure and passed all 14 job updates after the fix. The full test suite is blocked by the sandboxed Swift macro process. Live animation playback still needs a check.
+
 ### Prompt 1 — Base, rebrand, offline stubs
 
 - **Base imported.** Cloned the MIT open-source Clicky repo (commit `e71105c`). The remote is renamed to `upstream` so nothing can be pushed to it.

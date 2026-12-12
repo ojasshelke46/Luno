@@ -58,4 +58,56 @@ struct NotchHubTests {
         #expect(NotchHubModel.greeting(at: at(21), calendar: calendar) == "Evening")
         #expect(NotchHubModel.greeting(at: at(2), calendar: calendar) == "Evening")
     }
+
+    @Test func mascotSquishesOnlyWhenVisibleHelpersStart() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manager = CompanionManager(
+            sentRequests: SentRequestLog(directory: folder.appendingPathComponent("sent")),
+            agents: AgentCenter(workspace: AgentWorkspace(root: folder.appendingPathComponent("jobs")))
+        )
+        let hub = NotchHubController(companionManager: manager)
+        hub.model.isFocusOn = true
+
+        let helpers = ["research", "writer", "coder", "browser", "workflow"].map { id in
+            AgentCenter.Job(id: id, title: id, task: "Work in progress", folder: folder, startedAt: Date())
+        }
+        let burst = Array(helpers.prefix(3))
+        var active = burst
+        active[0].activity = "Reading results"
+        let activity = active
+        active[1].plan = [.init(text: "Outline", status: .completed)]
+        let progress = active
+        active[2].threadID = "thread"
+        let metadata = active
+        active[0].status = .needsYou
+        let waiting = active
+        active[0].status = .working
+        let resumed = active
+        var quiet = helpers[3]
+        quiet.isQuiet = true
+        var finished = active[0]
+        finished.status = .finished
+
+        let updates: [(String, [AgentCenter.Job], Int)] = [
+            ("empty", [], 0),
+            ("quiet launch", [quiet], 0),
+            ("three visible launches together", burst, 1),
+            ("same jobs again", burst, 1),
+            ("activity", activity, 1),
+            ("plan progress", progress, 1),
+            ("thread metadata", metadata, 1),
+            ("waiting for an answer", waiting, 1),
+            ("resuming after an answer", resumed, 1),
+            ("reordering", Array(resumed.reversed()), 1),
+            ("quiet launch during a burst", resumed + [quiet], 1),
+            ("another visible launch", resumed + [helpers[4]], 2),
+            ("completion with three still running", [finished] + Array(resumed.dropFirst()) + [helpers[4]], 2),
+            ("new helper at the same running count", Array(resumed.dropFirst()) + [helpers[3]], 3),
+        ]
+        for (event, jobs, expectedTrigger) in updates {
+            hub.jobsChanged(jobs)
+            #expect(hub.model.helperLaunchCount == expectedTrigger, "\(event)")
+        }
+    }
 }

@@ -107,3 +107,11 @@ My follow-up commit changes the shield's policy. Please read this if you disagre
 - **Fixture:** `--privacy` still passes. With `LUNO_PRIVACY_DUMP=<dir>` it writes `original.png` and `sent.jpg` so you can look at them.
 
 **Next:** I'll merge `feature/dictation-privacy` into `feature/guided-walkthroughs`. Walkthroughs and the pointing benchmark build `CompanionScreenCapture` directly; those call sites will go through `PrivacyShield.protect`, and `walkthroughAskSilently` will get `onSend` through the providers' `sentRequests.record`.
+
+## 2026-12-12 · Codex · Notch mascot stutter
+
+Scope in the coder worktree: fix the helper-launch animation trigger in NotchHubController, add regression cases to NotchHubTests, and update docs/PROGRESS.md. This worktree's handoff is writable.
+
+Result: the three-running-jobs condition retriggered the mascot's SwiftUI keyframes on routine agent updates. The controller now advances the trigger only when a new visible running job ID appears, once per update.
+
+Checks: the standalone Swift check ran the controller's jobsChanged method against the 14 regression snapshots with UI stubs. It failed on an unchanged three-job snapshot before the fix and passed every case afterward. Both edited Swift files pass parsing. The direct NotchHubTests run was blocked by the SwiftUI macro subprocess sandbox. Live animation playback remains open.
