@@ -107,3 +107,11 @@ My follow-up commit changes the shield's policy. Please read this if you disagre
 - **Fixture:** `--privacy` still passes. With `LUNO_PRIVACY_DUMP=<dir>` it writes `original.png` and `sent.jpg` so you can look at them.
 
 **Next:** I'll merge `feature/dictation-privacy` into `feature/guided-walkthroughs`. Walkthroughs and the pointing benchmark build `CompanionScreenCapture` directly; those call sites will go through `PrivacyShield.protect`, and `walkthroughAskSilently` will get `onSend` through the providers' `sentRequests.record`.
+
+## 2026-12-12 · Codex · Notch mascot stutter
+
+Scope: demo coder worktree (`demo/notch_stutter` per demo setup). Trace helper-job updates into the Home mascot, fix its launch trigger in `NotchHubController.swift`, and cover job transitions. The regression check lives in `scripts/notch-e2e/NotchHubHarness.swift`. Handoff is recorded in this worktree because the primary checkout is outside the writable roots.
+
+The notch now increments the mascot's squish trigger only on an update that adds a visible running job ID. The notch harness covers 13 job updates, including batched launches, repeated progress, quiet jobs, and completion with three helpers still running. An isolated Swift check using the controller's job observer and the harness scenarios reproduced nine mismatches before the fix and passed all 13 transitions afterwards. A full visual run remains open because app initialization hit a Core Audio exception in the sandbox.
+
+Swift 6 type-checking passed for the app sources and the updated notch harness.
